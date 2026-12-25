@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 import type { OnboardingState } from '@mangostudio/shared/onboarding';
@@ -10,6 +10,7 @@ import { useState } from 'react';
 
 import { FirstChatStep } from '@/features/onboarding/steps/FirstChatStep';
 import { useOnboardingFacts } from '@/features/onboarding/use-onboarding-facts';
+import { EMPTY_MODEL_CATALOG } from '@/utils/model-utils';
 
 import { flushAsyncRender, render } from '../../../support/harness/render';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
@@ -56,6 +57,7 @@ function Harness({
       onOpenChat={() => Promise.resolve()}
       onWritingChange={() => undefined}
       onGoToFolder={() => undefined}
+      onGoToConnectors={() => undefined}
     />
   );
 }
@@ -83,6 +85,7 @@ function FactsHarness({
         onOpenChat={() => Promise.resolve()}
         onWritingChange={() => undefined}
         onGoToFolder={() => undefined}
+        onGoToConnectors={() => undefined}
       />
     </>
   );
@@ -107,6 +110,14 @@ function factsWithOldReply() {
       },
     });
 }
+/** The catalog as setup reads it, with these text models switched on. */
+function serveModels(...modelIds: string[]) {
+  scenario.respondWithJson('GET', '/api/settings/models', {
+    body: { ...EMPTY_MODEL_CATALOG, textModels: modelIds.map((modelId) => ({ modelId })) },
+  });
+}
+beforeEach(() => serveModels('test-model'));
+
 /** Requests that create a chat or send a turn. The folder check is a read that uses POST. */
 function posts() {
   return scenario.fetchMock.mock.calls.filter(
@@ -826,5 +837,41 @@ describe('first-chat operation recovery', () => {
     expect(
       posts().map(([, init]) => JSON.parse(typeof init?.body === 'string' ? init.body : ''))
     ).toEqual(Array(2).fill({ operationId: 'persisted-create', title: 'Original title' }));
+  });
+});
+
+describe('a first chat with no model switched on', () => {
+  const fresh: OnboardingState = { ...DEFAULT_ONBOARDING_STATE, workdir: '/project' };
+
+  it('does not send, and leads to Connectors', async () => {
+    serveModels();
+    let opened = 0;
+    render(
+      <FirstChatStep
+        state={fresh}
+        answered={false}
+        onChange={() => Promise.resolve()}
+        onOpenChat={() => Promise.resolve()}
+        onWritingChange={() => undefined}
+        onGoToFolder={() => undefined}
+        onGoToConnectors={() => (opened += 1)}
+      />
+    );
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: en.onboarding.chat.goToConnectors })
+    );
+
+    expect(opened).toBe(1);
+    expect(screen.getByTestId('onboarding-send-prompt')).toBeDisabled();
+  });
+
+  it('still sends to an agent CLI, which has its own model', async () => {
+    serveModels();
+    render(<Harness initial={{ ...fresh, runner: { kind: 'external', targetId: 'codex' } }} />);
+    await flushAsyncRender();
+
+    expect(screen.getByTestId('onboarding-send-prompt')).toBeEnabled();
+    expect(screen.queryByTestId('onboarding-chat-needs-model')).not.toBeInTheDocument();
   });
 });

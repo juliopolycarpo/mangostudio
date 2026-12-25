@@ -31,7 +31,7 @@ const INITIAL_FORM: ConnectorFormState = {
 };
 
 interface UseConnectorFormOptions {
-  onSuccess: () => void | Promise<void>;
+  onSuccess: (connectorId: string) => void | Promise<void>;
   errorRequired: string;
   baseUrlRequired: string;
   addError: string;
@@ -86,8 +86,8 @@ export function useConnectorForm({
         if (form.projectId.trim()) body.projectId = form.projectId.trim();
       }
 
-      await addConnector(body);
-      await onSuccess();
+      const { id } = await addConnector(body);
+      await onSuccess(id);
       reset();
     } catch (err) {
       setFormError(resolveApiErrorMessage(err, addError));

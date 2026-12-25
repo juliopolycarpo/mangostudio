@@ -60,6 +60,36 @@ describe('ConnectorsSettings', () => {
     expect(await screen.findByText(labels.emptyTitle)).toBeInTheDocument();
   });
 
+  it('offers the models of a connector right after adding it', async () => {
+    const added: Connector = { ...connector, id: 'c2', name: 'mine', provider: 'gemini' };
+    const model = (provider: 'gemini' | 'openai') => ({
+      modelId: `${provider}-one`,
+      displayName: `${provider}-one`,
+      resourceName: `${provider}-one`,
+      supportedActions: [],
+      provider,
+    });
+    scenario.respondWithJson('GET', '/api/settings/connectors', { body: { connectors: [] } });
+    scenario.respondWithJson('POST', '/api/settings/connectors', { body: added });
+    render(
+      <ConnectorsSettings
+        modelCatalog={{ ...CATALOG, discoveredTextModels: [model('gemini'), model('openai')] }}
+        reloadModelCatalog={() => Promise.resolve()}
+      />
+    );
+    await userEvent.click((await screen.findAllByRole('button', { name: labels.addButton }))[0]);
+    const form = await screen.findByRole('dialog');
+    await userEvent.type(within(form).getByLabelText(labels.nameLabel), 'mine');
+    await userEvent.type(within(form).getByLabelText(labels.apiKeyLabel), 'secret-key');
+    scenario.respondWithJson('GET', '/api/settings/connectors', { body: { connectors: [added] } });
+    await userEvent.click(within(form).getByRole('button', { name: labels.addButton }));
+
+    const chooser = await screen.findByRole('dialog', { name: labels.modelsModalTitle });
+    expect(within(chooser).getAllByText('gemini-one')[0]).toBeInTheDocument();
+    expect(within(chooser).queryByText('openai-one')).not.toBeInTheDocument();
+    expect(screen.getByText(labels.noModelsEnabled)).toBeInTheDocument();
+  });
+
   it('says which file kept the key when a delete is refused', async () => {
     scenario.respondWithJson('GET', '/api/settings/connectors', {
       body: { connectors: [connector] },

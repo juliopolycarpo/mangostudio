@@ -11,7 +11,6 @@ import type { ChatRunnerConfiguration } from '@mangostudio/shared/chat';
 import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
 import type { LoadedMessages } from '@mangostudio/shared/i18n';
 import type { OnboardingState } from '@mangostudio/shared/onboarding';
-import { useQuery } from '@tanstack/react-query';
 import { useId } from 'react';
 
 import { PickOneRow } from '@/components/settings/PickOneRow';
@@ -27,10 +26,10 @@ import {
 } from '@/features/external-agents/useExternalAgents';
 import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
 import { useI18n } from '@/hooks/use-i18n';
-import { catalogQueryOptions } from '@/hooks/use-model-catalog';
 import { agentIdentityTokens, MANGO_IDENTITY } from '@/lib/agent-identity';
 
 import { StepFrame } from '../StepFrame';
+import { useHasModel } from '../use-has-model';
 
 interface AgentsStepProps {
   readonly environmentId: string;
@@ -81,15 +80,7 @@ export function AgentsStep({ environmentId, state, onChange, isSaving }: AgentsS
   const external = useExternalAgents(environmentId);
   // The hub describes every CLI it knows, whether or not it is on the machine.
   const installedAgents = external.agents.filter((agent) => agent.installed);
-  // Loaded here rather than by the route: a catalog that cannot be read is one
-  // of the things setup exists to fix, so it must not be able to stop this page
-  // from rendering. A failure reads as "no model", which is what it means for
-  // the choice on offer.
-  // Setup has no bootstrap panel to retry through, so a catalog that failed is
-  // asked for again whenever this step mounts.
-  const catalog = useQuery({ ...catalogQueryOptions(), retryOnMount: true });
-  const hasModel = (catalog.data?.textModels.length ?? 0) > 0;
-  const noModel = !catalog.isPending && !hasModel;
+  const noModel = useHasModel() === false;
   // A write in flight refuses the pick rather than disabling the rows: it is
   // over in a moment, and a disabled row reads as a runner that cannot be used.
   // The radios are controlled, so a refused pick leaves the current one checked.

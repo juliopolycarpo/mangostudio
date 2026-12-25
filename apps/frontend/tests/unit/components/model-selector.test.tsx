@@ -14,6 +14,7 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import { ModelSelector } from '../../../src/components/layout/ModelSelector';
 import { EMPTY_MODEL_CATALOG } from '../../../src/utils/model-utils';
 import { render } from '../../support/harness/render';
+import { renderWithRouter } from '../../support/harness/render-with-router';
 
 function model(modelId: string, displayName: string, provider: ModelOption['provider']) {
   return { modelId, displayName, resourceName: modelId, supportedActions: ['text'], provider };
@@ -72,6 +73,34 @@ describe('model selector locked rows', () => {
     open(null);
     expect(screen.queryByText(/Start a new chat to use another provider/)).toBeNull();
   });
+});
+
+describe('model selector without a model', () => {
+  const selector = (status: 'ready' | 'loading' | 'error') => (
+    <ModelSelector
+      activeModel=""
+      activeModels={[]}
+      isDisabled
+      onSelect={() => undefined}
+      modelCatalog={{ ...EMPTY_MODEL_CATALOG, status }}
+    />
+  );
+
+  it('leads to Connectors, where models come from', async () => {
+    await renderWithRouter(selector('ready'));
+
+    const link = screen.getByRole('link', { name: new RegExp(en.models.noModelsAvailable) });
+    expect(link).toHaveAttribute('href', '/settings/connectors');
+  });
+
+  it.each(['loading', 'error'] as const)(
+    'stays a disabled choice while the catalog is %s',
+    (status) => {
+      render(selector(status));
+
+      expect(screen.getByRole('button', { name: en.chat.input.modelLabel })).toBeDisabled();
+    }
+  );
 });
 
 describe('model selector rows', () => {

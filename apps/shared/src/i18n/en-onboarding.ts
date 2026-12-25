@@ -127,6 +127,9 @@ export const messages: FeatureMessages<'onboarding'> = {
       needsFolder: 'Choose a folder first, or skip that step.',
       // Navigates to the folder step; it does not open the picker, so it says "go", not "choose".
       goToFolder: 'Go to the folder step',
+      needsModel:
+        'No model is enabled, so MangoStudio cannot answer yet. Under Connectors, add an API key and choose its models.',
+      goToConnectors: 'Finish and open Connectors',
       summary: 'Sending to {runner} in {workdir}',
     },
     reenter: {

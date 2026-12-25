@@ -48,6 +48,7 @@ import type { ContextInfo } from '@/features/generation/types';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { workdirLabel } from '@/lib/paths';
+import { getModelSelectorPlaceholder, LOADING_MODEL_CATALOG } from '@/utils/model-utils';
 
 import { ContextBadge } from './ContextBadge';
 
@@ -171,7 +172,9 @@ function summaryText(props: ComposerChipRowProps, t: CoreMessages, expanded: boo
     (props.isExternalRunner
       ? props.externalModel
       : props.activeModels?.find((option) => option.modelId === props.activeModel)?.displayName) ||
-    (props.isExternalRunner ? t.externalAgents.model.vendorDefault : t.models.loading);
+    (props.isExternalRunner
+      ? t.externalAgents.model.vendorDefault
+      : getModelSelectorPlaceholder(props.modelCatalog ?? LOADING_MODEL_CATALOG, t.models));
   return folder ? `${model} · ${folder}` : model;
 }
 

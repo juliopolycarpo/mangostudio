@@ -446,7 +446,7 @@ export const messages: CoreMessages = {
       morningAnonymous: 'Good morning.',
       afternoonAnonymous: 'Good afternoon.',
       eveningAnonymous: 'Good evening.',
-      subtitle: 'Your workspace is ready. Here is where it stands.',
+      subtitle: 'Here is where your workspace stands.',
       dashboardSubtitle: 'Every workspace, machine and agent on this account.',
     },
     workspaces: {

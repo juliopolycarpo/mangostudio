@@ -29,6 +29,7 @@ import { submitOperation } from '@/services/operation-service';
 
 import { StepFrame } from '../StepFrame';
 import { useFirstChatOperation } from '../use-first-chat-operation';
+import { useHasModel } from '../use-has-model';
 
 interface FirstChatStepProps {
   readonly state: OnboardingState;
@@ -48,6 +49,8 @@ interface FirstChatStepProps {
    * work. Navigation only: it opens the step, not its picker.
    */
   readonly onGoToFolder: () => void;
+  /** Finishes the run and opens the page where a key is added and its models are chosen. */
+  readonly onGoToConnectors: () => void;
 }
 
 function isUnderway({ state }: OperationReceipt): boolean {
@@ -61,6 +64,7 @@ export function FirstChatStep({
   onOpenChat,
   onWritingChange,
   onGoToFolder,
+  onGoToConnectors,
 }: FirstChatStepProps) {
   const { t } = useI18n(onboardingMessages);
   const s = t.onboarding.chat;
@@ -137,6 +141,10 @@ export function FirstChatStep({
       void queryClient.invalidateQueries({ queryKey: chatKeys.all });
     }
   }, [operation.data, state.chatId, queryClient]);
+
+  // An agent CLI brings its own model. Everything else needs one that is switched on.
+  const hasModel = useHasModel();
+  const answersItself = state.runner?.kind === 'external';
 
   const runnerName =
     state.runner?.kind === 'external'
@@ -333,6 +341,21 @@ export function FirstChatStep({
         </Callout>
       )}
 
+      {state.workdir && !answersItself && hasModel === false && !answered ? (
+        <Callout tone="warning" data-testid="onboarding-chat-needs-model">
+          <p>{s.needsModel}</p>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="mt-2"
+            onClick={onGoToConnectors}
+          >
+            {s.goToConnectors}
+          </Button>
+        </Callout>
+      ) : null}
+
       <div className="space-y-1">
         <label htmlFor="onboarding-prompt" className="text-sm font-medium text-fg">
           {s.promptLabel}
@@ -358,6 +381,7 @@ export function FirstChatStep({
           loading={isSending}
           disabled={
             !state.workdir ||
+            (!answersItself && !hasModel) ||
             prompt.trim().length === 0 ||
             answered ||
             Boolean(receipt) ||

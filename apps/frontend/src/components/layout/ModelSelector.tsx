@@ -1,5 +1,6 @@
 import type { ModelCatalogResponse, ModelOption } from '@mangostudio/shared/catalog';
 import type { ProviderType } from '@mangostudio/shared/types';
+import { Link } from '@tanstack/react-router';
 import { Check, ChevronDown, Lock } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { useState } from 'react';
@@ -37,11 +38,18 @@ export function ModelSelector({
   const { t } = useI18n();
 
   const selectedModel = activeModels.find((m) => m.modelId === activeModel);
-  const placeholder = getModelSelectorPlaceholder(modelCatalog, {
-    loading: t.models.loading,
-    unavailable: t.models.unavailable,
-    noModelsAvailable: t.models.noModelsAvailable,
-  });
+  const placeholder = getModelSelectorPlaceholder(modelCatalog, t.models);
+
+  // Nothing to choose from here: the way to a model is the page that offers them.
+  if (activeModels.length === 0 && placeholder === t.models.noModelsAvailable) {
+    return (
+      <Link to="/settings/connectors" className="composer-chip">
+        <span className="composer-chip-key text-fg-muted">{`${t.chat.input.modelLabel}:`}</span>
+        <span className="composer-chip-value composer-chip-runner">{placeholder}</span>
+        <ChevronDown size={ICON_SM} className="shrink-0 -rotate-90" />
+      </Link>
+    );
+  }
 
   const handleToggle = () => {
     if (!isDisabled) setIsOpen(!isOpen);

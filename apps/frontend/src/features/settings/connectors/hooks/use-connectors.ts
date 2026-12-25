@@ -21,8 +21,10 @@ export const connectorQueryOptions = () =>
 export function useConnectors() {
   const { data: connectorStatus, isPending, refetch } = useQuery(connectorQueryOptions());
 
+  /** Reads the list again and returns it as it is now. */
   const reload = useCallback(async () => {
-    await refetch();
+    const { data } = await refetch();
+    return data?.connectors ?? [];
   }, [refetch]);
 
   return {

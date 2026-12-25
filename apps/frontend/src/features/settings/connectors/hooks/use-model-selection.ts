@@ -16,7 +16,7 @@ function withModelToggled(enabledModels: string[], modelId: string, checked: boo
 }
 
 export function useModelSelection(
-  reloadConnectors: () => Promise<void>,
+  reloadConnectors: () => Promise<unknown>,
   reloadModelCatalog: () => Promise<void>,
   onToggleError: (err: unknown) => void
 ) {

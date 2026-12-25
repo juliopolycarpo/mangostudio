@@ -25,6 +25,7 @@ void mock.module('@/lib/realtime/realtime-client', () => ({
   getRealtimeClient: () => ({ subscribe: () => () => undefined }),
 }));
 
+const { EMPTY_MODEL_CATALOG } = await import('@/utils/model-utils');
 const { OnboardingWizard } = await import('@/features/onboarding/OnboardingWizard');
 
 const scenario = installFetchScenario();
@@ -694,6 +695,10 @@ describe('OnboardingWizard', () => {
     scenario.respondWithJson('GET', '/api/settings/app', {
       body: settingsWith({ welcomeAcknowledged: true, workdir: '/home/dev/project' }),
     });
+    // Without a model the step does not send.
+    scenario.respondWithJson('GET', '/api/settings/models', {
+      body: { ...EMPTY_MODEL_CATALOG, textModels: [{ modelId: 'test-model' }] },
+    });
     if (!respondFromScenario) throw new Error('scenario fetch mock has no implementation');
     const respond = respondFromScenario;
     scenario.fetchMock.mockImplementation((input, init) => {
@@ -710,6 +715,7 @@ describe('OnboardingWizard', () => {
     await userEvent.click(screen.getByTestId('onboarding-step-chat'));
     await waitFor(() => expect(screen.getByTestId('onboarding-send-prompt')).toBeInTheDocument());
 
+    await waitFor(() => expect(screen.getByTestId('onboarding-send-prompt')).toBeEnabled());
     await userEvent.click(screen.getByTestId('onboarding-send-prompt'));
 
     await waitFor(() => expect(screen.getByTestId('onboarding-skip-all')).toBeDisabled());

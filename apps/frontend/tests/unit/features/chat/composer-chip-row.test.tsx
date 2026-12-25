@@ -8,6 +8,7 @@
 import { describe, expect, it, jest } from 'bun:test';
 import { join } from 'node:path';
 
+import { en } from '@mangostudio/shared/i18n';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -15,11 +16,13 @@ import {
   ComposerChipRow,
   type ComposerChipRowProps,
 } from '../../../../src/features/chat/components/ComposerChipRow';
+import { EMPTY_MODEL_CATALOG } from '../../../../src/utils/model-utils';
 import { externalAgentDescriptor } from '../../../support/fixtures/external-agent-descriptor';
 import { render } from '../../../support/harness/render';
+import { renderWithRouter } from '../../../support/harness/render-with-router';
 
-function renderRow(overrides: Partial<ComposerChipRowProps> = {}) {
-  const props: ComposerChipRowProps = {
+function rowProps(overrides: Partial<ComposerChipRowProps> = {}): ComposerChipRowProps {
+  return {
     isExternalRunner: true,
     activeModel: null,
     selectedAgentId: 'default',
@@ -37,7 +40,10 @@ function renderRow(overrides: Partial<ComposerChipRowProps> = {}) {
     onExternalPermissionsChange: jest.fn(),
     ...overrides,
   };
-  return render(<ComposerChipRow {...props} />);
+}
+
+function renderRow(overrides: Partial<ComposerChipRowProps> = {}) {
+  return render(<ComposerChipRow {...rowProps(overrides)} />);
 }
 
 describe('ComposerChipRow — external runner', () => {
@@ -74,6 +80,23 @@ describe('ComposerChipRow — external runner', () => {
  * carries the one figure that changes during a session.
  */
 describe('ComposerChipRow — phone summary', () => {
+  it.each([
+    ['loading', en.models.loading],
+    ['ready', en.models.noModelsAvailable],
+  ] as const)('says what a %s catalog without models means', async (status, text) => {
+    await renderWithRouter(
+      <ComposerChipRow
+        {...rowProps({
+          isExternalRunner: false,
+          onModelChange: jest.fn(),
+          modelCatalog: { ...EMPTY_MODEL_CATALOG, status },
+        })}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: /Show chat controls/ })).toHaveTextContent(text);
+  });
+
   const openModel = {
     models: [{ id: 'gpt-5-codex', displayName: 'GPT-5 Codex', isDefault: true }],
   };
