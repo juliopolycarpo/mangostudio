@@ -206,8 +206,8 @@ verification per request (`api-key-verification.ts`), and a key that does not
 verify keeps the IP counter, so rotating garbage `x-api-key` values cannot mint
 fresh counters. Limited requests return a `429` `ApiErrorResponse`
 (`code: RATE_LIMITED`) with a `Retry-After` header. Expired counters are cleaned
-up lazily. Proxy headers affect the client id only when `trustProxy` is
-explicitly enabled behind a trusted reverse proxy.
+up lazily. With `trustProxy` enabled, the caller IP is the last `X-Forwarded-For`
+entry, the one the reverse proxy wrote (`lib/client-ip.ts`).
 
 ### Error Handling
 

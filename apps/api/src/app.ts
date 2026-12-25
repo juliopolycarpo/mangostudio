@@ -119,6 +119,7 @@ const api = new Elysia({ prefix: '/api' })
     rateLimit({
       classify: classifyRateLimit,
       trustProxy: getConfig().security.trustProxy,
+      allowDirectLoopback: getConfig().security.allowDirectLoopback,
       resolveClientId: createRateLimitClientIdResolver(apiKeyVerifier),
     })
   )

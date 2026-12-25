@@ -40,7 +40,7 @@ Useful environment variables:
 | `TOOL_IMAGES_DIR`    | Override custom tool avatar storage path                                      |
 | `AGENTS_DIR`         | Override agent settings storage path                                          |
 | `BETTER_AUTH_URL`    | Public URL when deployed behind a domain                                      |
-| `TRUST_PROXY`        | Set to `true` only behind a header-overwriting proxy                          |
+| `TRUST_PROXY`        | Set to `true` only behind a proxy that writes `X-Forwarded-For`               |
 | `ALLOWED_ORIGINS`    | Comma-separated browser origins allowed when the frontend is served elsewhere |
 | `ALLOW_SIGN_UP`      | Set to `true` to admit accounts after the first one                           |
 
@@ -494,9 +494,8 @@ Caddy's zstd path, send `Accept-Encoding: zstd` instead and expect `zstd`.
 Behind a reverse proxy (including Docker behind nginx/Caddy/a load balancer) the
 socket peer is the proxy, not the client, so by default every caller collapses
 to one rate-limit counter. Set `TRUST_PROXY=true` (env) or `trustProxy = true`
-under `[security]` in `config.toml` so the limiter resolves the real client IP
-from the `X-Forwarded-For` / `X-Real-IP` / `CF-Connecting-IP` headers the proxy
-sets.
+under `[security]` in `config.toml` so the hub takes the client's address
+from the `X-Forwarded-For` header the proxy sets.
 
 The same setting decides the local-surface guard that gates environment installs
 and the machine actions (`/api/machine/restart`, `/api/machine/service`,
@@ -505,31 +504,65 @@ keyboard, and the socket peer cannot answer it behind a proxy — every caller
 arrives from loopback. With `TRUST_PROXY=true` the forwarded client answers
 instead, so a remote signed-in session is correctly refused.
 
-The two read different hops of `X-Forwarded-For`, because they are asking
-different questions. The header is a list, and a proxy _appends_ the address it
-saw rather than replacing the list — both `$proxy_add_x_forwarded_for` above and
-Caddy's `reverse_proxy` do. The limiter takes the **first** hop, the origin
-client, which is what a counter should be keyed on. The guard takes the **last**
-hop, the one your proxy wrote, because every earlier entry is whatever the
-caller sent — a remote browser can put `X-Forwarded-For: 127.0.0.1` on a
-same-origin request, and the guard must not read that as your keyboard.
+The hub reads the **last** entry of `X-Forwarded-For`, for the guard and for every
+limit. nginx's `$proxy_add_x_forwarded_for` _appends_ the address it saw to whatever
+the caller sent, so the last entry is the one your proxy wrote. The entries before it
+are the caller's own claim: a remote browser can put `X-Forwarded-For: 127.0.0.1` on a
+request, and a client that could pick its address would never reach a limit. Caddy
+drops the caller's list and sends one entry, unless the caller is in its
+`trusted_proxies`. The hub does not read `X-Real-IP` or `CF-Connecting-IP`, because a
+caller can send those too.
 
 Sign-in and sign-up allow three attempts in ten seconds per address (per /64
-network for IPv6). They take the **last** hop too, so a caller cannot invent an
-address to keep guessing, or to use up somebody else's attempts. Where the hub
+network for IPv6). Where the hub
 sees one address for everybody, everybody shares those attempts, and anyone can
 lock the others out for as long as they keep trying. That is the case behind a
 proxy without `TRUST_PROXY=true`, behind a proxy that sets no
 `X-Forwarded-For`, and in a container whose network rewrites the source address
-(Docker Desktop and rootless Docker). With two proxies in a row, the last hop is
-the outer proxy; have the inner one replace `X-Forwarded-For` with the client's
-address.
+(Docker Desktop and rootless Docker).
 
 > **Only enable this behind a proxy that actually sets those headers.** With
 > direct internet exposure, or behind something that forwards a caller's
 > `X-Forwarded-For` verbatim without appending to it, a trusted header lets any
 > client spoof its IP — evading rate limiting, and passing the local-surface
 > guard.
+
+#### When a CDN sits in front of the proxy
+
+The last entry is then the address of the CDN's server, so everybody who comes through
+one server shares its limits. Tell your proxy which addresses are the CDN's, and it
+passes on the client's. List only the ranges the CDN publishes: whoever connects from
+a trusted range chooses the address the hub sees.
+
+In nginx, `$proxy_add_x_forwarded_for` appends the corrected address by itself:
+
+```nginx
+# In the server block, one line per range of the CDN.
+set_real_ip_from 203.0.113.0/24;
+real_ip_header X-Forwarded-For;
+real_ip_recursive on;
+```
+
+In Caddy, `trusted_proxies` alone still ends the list with the CDN's address, so also
+replace the header:
+
+```caddyfile
+{
+    servers {
+        trusted_proxies static 203.0.113.0/24
+        trusted_proxies_strict
+    }
+}
+
+chat.example.com {
+    reverse_proxy 127.0.0.1:3001 {
+        header_up X-Forwarded-For {client_ip}
+    }
+}
+```
+
+The same applies to two proxies of your own in a row: the inner one, which talks to the
+hub, needs the outer one's address.
 
 #### When the proxy sets no forwarded header
 

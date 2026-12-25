@@ -20,6 +20,7 @@ import { Elysia } from 'elysia';
 import { websocket } from 'elysia/websocket';
 
 import { getDb } from '../../../src/db/database';
+import { loadConfigForTest } from '../../../src/lib/config';
 import { createRuntimePairingService } from '../../../src/modules/environments/application/runtime-pairing-service';
 import { createRuntimeSocketRoutes } from '../../../src/modules/environments/http/runtime-socket-routes';
 import { createEnvironmentRepository } from '../../../src/modules/environments/infrastructure/environment-repository';
@@ -35,6 +36,7 @@ import {
   fixedConsent,
   type TestHandler,
 } from '../../support/runtime-fixture';
+import { BASE_TEST_AUTH } from '../../support/setup/test-environment';
 import { waitUntil } from '../../support/wait-until';
 
 const TEST_USER = {
@@ -205,10 +207,11 @@ interface DialedRuntime {
 async function dialRuntime(
   url: string,
   token: string,
-  handlers: Partial<Record<RuntimeMethod, TestHandler>> = {}
+  handlers: Partial<Record<RuntimeMethod, TestHandler>> = {},
+  headers: Record<string, string> = {}
 ): Promise<DialedRuntime> {
   const port = await connectWebSocket(url, {
-    headers: { authorization: `Bearer ${token}` },
+    headers: { ...headers, authorization: `Bearer ${token}` },
   });
   const session = serveFakeRuntime(
     port,
@@ -468,6 +471,32 @@ describe('runtime dial-in socket', () => {
     const second = await dialRuntime(hub.url, hub.issued.token);
 
     expect((await second.closed).code).toBe(CLOSE_CODES.RATE_LIMITED);
+  });
+
+  it('counts upgrades by the hop the proxy wrote, not by the one the dialer claims', async () => {
+    loadConfigForTest({
+      auth: { ...BASE_TEST_AUTH },
+      security: { trustProxy: true, allowDirectLoopback: true, allowSignUp: true },
+    });
+    const hub = await startHub({ upgradeLimit: { max: 1, windowMs: 60_000 } });
+    const dialAs = (claimed: string) =>
+      dialRuntime(hub.url, hub.issued.token, echoHandlers('first'), {
+        'x-forwarded-for': `${claimed}, 203.0.113.5`,
+      });
+
+    const first = await dialAs('192.0.2.1');
+    await first.ready;
+    await hub.whenAdopted(1);
+    const second = await dialAs('192.0.2.2');
+
+    const outcome = await Promise.race([
+      second.closed.then((closure) => closure.code),
+      hub.whenAdopted(2).then(() => 'adopted'),
+    ]);
+    expect(
+      outcome,
+      `expected the second upgrade to close with: ${CLOSE_CODES.RATE_LIMITED} | received: ${outcome}`
+    ).toBe(CLOSE_CODES.RATE_LIMITED);
   });
 
   it('names an unsupported protocol rather than blaming the environment', async () => {

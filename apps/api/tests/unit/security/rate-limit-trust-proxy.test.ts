@@ -64,6 +64,33 @@ describe('rate-limit trustProxy', () => {
     teardown();
   });
 
+  it('counts a caller by the hop the proxy wrote, whatever the caller sends before it', async () => {
+    const { app, teardown } = createTestApp(true);
+    // nginx appends the address it saw to the header the client sent.
+    const guess = async (claimed: string, seen: string) =>
+      (
+        await app.handle(
+          new Request('http://localhost/test', {
+            headers: { 'x-forwarded-for': `${claimed}, ${seen}` },
+          })
+        )
+      ).status;
+
+    const attempts = [
+      await guess('192.0.2.1', '203.0.113.5'),
+      await guess('192.0.2.2', '203.0.113.5'),
+      await guess('192.0.2.3', '203.0.113.5'),
+    ];
+
+    expect(
+      attempts,
+      `expected the third attempt to be stopped | received: ${attempts.join(', ')}`
+    ).toEqual([200, 200, 429]);
+    // The address it claimed belongs to somebody else, who still gets through.
+    expect(await guess('203.0.113.5', '192.0.2.1')).toBe(200);
+    teardown();
+  });
+
   it('rate-limits by forwarded IP when trustProxy is true', async () => {
     const { app, teardown } = createTestApp(true);
 

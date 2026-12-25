@@ -15,7 +15,7 @@ import { MachineUpdateStatusSchema, MachineUpgradeBodySchema } from '@mangostudi
 import { Elysia, status, t } from 'elysia';
 import Value from 'typebox/value';
 
-import type { GuardIpPolicy } from '../../../lib/client-ip';
+import type { ClientIpPolicy } from '../../../lib/client-ip';
 import { getConfig } from '../../../lib/config';
 import { sseResponse } from '../../../lib/sse-stream';
 import { requireAuth } from '../../../plugins/auth-middleware';
@@ -74,7 +74,7 @@ export function parseDoctorSections(raw: string | undefined): MachineDoctorSecti
 
 export function createMachineRoutes(
   service: MachineService = machineService,
-  policy: () => GuardIpPolicy = () => getConfig().security
+  policy: () => ClientIpPolicy = () => getConfig().security
 ) {
   return new Elysia()
     .use(requireAuth)

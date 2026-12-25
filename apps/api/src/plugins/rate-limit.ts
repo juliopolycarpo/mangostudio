@@ -17,18 +17,15 @@ import { type ApiErrorResponse, ERROR_CODES } from '@mangostudio/shared/errors';
 import { type Elysia, type ElysiaStatus, status } from 'elysia';
 import { ElysiaWS } from 'elysia/ws';
 
-import { extractClientIp } from '../lib/client-ip';
+import { type ClientIpPolicy, resolveClientIp } from '../lib/client-ip';
 import type { RateLimitClientIdResolver } from './rate-limit-client-id';
 import { type RateLimitEntry, RateLimitStore } from './rate-limit-store';
 import type { RateLimitBucket } from './rate-limit-types';
 
 export type { RateLimitBucket } from './rate-limit-types';
 
-// Re-exported so the limiter stays the obvious place to look for it; the
-// resolution itself is shared with the local-surface guard. See lib/client-ip.
-export { extractClientIp };
-
-interface RateLimitConfig {
+/** The address policy decides whose counter a request belongs to; no proxy is trusted by default. */
+interface RateLimitConfig extends ClientIpPolicy {
   /** Max requests for the default bucket when `classify` is not provided. */
   max: number;
   /** Window for the default bucket when `classify` is not provided. */
@@ -47,8 +44,6 @@ interface RateLimitConfig {
    * built from `max`/`windowMs`.
    */
   classify?: (path: string, headers?: Headers, method?: string) => RateLimitBucket | null;
-  /** Trust proxy headers (X-Forwarded-For, etc.) for client IP (default: false) */
-  trustProxy?: boolean;
   /**
    * Resolve the counter key within a bucket. Defaults to the caller IP. Runs in
    * the `onBeforeHandle` hook, so it may await work but must not read the body.
@@ -76,6 +71,8 @@ interface RateLimitContext {
 }
 
 const defaultConfig: RateLimitConfig = {
+  trustProxy: false,
+  allowDirectLoopback: true,
   max: 100,
   windowMs: 60000, // 1 minute
   message: 'Too many requests, please try again later.',
@@ -155,13 +152,9 @@ export function rateLimit(config: Partial<RateLimitConfig> = {}) {
         // Elysia leaves `ctx.ip` unset, so derive the peer address from the
         // server socket — otherwise every caller collapses to 'unknown' and the
         // limiter never enforces. `trustProxy` still gates header overrides.
-        // Pass `headers`, not `ctx`/`request`: see extractClientIp.
+        // Pass `headers`, not `ctx`/`request`: see resolveClientIp.
         const socketIp = ctx.server?.requestIP(ctx.request)?.address;
-        const clientIp = extractClientIp(
-          ctx.request.headers,
-          socketIp,
-          mergedConfig.trustProxy ?? false
-        );
+        const clientIp = resolveClientIp(ctx.request.headers, socketIp, mergedConfig);
         return { clientIp };
       })
       .onBeforeHandle(async (context) => {
@@ -183,7 +176,7 @@ export function rateLimit(config: Partial<RateLimitConfig> = {}) {
           return; // path is exempt
         }
 
-        // `ctx.request`, not `ctx`: see extractClientIp for why the whole context
+        // `ctx.request`, not `ctx`: see resolveClientIp for why the whole context
         // must not be handed on.
         const clientId = mergedConfig.resolveClientId
           ? await mergedConfig.resolveClientId({ bucket, request: ctx.request, path, clientIp })
@@ -201,7 +194,7 @@ export function rateLimit(config: Partial<RateLimitConfig> = {}) {
         // keys — e.g. spoofed forwarded IPs — cannot grow the store unbounded.
         store.evictOverflow();
         // Pass `ctx.set`, not `ctx`: aliasing the whole context here would make
-        // Elysia eagerly parse the request body. See extractClientIp.
+        // Elysia eagerly parse the request body. See resolveClientIp.
         setRateHeaders(ctx.set, bucket, entry);
 
         if (entry.count > bucket.max) {

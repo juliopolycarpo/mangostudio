@@ -116,10 +116,10 @@ export interface MangoConfig {
   };
   security: {
     /**
-     * Trust proxy headers (X-Forwarded-For, X-Real-IP, CF-Connecting-IP) when
-     * resolving the client IP for rate limiting. Enable ONLY when the app runs
-     * behind a reverse proxy that overwrites these headers (e.g. nginx, a load
-     * balancer, Docker behind a proxy); otherwise clients can spoof them.
+     * Take the caller's address from the last `X-Forwarded-For` entry, for every
+     * rate limit and for the local-surface guard. Enable ONLY behind a reverse
+     * proxy that writes that entry (e.g. nginx, a load balancer, Docker behind a
+     * proxy); otherwise clients can spoof it.
      */
     trustProxy: boolean;
     /**
