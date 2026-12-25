@@ -49,6 +49,7 @@ import {
   type ExternalTurnTerminalReason,
   type ExternalTurnWaitCause,
   type ExternalUsage,
+  unansweredApprovalSourceForTerminal,
 } from '@mangostudio/shared/external-agents';
 import { RuntimeConsentDeniedError } from '@mangostudio/shared/runtime-contract';
 import type { TurnInterruptionReasonCode } from '@mangostudio/shared/turn-recovery';
@@ -1478,17 +1479,16 @@ export function createExternalTurnController(
       nativeTurnId !== undefined
     );
 
-    const abandonedSource = reason === 'cancelled-by-user' ? 'cancelled' : 'expired';
+    // The transcript settled its own unanswered approvals when it ended the turn; this closes the
+    // registry to late answers.
     if (nativeTurnId) {
       handle.endTurn(nativeTurnId);
-      approvals.resolvePending(input.chatId, nativeTurnId, abandonedSource, at);
-    }
-    // An approval outstanding when the turn ends is dead. Recording it on the
-    // transcript is what makes the reloaded card inert instead of a control that
-    // will never resolve — and it is driven from the transcript rather than the
-    // registry, so a request that never reached the registry is sealed too.
-    for (const requestId of transcript.pendingApprovalIds()) {
-      transcript.resolveApproval(requestId, { source: abandonedSource, at });
+      approvals.resolvePending(
+        input.chatId,
+        nativeTurnId,
+        unansweredApprovalSourceForTerminal(reason),
+        at
+      );
     }
 
     await context.writer.flush();

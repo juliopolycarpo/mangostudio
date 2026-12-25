@@ -209,6 +209,37 @@ describe('useFocusTrap with a control that takes focus as it mounts', () => {
   });
 });
 
+/**
+ * A row whose actions are drawn only while it holds focus. happy-dom focuses an undrawn button, so
+ * the button refuses focus here as a browser does; `menu-focus.spec.ts` covers a real one.
+ */
+function buildRowWithHiddenAction() {
+  const row = document.createElement('li');
+  const name = document.createElement('button');
+  const action = document.createElement('button');
+  row.append(name, action);
+  document.body.append(row);
+  const focusAction = action.focus.bind(action);
+  action.focus = () => {
+    if (row.contains(document.activeElement)) focusAction();
+  };
+  return { row, name, action };
+}
+
+describe('useFocusTrap opened from a control that hides when focus leaves it', () => {
+  it('returns focus to that control', () => {
+    const { row, name, action } = buildRowWithHiddenAction();
+    name.focus();
+    action.focus();
+
+    const { unmount } = render(<DialogWithAutofocusField />);
+    unmount();
+
+    expect(document.activeElement === action).toBe(true);
+    row.remove();
+  });
+});
+
 describe('Escape while an IME composes', () => {
   function Popover({ onClose }: { onClose: () => void }) {
     const { containerRef, onKeyDown } = useDismissable(true, onClose);

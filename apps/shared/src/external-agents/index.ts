@@ -248,7 +248,10 @@ export {
   NO_EXTERNAL_AGENT_CAPABILITIES,
   VendorText,
 } from './schemas';
-export { externalActivityStatusForTerminal } from './terminal-status';
+export {
+  externalActivityStatusForTerminal,
+  unansweredApprovalSourceForTerminal,
+} from './terminal-status';
 export { type ExternalContextUsage, externalContextUsage, externalReportedTokens } from './usage';
 export {
   EXTERNAL_APPROVAL_MAX_OPTIONS,

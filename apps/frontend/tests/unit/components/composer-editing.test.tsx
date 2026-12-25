@@ -207,7 +207,9 @@ describe('composer editing', () => {
         rerender(<InputBar onSubmit={onSubmit} chatId="chat-1" />);
         expect(screen.getByText('screenshot.png')).toBeInTheDocument();
         await user.type(screen.getByRole('textbox'), 'for chat one{Enter}');
-        expect(onSubmit).toHaveBeenLastCalledWith('for chat one', ['att-1']);
+        expect(onSubmit).toHaveBeenLastCalledWith('for chat one', [
+          expect.objectContaining({ id: 'att-1' }),
+        ]);
         expect(screen.queryByText('screenshot.png')).toBeNull();
       } finally {
         scenario.restore();
@@ -233,7 +235,9 @@ describe('composer editing', () => {
         expect(await screen.findByText('screenshot.png')).toBeInTheDocument();
 
         await user.type(box, 'what is wrong here?{Enter}');
-        expect(onSubmit).toHaveBeenLastCalledWith('what is wrong here?', ['att-1']);
+        expect(onSubmit).toHaveBeenLastCalledWith('what is wrong here?', [
+          expect.objectContaining({ id: 'att-1' }),
+        ]);
         expect(screen.queryByText('screenshot.png')).toBeNull();
       } finally {
         scenario.restore();

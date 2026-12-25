@@ -294,6 +294,20 @@ describe('external turn: live stream vs reloaded transcript', () => {
     }
   );
 
+  it.each([
+    ['cancelled-by-user', 'cancelled'],
+    ['runtime-disconnected', 'expired'],
+    ['completed', 'expired'],
+  ] as const)('settles an unanswered approval identically on %s', (reason, decisionSource) => {
+    const request = TURN.filter((event) => event.type === 'approval_requested');
+    const live = streamedParts(request, reason);
+
+    expect(live.find((part) => part.type === 'external_approval')).toMatchObject({
+      decisionSource,
+    });
+    expect(comparable(live)).toEqual(comparable(storedParts(request, reason)));
+  });
+
   it('splits prose where the vendor split it, rather than collapsing it', () => {
     const texts = streamedParts(TURN).filter((part) => part.type === 'text');
     expect(texts).toEqual([

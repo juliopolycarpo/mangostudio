@@ -19,8 +19,16 @@ export function createTimestampChatTitle(date = new Date()): string {
   return `${DEFAULT_CHAT_TITLE_PREFIX} [${year}-${month}-${day} ${hour}:${minute}]`;
 }
 
-export function isTimestampChatTitle(title: string): boolean {
-  return TIMESTAMP_CHAT_TITLE_PATTERN.test(title);
+/**
+ * True for a chat nobody has named yet, which the first prompt may name.
+ *
+ * Two forms are stored: the timestamp of a chat started in the app, and an empty title for one the
+ * hub created (another runner continuing a chat, an adopted vendor session).
+ *
+ * @example isUnnamedChatTitle('New Chat [2026-05-09 07:05]'); // true
+ */
+export function isUnnamedChatTitle(title: string): boolean {
+  return title.trim() === '' || TIMESTAMP_CHAT_TITLE_PATTERN.test(title);
 }
 
 export function clampChatTitlePromptLength(value: number): number {

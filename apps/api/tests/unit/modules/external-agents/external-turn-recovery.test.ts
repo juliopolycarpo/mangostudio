@@ -215,6 +215,17 @@ describe('external turn recovery', () => {
     expect(content).toEqual([{ type: 'text', text: 'a finished paragraph' }]);
   });
 
+  it('records an approval as cancelled when the user stopped the turn', async () => {
+    const messageId = await insertGeneratingMessage([
+      { ...ACTIVE_TURN_PART },
+      { ...PENDING_APPROVAL_PART },
+    ]);
+
+    await reconcileExternalTurns({ reason: 'cancelled-by-user', chatId }, getDb());
+
+    expect((await readParts(messageId)).parts[1]).toMatchObject({ decisionSource: 'cancelled' });
+  });
+
   it('seals an approval nobody will ever answer', async () => {
     const messageId = await insertGeneratingMessage([
       { ...ACTIVE_TURN_PART },

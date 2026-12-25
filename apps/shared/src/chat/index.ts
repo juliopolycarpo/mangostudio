@@ -82,6 +82,6 @@ export {
   clampChatTitlePromptLength,
   createPromptChatTitle,
   createTimestampChatTitle,
-  isTimestampChatTitle,
+  isUnnamedChatTitle,
   sanitizeGeneratedChatTitle,
 } from './title';

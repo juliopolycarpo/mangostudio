@@ -50,11 +50,13 @@ export function ExternalApprovalCard({ part, chatId = null }: ExternalApprovalCa
   const [optimisticDecision, setOptimisticDecision] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const expired = useApprovalExpiry(part);
+  const expired = useApprovalExpiry(part) && optimisticDecision === null;
 
-  // The persisted part is authoritative: a decision that reached the server wins
-  // over anything this card believes about its own click.
-  const decisionSource = part.decisionSource;
+  // The part is authoritative, with one exception: the end of the turn marks an approval as
+  // unanswered when no answer was echoed to this page, and the hub's acceptance of this card's
+  // own click says otherwise.
+  const isUnanswered = part.decisionSource === 'expired' || part.decisionSource === 'cancelled';
+  const decisionSource = isUnanswered && optimisticDecision !== null ? 'user' : part.decisionSource;
   const decision = part.decision ?? optimisticDecision;
   const pending = decisionSource === undefined && optimisticDecision === null;
   const interactive = pending && !expired && chatId !== null;

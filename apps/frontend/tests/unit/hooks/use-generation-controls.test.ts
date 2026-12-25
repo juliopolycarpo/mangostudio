@@ -1,7 +1,20 @@
 import { describe, expect, it, jest } from 'bun:test';
 
+import type { ChatAttachment } from '@mangostudio/shared/chat';
+
 import { useGenerationControls } from '../../../src/hooks/use-generation-controls';
 import { act, renderHook } from '../../support/harness/render';
+
+const FILE: ChatAttachment = {
+  id: 'file-1',
+  chatId: 'chat-1',
+  originalName: 'cat.png',
+  mimeType: 'image/png',
+  sizeBytes: 4,
+  kind: 'image',
+  url: '/uploads/cat.png',
+  createdAt: 1,
+};
 
 describe('useGenerationControls', () => {
   it.each([
@@ -15,10 +28,10 @@ describe('useGenerationControls', () => {
     act(() => result.current.setImageToolIntent(true));
 
     await act(async () => {
-      await result.current.handleSubmit('a cat', ['file-1']);
+      await result.current.handleSubmit('a cat', [FILE]);
     });
 
-    expect(handleRespond).toHaveBeenCalledWith('a cat', 'image_generation_requested', ['file-1']);
+    expect(handleRespond).toHaveBeenCalledWith('a cat', 'image_generation_requested', [FILE]);
     expect(result.current.imageToolIntent).toBe(expected);
   });
 

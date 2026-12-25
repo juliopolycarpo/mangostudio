@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 
+import type { ChatAttachment } from '@mangostudio/shared/chat';
 import { en } from '@mangostudio/shared/i18n';
 import type { MessagePart } from '@mangostudio/shared/types';
 import { useQueryClient } from '@tanstack/react-query';
@@ -732,6 +733,35 @@ describe('useTextGeneration — subagent lifecycle events', () => {
   });
 });
 
+describe('useTextGeneration — attachments', () => {
+  it('shows the files with the message at once, and sends their ids', async () => {
+    const attachment: ChatAttachment = {
+      id: 'att-1',
+      chatId: 'chat-1',
+      originalName: 'mango.png',
+      mimeType: 'image/png',
+      sizeBytes: 4,
+      kind: 'image',
+      url: '/uploads/mango.png',
+      createdAt: 1,
+    };
+    mockStream.mockReset();
+    mockStream.mockImplementation(
+      makeStreamFn([{ type: 'done', done: true, generationTime: '0.5s' }])
+    );
+    const props = makeProps();
+
+    const { result } = renderHook(() => useTextGeneration(props));
+    await act(async () => {
+      await result.current.handleRespond('What is this?', undefined, [attachment]);
+    });
+
+    const [, [userMessage]] = props.appendOptimisticMessages.mock.calls[0];
+    expect(userMessage).toMatchObject({ role: 'user', attachments: [attachment] });
+    expect(mockStream.mock.calls[0][0]).toMatchObject({ attachmentIds: ['att-1'] });
+  });
+});
+
 describe('useTextGeneration — prompt title auto rename', () => {
   beforeEach(() => {
     mockStream.mockReset();
@@ -769,6 +799,28 @@ describe('useTextGeneration — prompt title auto rename', () => {
     await waitFor(() =>
       expect(props.chats.updateChat).toHaveBeenCalledWith('chat-new', {
         title: 'Explain deterministic testing...',
+      })
+    );
+  });
+
+  it('names a chat the hub created without a title from its first prompt', async () => {
+    const props = makeProps();
+    props.chats = {
+      ...props.chats,
+      currentChat: { id: 'chat-1', title: '', createdAt: 1, updatedAt: 1 },
+    } as unknown as TextGenerationProps['chats'];
+    mockStream.mockImplementation(
+      makeStreamFn([{ type: 'done', done: true, generationTime: '0.5s' }])
+    );
+
+    const { result } = renderHook(() => useTextGeneration(props));
+    await act(async () => {
+      await result.current.handleRespond('Continue the migration');
+    });
+
+    await waitFor(() =>
+      expect(props.chats.updateChat).toHaveBeenCalledWith('chat-1', {
+        title: 'Continue the migration',
       })
     );
   });
