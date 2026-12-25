@@ -166,6 +166,21 @@ Reads the contents of a file from disk, as line-numbered text or as raw bytes.
   read-before-overwrite guard satisfiable for a binary file — no bypass argument exists on
   `write_file`.
 
+### Line endings in file edits
+
+Models write plain line feeds, also after reading a file with CRLF endings. When every line break
+of the file is CRLF and the call has no carriage return, `edit_file`, `replace_range` and
+`apply_patch` match its line breaks as CRLF and save the new lines with CRLF. In a file with
+mixed endings, or when the call has a carriage return, the text is matched and saved as given.
+Lines the call does not replace keep their endings.
+
+`write_file`, `create_file` and `apply_patch`'s `Add File` save the content as given. They supply
+the whole file, so the result has the endings of the content, and `write_file` is how a model
+converts a CRLF file to LF.
+
+The runtime does this, not the hub. An environment with an older runtime saves plain line feeds
+and refuses a multi-line `edit_file` on a CRLF file, until its runtime is updated.
+
 ### `list_directory`
 
 Lists files and directories at a path.

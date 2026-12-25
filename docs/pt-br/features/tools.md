@@ -183,6 +183,23 @@ Lê o conteúdo de um arquivo do disco, como texto numerado por linha ou como by
   que torna satisfazível a guarda de leitura-antes-de-sobrescrever do `write_file` para um arquivo
   binário — nenhum argumento de bypass existe no `write_file`.
 
+### Finais de linha nas edições de arquivo
+
+Os modelos escrevem quebras de linha LF simples, mesmo depois de ler um arquivo com finais CRLF.
+Quando toda quebra de linha do arquivo é CRLF e a chamada não tem nenhum carriage return,
+`edit_file`, `replace_range` e `apply_patch` comparam as quebras de linha da chamada como CRLF e
+gravam as linhas novas com CRLF. Em um arquivo com finais misturados, ou quando a chamada tem um
+carriage return, o texto é comparado e gravado como veio. As linhas que a chamada não substitui
+mantêm seus finais.
+
+`write_file`, `create_file` e o `Add File` do `apply_patch` gravam o conteúdo como veio. Eles
+fornecem o arquivo inteiro, então o resultado tem os finais de linha do conteúdo, e o `write_file`
+é a forma de um modelo converter um arquivo CRLF para LF.
+
+Quem faz isso é o runtime, não o hub. Um ambiente com um runtime mais antigo grava quebras LF
+simples e recusa um `edit_file` de várias linhas em um arquivo CRLF, até que o runtime seja
+atualizado.
+
 ### `list_directory`
 
 Lista arquivos e diretórios em um caminho.

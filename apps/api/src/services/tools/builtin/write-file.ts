@@ -31,6 +31,7 @@ const definition = {
     'Writes text content to a file on disk. Creates parent directories if they do not exist. ' +
     'Overwriting an existing file requires reading all of it with read_file first, and replaces ' +
     'every line: prefer edit_file for an exact text change or replace_range for a line change. ' +
+    'Line endings are saved as given. ' +
     'Use this when the user asks to create, write, or save a whole file.',
   parameters: {
     type: 'object',
