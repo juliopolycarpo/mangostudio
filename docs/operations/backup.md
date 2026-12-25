@@ -120,6 +120,9 @@ it ends. A signal repeated within 5 seconds changes nothing. If the cleanup hang
 a network share that stopped answering, Ctrl+C or SIGTERM after those 5 seconds ends the process
 at once and can leave the staging folders behind.
 
+A backup whose output goes to a file goes on when the terminal closes. For a large hub over SSH, use
+`nohup mangostudio backup <file> > backup.log 2>&1 &` and read the log for the result.
+
 To check an archive, unpack it into a new, private folder and compare the hashes. This needs `jq`;
 on macOS use `shasum -a 256 -c` in place of `sha256sum -c`:
 
