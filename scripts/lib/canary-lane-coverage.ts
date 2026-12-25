@@ -21,6 +21,8 @@ export interface CanaryCoverageApi {
 
 // GitHub's compare endpoint stops listing files at 300.
 const COMPARE_FILE_LIMIT = 300;
+/** How often a range is halved before it counts as unproven; bounds the requests per candidate. */
+const COMPARE_MAX_SPLITS = 5;
 /** Successful runs read per lane; resolveRustCoverage tries only the newest few distinct commits. */
 const NOMINATION_PAGE_SIZE = 20;
 /** Events whose main runs run the whole lane, each listed on its own; the evidence lanes name the same two. */
@@ -35,12 +37,17 @@ function record(value: unknown): Record<string, unknown> | undefined {
 /**
  * Paths changed from `ancestor` to `descendant`, or undefined unless the
  * comparison is a complete, linear ancestor-to-descendant range.
+ *
+ * A range with more files than GitHub lists is read in two halves. Together they
+ * name every path of the whole range, and also one that changed and changed
+ * back, so a split can only make a lane look more relevant, never less.
  */
 function pathsAlongHistory(
   api: CanaryCoverageApi,
   repository: string,
   ancestor: string,
-  descendant: string
+  descendant: string,
+  splitsLeft = COMPARE_MAX_SPLITS
 ): readonly string[] | undefined {
   const comparison = record(api.get(`repos/${repository}/compare/${ancestor}...${descendant}`));
   if (!comparison) return undefined;
@@ -51,10 +58,16 @@ function pathsAlongHistory(
     record(comparison.base_commit)?.sha !== ancestor ||
     record(comparison.merge_base_commit)?.sha !== ancestor ||
     (comparison.truncated !== undefined && comparison.truncated !== false) ||
-    !Array.isArray(comparison.files) ||
-    comparison.files.length >= COMPARE_FILE_LIMIT
+    !Array.isArray(comparison.files)
   )
     return undefined;
+  if (comparison.files.length >= COMPARE_FILE_LIMIT) {
+    const middle = splitsLeft > 0 ? middleCommit(comparison.commits, descendant) : undefined;
+    if (!middle) return undefined;
+    const older = pathsAlongHistory(api, repository, ancestor, middle, splitsLeft - 1);
+    const newer = older && pathsAlongHistory(api, repository, middle, descendant, splitsLeft - 1);
+    return newer && [...new Set([...older, ...newer])];
+  }
   const paths: string[] = [];
   for (const entry of comparison.files) {
     const file = record(entry);
@@ -68,6 +81,13 @@ function pathsAlongHistory(
     if (typeof file.previous_filename === 'string') paths.push(file.previous_filename);
   }
   return paths;
+}
+
+/** The commit halfway along a comparison, or undefined when there is none before `descendant`. */
+function middleCommit(commits: unknown, descendant: string): string | undefined {
+  if (!Array.isArray(commits) || commits.length < 2) return undefined;
+  const sha = record(commits[Math.floor((commits.length - 1) / 2)])?.sha;
+  return isCommitSha(sha) && sha !== descendant ? sha : undefined;
 }
 
 /**

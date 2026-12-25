@@ -610,6 +610,33 @@ describe('canary required validation producers', () => {
         );
       });
 
+      test.each([
+        ['covers the source when neither half holds a relevant change', 'docs/b.md', undefined],
+        ['still finds a relevant change in one half', 'crates/x/src/lib.rs', 'relevant change'],
+        ['stays unproven when a half does', undefined, 'difference unproven'],
+      ])('a range too long for one comparison %s', (_label, newerPath, refusal) => {
+        const middle = 'd'.repeat(40);
+        const api = new FakeQualificationApi();
+        api.absent(43);
+        api.absent(44);
+        api.coverLanesFrom(earlierGreen);
+        api.values.set(`compare/${earlierGreen}...${source.sourceSha}`, {
+          status: 'ahead',
+          base_commit: { sha: earlierGreen },
+          merge_base_commit: { sha: earlierGreen },
+          commits: [{ sha: middle }, { sha: source.sourceSha }],
+          files: Array.from({ length: 300 }, () => ({ filename: 'docs/a.md' })),
+        });
+        api.values.set(`compare/${source.sourceSha}...${earlierGreen}`, { status: 'behind' });
+        api.recordRange(earlierGreen, middle, ['docs/a.md']);
+        if (newerPath) api.recordRange(middle, source.sourceSha, [newerPath]);
+        else api.values.set(`compare/${middle}...${source.sourceSha}`, { status: 'diverged' });
+
+        const qualify = () => qualifyCanarySource(source, api);
+        if (refusal) expect(qualify).toThrow(refusal);
+        else expect(qualify().laneCoverage?.cargo.ranOnSource).toBe(false);
+      });
+
       test('a file renamed from a Cargo Shim path to a docs path is relevant', () => {
         const api = new FakeQualificationApi();
         api.absent(43);
