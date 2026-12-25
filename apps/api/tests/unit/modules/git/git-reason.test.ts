@@ -23,10 +23,12 @@ describe('gitReason', () => {
     'https://ana:s3cret@git.example/a.git',
     'https://ana:s3@cret@git.example/a.git',
     'https://s3cret@git.example/a.git',
+    'https://ana:s3?cret@git.example/a.git',
+    'https://git.example/a.git?private_token=s3cret',
     'https://ana:\x1b[1ms3cret\x1b[0m@git.example/a.git',
   ])('removes the login from %p', (url) => {
     expect(gitReason(`fatal: unable to access '${url}'`)).toBe(
-      "fatal: unable to access 'https://[key]@git.example/a.git'"
+      "fatal: unable to access 'https://git.example/a.git'"
     );
   });
 

@@ -674,7 +674,7 @@ describe('Git write routes', () => {
       details: {
         stderr: [
           'lint failed',
-          'remote https://[key]@git.example/a.git',
+          'remote https://git.example/a.git',
           'problem 1',
           '…',
           'problem 397',
