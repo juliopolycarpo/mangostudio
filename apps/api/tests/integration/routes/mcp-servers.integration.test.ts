@@ -178,9 +178,10 @@ describe('mcp server routes', () => {
       .values({
         id: environmentId,
         userId: testUser.id,
-        name: 'WSL Ubuntu',
+        name: 'WSL for MCP',
         transportKind: 'wsl',
-        configJson: '{"distro":"Ubuntu"}',
+        // Its own distro: the row stays, and tests that remove a runtime ask who else uses one.
+        configJson: '{"distro":"mcp-servers-test"}',
         enabled: 1,
         allowInstalls: 0,
         createdAt: stamp,

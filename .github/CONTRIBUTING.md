@@ -181,7 +181,7 @@ Every PR also runs the repository security gates:
 bun run --filter @mangostudio/api migrate
 ```
 
-If your change requires a schema migration, add the migration file under `apps/api/src/db/migrations/` and run the command above locally to verify it applies cleanly.
+If your change requires a schema migration, add the migration file under `apps/api/src/db/migrations/`, import and list it in `index.ts` there, and run the command above locally to verify it applies cleanly.
 
 ## Security
 

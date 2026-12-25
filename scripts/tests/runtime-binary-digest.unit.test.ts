@@ -279,7 +279,7 @@ describe('missingRuntimeBinaryNotice', () => {
 
     expect(notice).toBe(
       `No mangostudio-runtime binary at ${join(root, 'target', 'debug', 'mangostudio-runtime')} or ${join(root, 'target', 'release', 'mangostudio-runtime')}: ` +
-        'the API unit cases that reach Local will fail. To run them, build it with ' +
+        'the API tests that reach Local will fail. To run them, build it with ' +
         '"cargo build -p mangostudio-runtime --locked" or name one with MANGOSTUDIO_RUNTIME_BINARY.'
     );
   });
@@ -295,7 +295,7 @@ describe('missingRuntimeBinaryNotice', () => {
     );
 
     expect(notice).toBe(
-      `No mangostudio-runtime binary at ${missing}: the API unit cases that reach Local will fail. ` +
+      `No mangostudio-runtime binary at ${missing}: the API tests that reach Local will fail. ` +
         'To run them, MANGOSTUDIO_RUNTIME_BINARY names it; build that file or unset the variable.'
     );
   });

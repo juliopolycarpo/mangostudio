@@ -1042,86 +1042,22 @@ mod tests {
         );
     }
 
+    /// `implement` refuses a name the contract does not declare. This is the other half: a declared
+    /// method without a handler would answer `METHOD_UNSUPPORTED` to every call.
     #[test]
-    fn build_host_implements_exactly_the_current_method_families() {
+    fn build_host_implements_every_method_the_contract_declares() {
         let home = scratch_path("transport-build-host");
         let host = build_host(RuntimeSlot::Host, &home, "9.9.9");
-        assert_eq!(
-            host.registry.implemented_methods(),
-            vec![
-                "external-agent.cancel",
-                "external-agent.close",
-                "external-agent.discover",
-                "external-agent.list-sessions",
-                "external-agent.open",
-                "external-agent.refresh-account-usage",
-                "external-agent.respond",
-                "external-agent.start-review",
-                "external-agent.steer",
-                "external-agent.turn",
-                "fs.apply-patch",
-                "fs.create-file",
-                "fs.delete-file",
-                "fs.edit-file",
-                "fs.glob",
-                "fs.grep",
-                "fs.list-directory",
-                "fs.move-file",
-                "fs.read-file",
-                "fs.replace-range",
-                "fs.write-file",
-                "gh.exec",
-                "gh.mutate",
-                "git.exec",
-                "install.cancel",
-                "install.run",
-                "library.apply",
-                "library.backups",
-                "library.gc",
-                "library.locations",
-                "library.read",
-                "library.read-tree",
-                "library.remove",
-                "library.scan",
-                "library.settings-sources",
-                "library.undo",
-                "mcp.call-tool",
-                "mcp.connect",
-                "mcp.disconnect",
-                "mcp.elicit-response",
-                "mcp.get-prompt",
-                "mcp.list-prompts",
-                "mcp.list-resources",
-                "mcp.list-tools",
-                "mcp.read-resource",
-                "probing.agent-clis",
-                "probing.runtimes",
-                "probing.version-managers",
-                "runtime.discover",
-                "runtime.health",
-                "runtime.update.begin",
-                "runtime.update.chunk",
-                "runtime.update.commit",
-                "shell.run",
-                "snapshot.capture",
-                "snapshot.hash",
-                "snapshot.read-chunk",
-                "snapshot.release",
-                "snapshot.revert",
-                "snapshot.stage-chunk",
-                "terminal.ack",
-                "terminal.attach",
-                "terminal.close",
-                "terminal.detach",
-                "terminal.list",
-                "terminal.open",
-                "terminal.resize",
-                "terminal.write",
-                "workspace.browse",
-                "workspace.resolve-contained",
-                "workspace.validate",
-            ],
-            "the production registry must match its implemented method families"
+        let implemented = host.registry.implemented_methods();
+        let missing: Vec<&str> = mangostudio_runtime_contract::catalog::catalog()
+            .methods
+            .iter()
+            .map(|method| method.name.as_str())
+            .filter(|name| !implemented.contains(name))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "expected a handler for every declared method | received none for: {missing:?}"
         );
     }
 

@@ -279,9 +279,7 @@ const protocolTask = runProtocol
  * SHA-256 of the runtime binary the API unit tests spawn. Turbo caches
  * `test:unit` and hashes only the binary's path, so without the digest a
  * replaced or rebuilt binary replays the pass recorded against the old one.
- * Taken once, before Turbo starts, however many commands the phase runs. With
- * no binary the env is unchanged and the tests report that themselves, about 300
- * times over, so one warning here names the missing build first.
+ * Taken once, before Turbo starts, however many commands the phase runs.
  */
 let unitPhaseEnv: Promise<Record<string, string>> | undefined;
 
@@ -293,20 +291,30 @@ function unitLaneEnv(): Promise<Record<string, string>> {
       const sha256 = digest[RUNTIME_BINARY_DIGEST_ENV];
       if (sha256)
         info(`  runtime binary sha256 ${sha256.slice(0, 12)}… keys the cached API unit tests`);
-      const notice = missingRuntimeBinaryNotice();
-      if (notice) {
-        warn(`  ${notice}`);
-        // The lane prints thousands of lines after this; a failed run ends on it again.
-        process.on('exit', (code) => {
-          if (code !== 0) warn(`\n${notice}`);
-        });
-      }
+      warnOfMissingRuntimeBinary();
       return { ...laneEnv, ...digest };
     } catch (caught) {
       return fatal(caught instanceof Error ? caught.message : String(caught));
     }
   })();
   return unitPhaseEnv;
+}
+
+let warnedOfMissingRuntimeBinary = false;
+
+/**
+ * Without a runtime binary, hundreds of API cases fail, many as a bare 500. Names the missing
+ * build once before the first phase that needs it, and again at the end of a failed run.
+ */
+function warnOfMissingRuntimeBinary(): void {
+  const notice = missingRuntimeBinaryNotice();
+  if (!notice || warnedOfMissingRuntimeBinary) return;
+  warnedOfMissingRuntimeBinary = true;
+  warn(`  ${notice}`);
+  // The lane prints thousands of lines after this; a failed run ends on it again.
+  process.on('exit', (code) => {
+    if (code !== 0) warn(`\n${notice}`);
+  });
 }
 
 /** One task per Turbo invocation a workspace test phase needs. */
@@ -370,6 +378,7 @@ if (results.some((result) => result.exitCode !== 0)) {
 
 if (shouldRunIntegration) {
   info('\nPhase: integration');
+  if (laneWorkspaces.includes('api')) warnOfMissingRuntimeBinary();
   const integrationResults = await runParallel(workspaceLaneTasks('test:integration'));
   results.push(...integrationResults);
 }

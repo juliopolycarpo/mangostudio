@@ -55,8 +55,8 @@ export function laneRuntimeBinaryCandidates(
 
 /**
  * One warning for a lane that is about to run without a runtime binary, or null
- * when one resolves. The API unit lane then fails every case that reaches Local,
- * about 300 of them, each with its own stack; this says so once, up front.
+ * when one resolves. The API lanes then fail every case that reaches Local,
+ * hundreds of them, each with its own stack; this says so once, up front.
  *
  * @example
  * missingRuntimeBinaryNotice({}, '/repo'); // 'No mangostudio-runtime binary at /repo/target/debug/…' or null
@@ -71,7 +71,7 @@ export function missingRuntimeBinaryNotice(
   const remedy = env.MANGOSTUDIO_RUNTIME_BINARY?.trim()
     ? 'MANGOSTUDIO_RUNTIME_BINARY names it; build that file or unset the variable'
     : 'build it with "cargo build -p mangostudio-runtime --locked" or name one with MANGOSTUDIO_RUNTIME_BINARY';
-  return `No mangostudio-runtime binary at ${searched}: the API unit cases that reach Local will fail. To run them, ${remedy}.`;
+  return `No mangostudio-runtime binary at ${searched}: the API tests that reach Local will fail. To run them, ${remedy}.`;
 }
 
 /**
