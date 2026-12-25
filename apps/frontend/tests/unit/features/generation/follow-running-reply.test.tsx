@@ -364,6 +364,58 @@ describe('a page that streams the reply itself', () => {
     await expectPage(page, 'answering: msg-001 | msg-002 | msg-003 | streamed here');
   });
 
+  it.each([
+    { chat: 'the new chat it was sent in', stored: 0, history: '' },
+    { chat: 'a chat still being opened', stored: 2, history: 'msg-001 | msg-002 | ' },
+  ])(
+    'shows a message and its reply in $chat when the first read lands without them',
+    async ({ stored, history }) => {
+      serve(stored);
+      api.hold();
+      const page = renderPage();
+      let onChunk!: (chunk: StreamChunk) => void;
+      hub.stream = (receive) => {
+        onChunk = receive;
+        return new Promise(() => undefined);
+      };
+      await act(async () => {
+        void page.current.generation.handleRespond('first question');
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        api.release();
+        await Bun.sleep(0);
+      });
+      await expectPage(page, `answering: ${history}first question | (empty)`);
+
+      act(() => {
+        for (const chunk of ids) onChunk(chunk);
+        onChunk({ type: 'text', text: 'streamed here', done: false });
+      });
+      await expectPage(page, `answering: ${history}first question | streamed here`);
+    }
+  );
+
+  it('shows a message once when the first read already has it', async () => {
+    serve(2);
+    api.hold();
+    const page = renderPage();
+    hub.stream = () => new Promise(() => undefined);
+    await act(async () => {
+      void page.current.generation.handleRespond('msg-003');
+      await Promise.resolve();
+    });
+
+    startTurnElsewhere();
+    await act(async () => {
+      api.release();
+      await Bun.sleep(0);
+    });
+
+    await expectPage(page, 'answering: msg-001 | msg-002 | msg-003 | first words');
+  });
+
   it('keeps the card of a refused send through later reads, until the next send', async () => {
     hub.stream = (onChunk) => {
       onChunk({ type: 'error', error: 'refused by the hub', done: true });
