@@ -514,6 +514,17 @@ hop, the one your proxy wrote, because every earlier entry is whatever the
 caller sent — a remote browser can put `X-Forwarded-For: 127.0.0.1` on a
 same-origin request, and the guard must not read that as your keyboard.
 
+Sign-in and sign-up allow three attempts in ten seconds per address (per /64
+network for IPv6). They take the **last** hop too, so a caller cannot invent an
+address to keep guessing, or to use up somebody else's attempts. Where the hub
+sees one address for everybody, everybody shares those attempts, and anyone can
+lock the others out for as long as they keep trying. That is the case behind a
+proxy without `TRUST_PROXY=true`, behind a proxy that sets no
+`X-Forwarded-For`, and in a container whose network rewrites the source address
+(Docker Desktop and rootless Docker). With two proxies in a row, the last hop is
+the outer proxy; have the inner one replace `X-Forwarded-For` with the client's
+address.
+
 > **Only enable this behind a proxy that actually sets those headers.** With
 > direct internet exposure, or behind something that forwards a caller's
 > `X-Forwarded-For` verbatim without appending to it, a trusted header lets any

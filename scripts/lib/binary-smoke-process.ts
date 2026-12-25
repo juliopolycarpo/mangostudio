@@ -110,8 +110,9 @@ export function artifactSmokeEnvironment(
     )
     .join(delimiter);
   return {
+    // No `NODE_ENV`: people start the hub without one, and a smoke that sets it hides
+    // what the binary leaves out for them.
     ...env,
-    NODE_ENV: 'production',
     HOME: home,
     USERPROFILE: home,
     MANGO_HOME: home,

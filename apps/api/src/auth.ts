@@ -15,6 +15,7 @@ import { hadAccounts, hasAnyAccount } from './db/accounts';
 import { getDb } from './db/database';
 import type { Database } from './db/types';
 import { assertValidAuthSecret, getConfig } from './lib/config';
+import { isStandaloneExecutable } from './lib/runtime-paths';
 import { isOnlyReachableLocally } from './lib/unclaimed-hub';
 import { SessionConnections } from './plugins/session-connections';
 
@@ -23,6 +24,13 @@ const ALL_ROWS = 1_000_000;
 
 /** Where Better Auth serves its endpoints; the route mounts the handler under it. */
 export const AUTH_BASE_PATH = '/api/auth';
+
+/**
+ * Carries the caller's address to Better Auth, which reads one from headers only.
+ * The auth route overwrites it on every request (`routes/auth.ts`), so a value the
+ * client sent never arrives.
+ */
+export const AUTH_CLIENT_IP_HEADER = 'x-mangostudio-client-ip';
 
 /**
  * Builds a Better Auth instance over `db`. The app uses the memoized `getAuth()`
@@ -60,9 +68,18 @@ export function createAuthInstance(db: Kysely<Database> = getDb()) {
     // path until the process restarts.
     trustedOrigins: () => getConfig().corsOrigins,
 
-    // Better Auth reads at most 100 rows by default, the oldest first. Listing or revoking the
-    // sessions of an account with more of them would silently leave out the newest.
-    advanced: { database: { defaultFindManyLimit: ALL_ROWS } },
+    advanced: {
+      // Better Auth reads at most 100 rows by default, the oldest first. Listing or revoking the
+      // sessions of an account with more of them would silently leave out the newest.
+      database: { defaultFindManyLimit: ALL_ROWS },
+      // Without an address every caller shares one counter per path, and a few wrong
+      // passwords from anywhere lock everybody out of sign-in.
+      ipAddress: { ipAddressHeaders: [AUTH_CLIENT_IP_HEADER] },
+    },
+
+    // Better Auth limits attempts only when `NODE_ENV` is "production", which it reads
+    // while running. Nobody sets that for an installed hub, so the hub says it itself.
+    rateLimit: { enabled: isStandaloneExecutable() || undefined },
 
     // No `session.cookieCache`: a session cached in the cookie is accepted without
     // looking at the database, so a revoked one kept working until the copy expired.
