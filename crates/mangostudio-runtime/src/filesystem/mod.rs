@@ -14,6 +14,8 @@ mod service;
 mod snapshot;
 mod stage;
 mod text;
+#[cfg(windows)]
+mod windows_access_list;
 
 pub(crate) use io::open_read;
 pub(crate) use service::register;

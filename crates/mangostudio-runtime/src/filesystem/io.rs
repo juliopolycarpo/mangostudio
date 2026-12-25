@@ -757,7 +757,7 @@ pub(super) fn restore(
         let replacement = Replacement {
             bytes: content,
             access: access
-                .map(|access| access.or_ownership_of(found.as_ref()))
+                .map(|access| access.or_else_of(found.as_ref()))
                 .or(found),
             destination,
             reread: Reread::for_policy(policy),
@@ -1257,9 +1257,8 @@ fn publish_absent(
     {
         return Ok(None);
     }
-    let private = access.is_some();
-    let created = write_exclusive_in(dir, leaf, path, private, create_error, |created| {
-        if let Some(access) = access {
+    let created = write_exclusive_in(dir, leaf, path, access.as_ref(), create_error, |created| {
+        if let Some(access) = &access {
             access.apply(created)?;
         }
         bytes.rewind()?;
@@ -1271,32 +1270,68 @@ fn publish_absent(
     Ok(Some(created))
 }
 
+/// Creates `name` for content that only those named by `access` may see.
+///
+/// On POSIX the file starts readable by its owner only, until
+/// [`Access::apply`]; on Windows it has its access list before anything is
+/// written. A handle somebody opened on the empty file would otherwise read the
+/// content later. `renamed_by_handle` asks for the right to rename the file
+/// through the handle, which only Windows checks.
+fn create_with(
+    dir: &Dir,
+    name: &Path,
+    access: Option<&Access>,
+    renamed_by_handle: bool,
+) -> std::io::Result<File> {
+    let mut options = CapOpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt as _;
+
+        let _ = renamed_by_handle;
+        if access.is_some() {
+            options.mode(0o600);
+        }
+        Ok(dir.open_with(name, &options)?.into_std())
+    }
+    #[cfg(windows)]
+    {
+        use cap_std::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_GENERIC_WRITE, WRITE_DAC};
+
+        let list = access.and_then(Access::windows_list);
+        let mut rights = FILE_GENERIC_WRITE;
+        if renamed_by_handle {
+            rights |= DELETE;
+        }
+        if list.is_some() {
+            rights |= WRITE_DAC;
+        }
+        options.access_mode(rights);
+        let file = dir.open_with(name, &options)?.into_std();
+        if let Some(Err(cause)) = list.map(|list| list.give_to(&file)) {
+            // It is still empty, and without the list it would let others in.
+            remove_if_same_object(dir, name, &file);
+            return Err(cause);
+        }
+        Ok(file)
+    }
+}
+
 /// After a failed `write_content` the partial file is removed, so a retry does
 /// not find the name taken. A name seen to hold another file by then stays;
 /// [`remove_if_same_object`] says what that check cannot see.
 ///
-/// A `private` file starts readable by its owner only, before `write_content`
-/// gives it its permissions: a handle somebody opened on the empty file would
-/// otherwise read the content later.
 fn write_exclusive_in(
     dir: &Dir,
     leaf: &Path,
     path: &Path,
-    private: bool,
+    access: Option<&Access>,
     to_error: fn(std::io::Error) -> RemoteError,
     write_content: impl FnOnce(&mut File) -> std::io::Result<()>,
 ) -> Result<f64, RemoteError> {
-    let mut options = CapOpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    if private {
-        use cap_std::fs::OpenOptionsExt as _;
-
-        options.mode(0o600);
-    }
-    #[cfg(not(unix))]
-    let _ = private;
-    let mut file = dir.open_with(leaf, &options).map_err(to_error)?.into_std();
+    let mut file = create_with(dir, leaf, access, false).map_err(to_error)?;
     match write_content(&mut file).and_then(|()| file.metadata()) {
         Ok(metadata) => Ok(mtime(&metadata)),
         Err(cause) if remove_if_same_object(dir, leaf, &file) => Err(to_error(cause)),
@@ -1461,7 +1496,20 @@ fn open_write_probe(
     dir.open_with(leaf, &options)
         .or_else(|error| {
             if is_in_use(&error) {
-                return dir.open_with(leaf, &metadata_nofollow_options());
+                let options = metadata_nofollow_options();
+                #[cfg(windows)]
+                let options = {
+                    use cap_std::fs::OpenOptionsExt as _;
+                    use windows_sys::Win32::Storage::FileSystem::{
+                        FILE_READ_ATTRIBUTES, READ_CONTROL,
+                    };
+
+                    // `Access::of` also reads the access list.
+                    let mut options = options;
+                    options.access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL);
+                    options
+                };
+                return dir.open_with(leaf, &options);
             }
             Err(error)
         })
@@ -1555,24 +1603,10 @@ fn write_replacement_in_with_hook(
         destination,
         reread,
     } = replacement;
-    let mut options = CapOpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(windows)]
-    if matches!(destination, Destination::Absent(_)) {
-        use cap_std::fs::OpenOptionsExt as _;
-        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_GENERIC_WRITE};
-
-        // The no-replace rename works on this handle.
-        options.access_mode(FILE_GENERIC_WRITE | DELETE);
-    }
-    #[cfg(unix)]
-    if access.is_some() {
-        use cap_std::fs::OpenOptionsExt as _;
-
-        options.mode(0o600);
-    }
-    let mut file = dir.open_with(temp, &options).map_err(io_error)?.into_std();
     let temp_path = Path::new(temp);
+    let renamed_by_handle = matches!(destination, Destination::Absent(_));
+    let mut file =
+        create_with(dir, temp_path, access.as_ref(), renamed_by_handle).map_err(io_error)?;
     let identity = file_identity(&file).map_err(io_error)?;
     // Nothing is published yet, so a temporary name that still holds the file
     // this call created can go. Otherwise it is another writer's and stays.
@@ -4308,6 +4342,8 @@ mod tests {
                 }
                 #[cfg(target_os = "linux")]
                 crate::filesystem::access::give_a_group_and_a_list(&from);
+                #[cfg(windows)]
+                crate::filesystem::windows_access_list::give_an_own_list(&from, false);
                 let access_of = |path| Access::of(&File::open(path).unwrap()).unwrap();
                 let access = access_of(&from);
 
@@ -4576,9 +4612,10 @@ mod tests {
 
         let root = scratch_dir("fs-exclusive-private");
         let path = root.join("secret");
+        let access = Access::of(&File::open(&root).unwrap()).unwrap();
         for (label, policy) in write_policies(&root) {
             with_write_parent(&policy, &path, |dir, leaf| {
-                write_exclusive_in(dir, leaf, &path, true, create_error, |file| {
+                write_exclusive_in(dir, leaf, &path, Some(&access), create_error, |file| {
                     let mode = file.metadata()?.permissions().mode() & 0o777;
                     assert_eq!(
                         mode, 0o600,
@@ -4601,7 +4638,7 @@ mod tests {
         for (label, policy) in write_policies(&root) {
             let create = |write_content: &dyn Fn(&mut File) -> std::io::Result<()>| {
                 with_write_parent(&policy, &path, |dir, leaf| {
-                    write_exclusive_in(dir, leaf, &path, false, create_error, write_content)
+                    write_exclusive_in(dir, leaf, &path, None, create_error, write_content)
                 })
                 .expect_err("the content write fails")
             };

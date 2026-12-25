@@ -184,8 +184,11 @@ junction = { version = "2.1.0", default-features = false }
 # Threading also provides OpenProcess/WaitForSingleObject for lock-holder liveness,
 # GetExitCodeProcess for the contained child, OpenProcessToken for the owner-only module's own
 # SID lookup, and CREATE_NO_WINDOW.
+# Wdk_System_SystemServices: RtlValidRelativeSecurityDescriptor, which checks a file's access
+# list from a checkpoint before it is used.
 windows-sys = { workspace = true, features = [
   "Wdk_Storage_FileSystem",
+  "Wdk_System_SystemServices",
   "Win32_Globalization",
   "Win32_Networking_WinSock",
   "Win32_Storage_FileSystem",

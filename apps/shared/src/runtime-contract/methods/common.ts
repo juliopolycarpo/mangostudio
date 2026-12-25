@@ -80,9 +80,9 @@ export const RuntimeFileModeSchema = Type.Integer({
 });
 
 /**
- * Whose file it is: owner, group and, on Linux, the POSIX access list. Only the
- * runtime that wrote the value reads it. Absent wherever the mode is, and from a
- * runtime that predates the member.
+ * Whose file it is: owner, group and, on Linux, the POSIX access list; on Windows
+ * the file's own access list, if it has one. Only the runtime that wrote the
+ * value reads it. Absent from a runtime that predates the member.
  */
 export const RuntimeFileOwnerSchema = Type.String({
   description: 'Owner, group and access list of the file, opaque to the hub.',

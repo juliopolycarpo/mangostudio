@@ -3,18 +3,23 @@
 
 use std::fs::{self, File};
 
+#[cfg(unix)]
 use base64::Engine as _;
+#[cfg(unix)]
 use base64::engine::general_purpose::STANDARD;
+#[cfg(unix)]
 use serde::Deserialize;
 
-/// The permissions of a file and, on POSIX, whose it is.
-///
-/// Windows has only its attributes here: a file gets the access list its
-/// directory hands down.
+#[cfg(windows)]
+pub(super) use super::windows_access_list::WindowsAccessList as Ownership;
+
+/// The permissions of a file and whose it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Access {
-    pub(super) permissions: fs::Permissions,
-    /// Unknown for a checkpoint from before it was recorded.
+    /// Unknown for a checkpoint on Windows, where they are the attributes.
+    permissions: Option<fs::Permissions>,
+    /// Unknown for a checkpoint from before it was recorded. On Windows it is
+    /// the access list, and `None` means the one the directory hands down.
     ownership: Option<Ownership>,
 }
 
@@ -23,6 +28,7 @@ pub(super) struct Access {
 ///
 /// A checkpoint carries it as `uid:gid` or `uid:gid:<list in base64>`, which
 /// nothing but the runtime reads.
+#[cfg(unix)]
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub(super) struct Ownership {
@@ -31,6 +37,7 @@ pub(super) struct Ownership {
     list: Option<Vec<u8>>,
 }
 
+#[cfg(unix)]
 impl TryFrom<String> for Ownership {
     type Error = String;
 
@@ -48,6 +55,7 @@ impl TryFrom<String> for Ownership {
     }
 }
 
+#[cfg(unix)]
 impl std::fmt::Display for Ownership {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{}:{}", self.uid, self.gid)?;
@@ -72,37 +80,40 @@ impl Access {
                 list: access_list::read(file)?,
             })
         };
-        #[cfg(not(unix))]
-        let ownership = None;
+        #[cfg(windows)]
+        let ownership = Ownership::of(file)?;
         Ok(Self {
-            permissions: metadata.permissions(),
+            permissions: Some(metadata.permissions()),
             ownership,
         })
     }
 
-    /// What a checkpoint recorded, or `None` where there is nothing to apply: a
-    /// checkpoint without a mode, or Windows.
+    /// What a checkpoint recorded, or `None` where there is nothing to apply.
     pub(super) fn recorded(mode: Option<u32>, ownership: Option<Ownership>) -> Option<Self> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
 
             mode.map(|mode| Self {
-                permissions: fs::Permissions::from_mode(mode & 0o7777),
+                permissions: Some(fs::Permissions::from_mode(mode & 0o7777)),
                 ownership,
             })
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
-            let _ = (mode, ownership);
-            None
+            let _ = mode;
+            ownership.map(|ownership| Self {
+                permissions: None,
+                ownership: Some(ownership),
+            })
         }
     }
 
-    /// The same with the ownership of `other` if this one's is unknown.
-    pub(super) fn or_ownership_of(mut self, other: Option<&Self>) -> Self {
-        if self.ownership.is_none() {
-            self.ownership = other.and_then(|other| other.ownership.clone());
+    /// The same with what `other` has wherever this one's is unknown.
+    pub(super) fn or_else_of(mut self, other: Option<&Self>) -> Self {
+        if let Some(other) = other {
+            self.permissions = self.permissions.or_else(|| other.permissions.clone());
+            self.ownership = self.ownership.or_else(|| other.ownership.clone());
         }
         self
     }
@@ -114,7 +125,7 @@ impl Access {
         {
             use std::os::unix::fs::PermissionsExt as _;
 
-            Some(self.permissions.mode() & 0o7777)
+            Some(self.permissions.as_ref()?.mode() & 0o7777)
         }
         #[cfg(not(unix))]
         None
@@ -125,20 +136,31 @@ impl Access {
         self.ownership.as_ref().map(ToString::to_string)
     }
 
-    /// Gives this access to `file`, which so far only its owner may open.
+    /// Gives this access to `file`. On POSIX only its owner may open it so far;
+    /// on Windows it already has the access list, see `create_with` in `io.rs`.
     ///
     /// Only root may give a file away, and others only to a group they are in.
     /// What cannot be kept is left out, and [`narrowed`] then makes sure that
     /// nobody is let in who was not before.
     pub(super) fn apply(&self, file: &File) -> std::io::Result<()> {
+        let Some(permissions) = self.permissions.clone() else {
+            return Ok(());
+        };
         #[cfg(unix)]
         if let Some(ownership) = &self.ownership {
             use std::os::unix::fs::PermissionsExt as _;
 
-            let mode = apply_ownership(ownership, self.permissions.mode() & 0o7777, file)?;
+            let mode = apply_ownership(ownership, permissions.mode() & 0o7777, file)?;
             return file.set_permissions(fs::Permissions::from_mode(mode));
         }
-        file.set_permissions(self.permissions.clone())
+        file.set_permissions(permissions)
+    }
+
+    /// The access list a new file has to be given, if its directory does not
+    /// hand down the right one.
+    #[cfg(windows)]
+    pub(super) fn windows_list(&self) -> Option<&Ownership> {
+        self.ownership.as_ref()
     }
 }
 
@@ -314,10 +336,11 @@ pub(super) fn give_a_group_and_a_list(path: &std::path::Path) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn ownership_is_read_back_as_recorded_and_anything_else_is_refused() {
         for list in [None, Some(vec![2, 0, 0, 0])] {
