@@ -3990,6 +3990,8 @@ export const messages = {
         baseUrlLabel: 'URL base',
         baseUrlHint: 'http://host:porta ou https://… — o runtime serve WebSocket em /.',
         stepServe: 'Escute o MangoStudio naquela máquina',
+        serveBehindProxy:
+          'O runtime não serve HTTPS: configure um proxy reverso naquela máquina para encaminhar este endereço à porta abaixo.',
         stepServePowerShell: 'No Windows, no PowerShell',
         stepService: 'Manter rodando após sair da sessão',
         serviceHint:

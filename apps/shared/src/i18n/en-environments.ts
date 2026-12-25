@@ -580,6 +580,8 @@ export const messages: FeatureMessages<'environments'> = {
         baseUrlLabel: 'Base URL',
         baseUrlHint: 'http://host:port or https://… — the runtime serves WebSocket on /.',
         stepServe: 'Listen for MangoStudio on that machine',
+        serveBehindProxy:
+          'The runtime does not serve HTTPS: have a reverse proxy on that machine forward this address to the port below.',
         stepServePowerShell: 'On Windows, in PowerShell',
         stepService: 'Keep it running after you log out',
         serviceHint:

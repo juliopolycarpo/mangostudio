@@ -75,6 +75,32 @@ describe('Direct URL card', () => {
     ]);
   });
 
+  it.each([
+    ['https://runtime.example.com', '127.0.0.1:8787'],
+    ['https://runtime.example.com:8443', '127.0.0.1:8787'],
+    // The proxy already has the port the card would print.
+    ['https://runtime.example.com:8787', '127.0.0.1:8788'],
+  ])('prints a loopback port for the proxy in front of %s', async (baseUrl, listen) => {
+    scenario.respondWithJson('GET', '/api/environments', {
+      body: [{ ...LAN_BOX, config: { baseUrl } }],
+    });
+    render(<EnvironmentEntitiesOverview />);
+    const panel = await screen.findByTestId('direct-url-panel');
+
+    expect(panel.querySelector('code')).toHaveTextContent(
+      new RegExp(`serve --listen ${RegExp.escape(listen)}$`)
+    );
+    expect(within(panel).getByText(labels.serveBehindProxy)).toBeInTheDocument();
+  });
+
+  it('does not ask for a proxy in front of an http address', async () => {
+    render(<EnvironmentEntitiesOverview />);
+    const panel = await screen.findByTestId('direct-url-panel');
+
+    expect(panel.querySelector('code')).toHaveTextContent(/serve --listen 192\.168\.1\.10:8787$/);
+    expect(within(panel).queryByText(labels.serveBehindProxy)).toBeNull();
+  });
+
   it('asks for the scheme at the address field instead of sending the address', async () => {
     const user = userEvent.setup();
     render(<EnvironmentEntitiesOverview />);
