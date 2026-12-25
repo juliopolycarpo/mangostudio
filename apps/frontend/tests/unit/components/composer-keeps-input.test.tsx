@@ -15,6 +15,12 @@ import { act, createEvent, fireEvent, screen, waitFor } from '@testing-library/r
 import userEvent from '@testing-library/user-event';
 
 import { InputBar } from '../../../src/features/chat/components/InputBar';
+import { returnToComposer } from '../../../src/features/chat/lib/composer-draft-store';
+import {
+  forgetRefusedSend,
+  keepRefusedSend,
+  withRefusedSend,
+} from '../../../src/features/chat/lib/refused-sends';
 import { render } from '../../support/harness/render';
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
@@ -209,6 +215,52 @@ describe('composer: files the hub would refuse', () => {
     expect(await screen.findByText(/Could not attach notes\.pdf/)).toHaveTextContent(
       'Could not attach scan.pdf: the limit is 20 MB per file. Could not attach notes.pdf.'
     );
+  });
+});
+
+describe('composer: a message that came back, though the hub had it', () => {
+  it('lets go of the files that went with it, and keeps one attached since', async () => {
+    const question = {
+      id: 'question',
+      chatId: 'chat-1',
+      role: 'user' as const,
+      text: 'what is wrong here?',
+      timestamp: 5,
+      attachments: [SCREENSHOT],
+    };
+    const page = (...messages: (typeof question)[]) => ({
+      pages: [{ messages, nextCursor: null }],
+      pageParams: [null],
+    });
+    // The connection is lost before the hub says that it has the message.
+    const loseConnection = (prompt: string) => {
+      keepRefusedSend('chat-1', page(question), [question.id], true);
+      returnToComposer('chat-1', prompt);
+      return Promise.resolve(false);
+    };
+    const upload = holdRequestsTo('/api/upload/chat');
+    render(<InputBar chatId="chat-1" onSubmit={loseConnection} />);
+    const user = userEvent.setup();
+    const box = screen.getByRole('textbox');
+    const attach = async (attachment: ChatAttachment, index: number) => {
+      box.focus();
+      await user.paste(pngClipboard(attachment.originalName));
+      await waitFor(() => expect(upload.held).toHaveLength(index + 1));
+      await upload.answer(index, { attachment });
+    };
+    await attach(SCREENSHOT, 0);
+    await user.type(box, 'what is wrong here?{Enter}');
+    expect(await screen.findByText('screenshot.png')).toBeInTheDocument();
+    await attach({ ...SCREENSHOT, id: 'att-2', originalName: 'later.png' }, 1);
+
+    act(() => {
+      withRefusedSend('chat-1', page({ ...question, id: 'stored', timestamp: 9 }));
+    });
+    forgetRefusedSend('chat-1');
+
+    expect(box).toHaveValue('');
+    expect(screen.queryByText('screenshot.png')).not.toBeInTheDocument();
+    expect(screen.getByText('later.png')).toBeInTheDocument();
   });
 });
 

@@ -83,6 +83,26 @@ export function withdrawFromComposer(chatId: string, prompt: string): void {
   }
 }
 
+/**
+ * Files a message on the hub holds. The composer keeps its unsent files itself, so it is told
+ * which ones to let go: the hub refuses a send that names a file of another message.
+ */
+const sentAttachmentListeners = new Set<(attachmentIds: readonly string[]) => void>();
+
+export function withdrawAttachmentsFromComposer(attachmentIds: readonly string[]): void {
+  if (attachmentIds.length === 0) return;
+  for (const listener of sentAttachmentListeners) listener(attachmentIds);
+}
+
+export function onAttachmentsWithdrawn(
+  listener: (attachmentIds: readonly string[]) => void
+): () => void {
+  sentAttachmentListeners.add(listener);
+  return () => {
+    sentAttachmentListeners.delete(listener);
+  };
+}
+
 export function subscribeComposerDrafts(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -116,4 +136,5 @@ export function resetComposerDraftsForTest(): void {
   drafts.clear();
   listeners.clear();
   focusListeners.clear();
+  sentAttachmentListeners.clear();
 }
