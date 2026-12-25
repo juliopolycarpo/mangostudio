@@ -139,7 +139,7 @@ export const requireCookieAuth = new Elysia({ name: 'require-cookie-auth' })
   .onBeforeHandle('plugin', ({ authenticationMethod }) => {
     if (authenticationMethod === 'api-key') {
       return status(403, {
-        error: 'API keys cannot manage API keys',
+        error: 'API keys cannot manage the account or its API keys',
         code: ERROR_CODES.API_KEY_SCOPE_FORBIDDEN,
       } satisfies ApiErrorResponse);
     }

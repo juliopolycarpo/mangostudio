@@ -31,7 +31,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 
 import { getWebSocketBaseUrl } from '@/lib/api-base-url';
-import { scheduleLoginRedirect } from '@/lib/auth-navigate';
+import { onSessionReplaced, scheduleLoginRedirect } from '@/lib/auth-navigate';
 import {
   nextReconnectDelay,
   RECONNECT_MAX_FAILURES,
@@ -306,6 +306,9 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
   }
 
   connect();
+  const stopWatchingSession = onSessionReplaced(() => {
+    if (status === 'unauthorized') connect();
+  });
 
   return {
     send(bytes: Uint8Array): void {
@@ -334,6 +337,7 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
     },
     dispose(): void {
       disposed = true;
+      stopWatchingSession();
       clearReconnectTimer();
       closeSocket();
     },

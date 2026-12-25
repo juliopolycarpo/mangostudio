@@ -1,4 +1,6 @@
 {
+  "/api/account/sessions": ["delete", "get"],
+  "/api/account/sessions/{id}": ["delete"],
   "/api/activity/": ["get"],
   "/api/api-keys/": ["get", "post"],
   "/api/api-keys/{id}": ["delete"],

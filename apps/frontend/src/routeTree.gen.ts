@@ -28,6 +28,7 @@ import { Route as AuthenticatedEnvironmentsMachineRouteImport } from './routes/_
 import { Route as AuthenticatedEnvironmentsRuntimesRouteImport } from './routes/_authenticated/environments/runtimes'
 import { Route as AuthenticatedLibrarySplatRouteImport } from './routes/_authenticated/library/$'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
+import { Route as AuthenticatedSettingsAccountRouteImport } from './routes/_authenticated/settings/account'
 import { Route as AuthenticatedSettingsAgentsRouteImport } from './routes/_authenticated/settings/agents'
 import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
 import { Route as AuthenticatedSettingsConnectorsRouteImport } from './routes/_authenticated/settings/connectors'
@@ -195,6 +196,16 @@ const AuthenticatedSettingsIndexRoute =
     path: '/',
     getParentRoute: () => AuthenticatedSettingsRoute,
   } as any)
+const AuthenticatedSettingsAccountRoute =
+  AuthenticatedSettingsAccountRouteImport.update({
+    id: '/account',
+    path: '/account',
+    getParentRoute: () => AuthenticatedSettingsRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/settings/account.lazy').then(
+      (d) => d.Route,
+    ),
+  )
 const AuthenticatedSettingsAgentsRoute =
   AuthenticatedSettingsAgentsRouteImport.update({
     id: '/agents',
@@ -463,6 +474,7 @@ export interface FileRoutesByFullPath {
   '/environments/machine': typeof AuthenticatedEnvironmentsMachineRoute
   '/environments/runtimes': typeof AuthenticatedEnvironmentsRuntimesRoute
   '/library/$': typeof AuthenticatedLibrarySplatRoute
+  '/settings/account': typeof AuthenticatedSettingsAccountRoute
   '/settings/agents': typeof AuthenticatedSettingsAgentsRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/connectors': typeof AuthenticatedSettingsConnectorsRoute
@@ -507,6 +519,7 @@ export interface FileRoutesByTo {
   '/environments/machine': typeof AuthenticatedEnvironmentsMachineRoute
   '/environments/runtimes': typeof AuthenticatedEnvironmentsRuntimesRoute
   '/library/$': typeof AuthenticatedLibrarySplatRoute
+  '/settings/account': typeof AuthenticatedSettingsAccountRoute
   '/settings/agents': typeof AuthenticatedSettingsAgentsRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/connectors': typeof AuthenticatedSettingsConnectorsRoute
@@ -555,6 +568,7 @@ export interface FileRoutesById {
   '/_authenticated/environments/machine': typeof AuthenticatedEnvironmentsMachineRoute
   '/_authenticated/environments/runtimes': typeof AuthenticatedEnvironmentsRuntimesRoute
   '/_authenticated/library/$': typeof AuthenticatedLibrarySplatRoute
+  '/_authenticated/settings/account': typeof AuthenticatedSettingsAccountRoute
   '/_authenticated/settings/agents': typeof AuthenticatedSettingsAgentsRoute
   '/_authenticated/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/_authenticated/settings/connectors': typeof AuthenticatedSettingsConnectorsRoute
@@ -604,6 +618,7 @@ export interface FileRouteTypes {
     | '/environments/machine'
     | '/environments/runtimes'
     | '/library/$'
+    | '/settings/account'
     | '/settings/agents'
     | '/settings/appearance'
     | '/settings/connectors'
@@ -648,6 +663,7 @@ export interface FileRouteTypes {
     | '/environments/machine'
     | '/environments/runtimes'
     | '/library/$'
+    | '/settings/account'
     | '/settings/agents'
     | '/settings/appearance'
     | '/settings/connectors'
@@ -695,6 +711,7 @@ export interface FileRouteTypes {
     | '/_authenticated/environments/machine'
     | '/_authenticated/environments/runtimes'
     | '/_authenticated/library/$'
+    | '/_authenticated/settings/account'
     | '/_authenticated/settings/agents'
     | '/_authenticated/settings/appearance'
     | '/_authenticated/settings/connectors'
@@ -866,6 +883,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/settings/'
       preLoaderRoute: typeof AuthenticatedSettingsIndexRouteImport
+      parentRoute: typeof AuthenticatedSettingsRoute
+    }
+    '/_authenticated/settings/account': {
+      id: '/_authenticated/settings/account'
+      path: '/account'
+      fullPath: '/settings/account'
+      preLoaderRoute: typeof AuthenticatedSettingsAccountRouteImport
       parentRoute: typeof AuthenticatedSettingsRoute
     }
     '/_authenticated/settings/agents': {
@@ -1145,6 +1169,7 @@ const AuthenticatedSettingsProvidersRouteWithChildren =
   )
 
 interface AuthenticatedSettingsRouteChildren {
+  AuthenticatedSettingsAccountRoute: typeof AuthenticatedSettingsAccountRoute
   AuthenticatedSettingsAgentsRoute: typeof AuthenticatedSettingsAgentsRoute
   AuthenticatedSettingsAppearanceRoute: typeof AuthenticatedSettingsAppearanceRoute
   AuthenticatedSettingsConnectorsRoute: typeof AuthenticatedSettingsConnectorsRoute
@@ -1164,6 +1189,7 @@ interface AuthenticatedSettingsRouteChildren {
 }
 
 const AuthenticatedSettingsRouteChildren: AuthenticatedSettingsRouteChildren = {
+  AuthenticatedSettingsAccountRoute: AuthenticatedSettingsAccountRoute,
   AuthenticatedSettingsAgentsRoute: AuthenticatedSettingsAgentsRoute,
   AuthenticatedSettingsAppearanceRoute: AuthenticatedSettingsAppearanceRoute,
   AuthenticatedSettingsConnectorsRoute: AuthenticatedSettingsConnectorsRoute,

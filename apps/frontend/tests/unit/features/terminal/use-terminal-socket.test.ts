@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import {
   decodeTerminalClientMessage,
@@ -12,6 +12,7 @@ import {
   type TerminalSocketOptions,
   type TerminalSocketStatus,
 } from '../../../../src/features/terminal/use-terminal-socket';
+import { scheduleLoginRedirect, setAuthNavigate } from '../../../../src/lib/auth-navigate';
 import { SOCKET_HEARTBEAT_MS } from '../../../../src/lib/realtime/reconnect-backoff';
 import { advanceTimersByTimeAsync, useFakeTimers } from '../../../support/harness/timers';
 import { FakeTerminalSocket } from './fake-terminal-socket';
@@ -26,6 +27,12 @@ describe('createTerminalSocket', () => {
   let connectedCount = 0;
   let writeErrors: TerminalWriteError[] = [];
   let onUnauthorized: ReturnType<typeof jest.fn>;
+  const opened: TerminalSocket[] = [];
+
+  // A socket left behind still listens for a replaced session.
+  afterEach(() => {
+    for (const socket of opened.splice(0)) socket.dispose();
+  });
 
   beforeEach(() => {
     FakeTerminalSocket.instances = [];
@@ -41,7 +48,7 @@ describe('createTerminalSocket', () => {
   });
 
   function createSocket(overrides: Partial<TerminalSocketOptions> = {}): TerminalSocket {
-    return createTerminalSocket({
+    const socket = createTerminalSocket({
       sessionId: 'session-1',
       createSocket: (url) => new FakeTerminalSocket(url) as unknown as WebSocket,
       resolveUrl: (sessionId) => `ws://terminal.test/api/terminal/${sessionId}`,
@@ -58,6 +65,8 @@ describe('createTerminalSocket', () => {
       },
       ...overrides,
     });
+    opened.push(socket);
+    return socket;
   }
 
   function lastSocket(): FakeTerminalSocket {
@@ -191,6 +200,19 @@ describe('createTerminalSocket', () => {
     expect(statuses.at(-1)).toBe('unauthorized');
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
     expect(FakeTerminalSocket.instances).toHaveLength(1); // no reconnect attempt
+  });
+
+  it('attaches again after a 4401 when the browser turned out to hold a new session', async () => {
+    setAuthNavigate(jest.fn(), () => Promise.resolve(true));
+    createSocket({ onUnauthorized: scheduleLoginRedirect });
+    lastSocket().open();
+
+    lastSocket().drop(TERMINAL_SOCKET_CLOSE_CODES.UNAUTHORIZED);
+    await advanceTimersByTimeAsync(100);
+
+    expect(FakeTerminalSocket.instances).toHaveLength(2);
+    lastSocket().open();
+    expect(statuses.at(-1)).toBe('open');
   });
 
   it('stops on 4403 without reconnecting', () => {

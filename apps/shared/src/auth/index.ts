@@ -1,4 +1,10 @@
 export {
+  type AccountSession,
+  type AccountSessionList,
+  AccountSessionListSchema,
+  AccountSessionSchema,
+  type EndOtherSessionsResponse,
+  EndOtherSessionsResponseSchema,
   type HubAccount,
   type HubAccountList,
   HubAccountListSchema,

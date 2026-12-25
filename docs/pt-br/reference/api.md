@@ -45,6 +45,17 @@ Para automação fora do navegador, use chaves de API com escopo (`x-api-key`). 
 O cadastro cria a primeira conta do hub. Depois dela, responde 403 `SIGN_UP_CLOSED`, a menos que o
 hub esteja configurado com `ALLOW_SIGN_UP=true` ([Contas](../operations/deployment.md#contas)).
 
+### Endpoints De Conta
+
+Aceitam apenas uma sessão de navegador; uma chave de API é recusada com 403
+`API_KEY_SCOPE_FORBIDDEN`.
+
+| Método   | Path                        | Finalidade                                             |
+| -------- | --------------------------- | ------------------------------------------------------ |
+| `GET`    | `/api/account/sessions`     | Sessões da conta com navegador e idade, nunca um token |
+| `DELETE` | `/api/account/sessions/:id` | Encerrar uma outra sessão; 409 para a que está em uso  |
+| `DELETE` | `/api/account/sessions`     | Encerrar todas as outras: `{ "ended": number }`        |
+
 ## Endpoints De Chat
 
 | Método   | Path                  | Auth | Finalidade                      |

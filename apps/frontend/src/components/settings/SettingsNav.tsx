@@ -34,7 +34,7 @@ const LIST_BASE =
 const LIST_DESKTOP = 'lg:block lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto';
 
 /**
- * Navigation for the settings surface: fifteen pages under five headings.
+ * Navigation for the settings surface: sixteen pages under five headings.
  *
  * One list in the DOM, not one per breakpoint. A desktop copy plus a mobile
  * copy would put every settings link on the page twice — two tab stops per

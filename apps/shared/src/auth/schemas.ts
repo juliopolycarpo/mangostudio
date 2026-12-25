@@ -45,3 +45,24 @@ export const HubPasswordResetResponseSchema = Type.Object({
   apiKeys: Type.Integer({ minimum: 0 }),
 });
 export type HubPasswordResetResponse = Static<typeof HubPasswordResetResponseSchema>;
+
+/** One signed-in browser of an account. Never carries the session token, which is a credential. */
+export const AccountSessionSchema = Type.Object({
+  id: Type.String(),
+  /** The session that asked. */
+  current: Type.Boolean(),
+  /** The `User-Agent` the browser sent when it signed in. */
+  userAgent: Type.Union([Type.String(), Type.Null()]),
+  createdAt: Type.String(),
+  /** When the session was last extended by use, which happens at most once a day. */
+  lastUsedAt: Type.String(),
+});
+export type AccountSession = Static<typeof AccountSessionSchema>;
+
+/** Answer of `GET /api/account/sessions`: the asking session first, then the last used. */
+export const AccountSessionListSchema = Type.Object({ sessions: Type.Array(AccountSessionSchema) });
+export type AccountSessionList = Static<typeof AccountSessionListSchema>;
+
+/** Answer of `DELETE /api/account/sessions`, which ends every session but the asking one. */
+export const EndOtherSessionsResponseSchema = Type.Object({ ended: Type.Integer({ minimum: 0 }) });
+export type EndOtherSessionsResponse = Static<typeof EndOtherSessionsResponseSchema>;
