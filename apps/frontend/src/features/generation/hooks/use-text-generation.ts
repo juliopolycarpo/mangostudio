@@ -8,7 +8,7 @@ import {
   type ContextSettings,
   createPromptChatTitle,
   type ExternalAgentTargetId,
-  isTimestampChatTitle,
+  isUnnamedChatTitle,
 } from '@mangostudio/shared/chat';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type { ExternalReviewTarget } from '@mangostudio/shared/external-agents';
@@ -181,7 +181,7 @@ function shouldRenameChatFromPrompt(
 ): boolean {
   if (!chatTitleSettings.autoRenameEnabled) return false;
   if (createdChatDuringRequest) return true;
-  return currentTitle !== undefined && isTimestampChatTitle(currentTitle);
+  return currentTitle !== undefined && isUnnamedChatTitle(currentTitle);
 }
 
 function resolveChatTitleModel(settings: ChatTitleSettings, currentModel: string): string {

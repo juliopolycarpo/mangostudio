@@ -773,6 +773,28 @@ describe('useTextGeneration — prompt title auto rename', () => {
     );
   });
 
+  it('names a chat the hub created without a title from its first prompt', async () => {
+    const props = makeProps();
+    props.chats = {
+      ...props.chats,
+      currentChat: { id: 'chat-1', title: '', createdAt: 1, updatedAt: 1 },
+    } as unknown as TextGenerationProps['chats'];
+    mockStream.mockImplementation(
+      makeStreamFn([{ type: 'done', done: true, generationTime: '0.5s' }])
+    );
+
+    const { result } = renderHook(() => useTextGeneration(props));
+    await act(async () => {
+      await result.current.handleRespond('Continue the migration');
+    });
+
+    await waitFor(() =>
+      expect(props.chats.updateChat).toHaveBeenCalledWith('chat-1', {
+        title: 'Continue the migration',
+      })
+    );
+  });
+
   it('starts the prompt stream before model-generated title resolution', async () => {
     const title = createDeferred<{ title: string }>();
     const props = makeProps({
