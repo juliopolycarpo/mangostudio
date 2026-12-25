@@ -88,7 +88,11 @@ export interface EnvDeps extends EnvironmentProbes {
  */
 const CLI_INSTALL_USER_ID = SYSTEM_OWNER_USER_ID;
 
+/** Brings the database up to date before a command reads it; the hub may never have run here. */
+type PrepareDatabase = () => Promise<void>;
+
 export interface EnvInstallDeps {
+  readonly prepareDatabase: PrepareDatabase;
   readonly service: Pick<InstallService, 'prepare' | 'start' | 'getRunStream' | 'listRuns'>;
   /**
    * The account the run is recorded under and whose toolchain selection the
@@ -126,8 +130,24 @@ export function cliInstallGuard(context: InstallRequestContext): Promise<Install
   return Promise.resolve({ allowed: reasons.length === 0, reasons });
 }
 
+const prepareConfiguredDatabase: PrepareDatabase = async () => {
+  const { prepareCliDatabase } = await import('../../server/migrations');
+  await prepareCliDatabase();
+};
+
+/** Runs `prepare`, with a refusal printed as a message instead of a stack trace. */
+async function prepareForCommand(prepare: PrepareDatabase): Promise<void> {
+  try {
+    await prepare();
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw new CliError(error instanceof Error ? error.message : String(error));
+  }
+}
+
 function resolveInstallDeps(deps: Partial<EnvInstallDeps>): EnvInstallDeps {
   return {
+    prepareDatabase: deps.prepareDatabase ?? prepareConfiguredDatabase,
     service: deps.service ?? createInstallService({ resolveGuard: cliInstallGuard }),
     resolveUserId:
       deps.resolveUserId ?? ((email) => resolveCliUserId(email, { fallback: CLI_INSTALL_USER_ID })),
@@ -216,6 +236,9 @@ function printRefusal(preview: InstallRecipePreview, log: (line: string) => void
  * `dispatch.ts` is the one place that turns this into `process.exitCode`, so
  * a test can call this directly and read the number back.
  *
+ * With `--json`, stdout carries only the finished run; the preview and the
+ * installer's log go to stderr.
+ *
  * The CLI process shares this machine's SQLite database with a running hub,
  * but not its in-process dedupe of active runs — two processes racing the
  * same recipe both spawn a child rather than one attaching to the other's.
@@ -235,6 +258,8 @@ export async function runEnvInstall(
   const d = resolveInstallDeps(deps);
   const recipe = resolveInstallRecipe(args.recipeId, args.subcommand);
   const input = buildRecipeInput(recipe, args.version);
+  const report = args.json ? d.logError : d.log;
+  await prepareForCommand(d.prepareDatabase);
   const userId = await d.resolveUserId(args.user);
   const context: InstallRequestContext = { userId, clientIp: undefined };
   const requestBody = {
@@ -251,14 +276,14 @@ export async function runEnvInstall(
     preparationId = preparation.preparationId;
   } catch (error) {
     if (error instanceof InstallBlockedError || error instanceof InstallUnavailableError) {
-      printPreview(error.recipe, d.log);
-      printRefusal(error.recipe, d.log);
+      printPreview(error.recipe, report);
+      printRefusal(error.recipe, report);
       return 2;
     }
     throw error;
   }
 
-  printPreview(preview, d.log);
+  printPreview(preview, report);
 
   let started: InstallStartResponse;
   try {
@@ -268,7 +293,7 @@ export async function runEnvInstall(
     );
   } catch (error) {
     if (error instanceof InstallBlockedError || error instanceof InstallUnavailableError) {
-      printRefusal(error.recipe, d.log);
+      printRefusal(error.recipe, report);
       return 2;
     }
     if (error instanceof InstallConflictError || error instanceof InstallPreparationError) {
@@ -282,7 +307,7 @@ export async function runEnvInstall(
   let status: InstallRunStatus = 'failed';
   if (stream) {
     for await (const event of stream) {
-      if (event.type === 'log') d.log(event.line);
+      if (event.type === 'log') report(event.line);
       else if (event.type === 'exit') status = event.status;
       else if (event.type === 'error') d.logError(event.error);
     }
@@ -299,8 +324,7 @@ export async function runEnvInstall(
 
 export interface EnvToolchainDeps {
   readonly service: ToolchainService;
-  /** Brings the database schema up to date before validating a remote path. */
-  readonly prepareDatabase: () => Promise<void>;
+  readonly prepareDatabase: PrepareDatabase;
   readonly credentialDatabasePath: () => string;
   /** The account whose selection is read or written; by email, or the sole account. */
   readonly resolveUserId: (email: string | undefined) => Promise<string>;
@@ -354,12 +378,7 @@ function resolveToolchainDeps(deps: Partial<EnvToolchainDeps>): EnvToolchainDeps
   return {
     service: deps.service ?? toolchainService,
     credentialDatabasePath: deps.credentialDatabasePath ?? (() => getConfig().database.path),
-    prepareDatabase:
-      deps.prepareDatabase ??
-      (async () => {
-        const { prepareToolchainDatabase } = await import('../../server/migrations');
-        await prepareToolchainDatabase();
-      }),
+    prepareDatabase: deps.prepareDatabase ?? prepareConfiguredDatabase,
     resolveUserId: deps.resolveUserId ?? ((email) => resolveCliUserId(email)),
     log: deps.log ?? writeLine,
   };
@@ -384,14 +403,7 @@ export async function runEnvToolchain(
   const environmentId = args.environmentId ?? LOCAL_ENVIRONMENT_ID;
   const remotePin =
     environmentId !== LOCAL_ENVIRONMENT_ID && args.choice !== undefined && args.choice !== 'auto';
-  if (remotePin) {
-    try {
-      await d.prepareDatabase();
-    } catch (error) {
-      if (error instanceof Error) throw new CliError(error.message);
-      throw new CliError(String(error));
-    }
-  }
+  await prepareForCommand(d.prepareDatabase);
   const userId = await d.resolveUserId(args.user);
 
   let selection: ToolchainSelection;

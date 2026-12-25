@@ -250,7 +250,7 @@ mangostudio env update bun.update --json
 | `--environment <id>` | Accepted for parity with the API; currently always refused (see below) — the CLI has no session to check a paired environment's `allowInstalls` against.                                                                          |
 | `--version <spec>`   | `lts`, `latest`, or a numeric version, for a recipe that takes a Node spec.                                                                                                                                                       |
 | `--user <email>`     | The account the run is recorded under and whose toolchain selection the installer starts with; omitted means the hub's only account, or the reserved system owner (`local`, no credentials, cannot sign in) when none exists yet. |
-| `--json`             | Print the final `InstallRun` audit row instead of a plain summary.                                                                                                                                                                |
+| `--json`             | Print only the final `InstallRun` audit row on stdout. The preview and the installer's log go to stderr. A recipe that never started prints nothing on stdout.                                                                    |
 
 ### upgrade
 
@@ -362,6 +362,10 @@ one is cached; `doctor` on a terminal performs the check itself when the cache
 is stale or absent. The same answer feeds `GET /api/machine/update` and the
 banner on the "This machine" page, whose Upgrade button streams
 `POST /api/machine/upgrade` (loopback-only, like the other machine actions).
+
+The commands that use the database (`env install`, `env update` and `env toolchain`) also work
+before the first `serve`: they create the database, or update it, under the same lock the hub
+holds. If an older hub is running and its database needs an update, they ask you to stop it first.
 
 ### env toolchain
 

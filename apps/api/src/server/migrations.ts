@@ -23,30 +23,31 @@ function createMigrator(db: ReturnType<typeof getDb>): Migrator {
   });
 }
 
-const TOOLCHAIN_REVISION_MIGRATION = '062_environment_toolchain_revision';
-
-async function hasToolchainRevisionMigration(migrator: Migrator): Promise<boolean> {
-  return (await migrator.getMigrations()).some(
-    ({ name, executedAt }) => name === TOOLCHAIN_REVISION_MIGRATION && executedAt !== undefined
-  );
+/** Whether every migration of this build has run. Throws when a newer version's have too. */
+async function isDatabaseReady(db: Kysely<Database>, path: string): Promise<boolean> {
+  const executed = await executedMigrations(db);
+  await refuseNewerDatabase(db, path, executed);
+  const executedNames = new Set(executed);
+  return Object.keys(allMigrations).every((name) => executedNames.has(name));
 }
 
 /**
- * Upgrades an offline database for a remote toolchain pin using the same
- * ownership lock as Hub startup. An already upgraded database needs no lock.
- * @example await prepareToolchainDatabase()
+ * Brings the database up to date for a command that reads or writes it without starting the
+ * hub, including the first command on a machine where the hub never ran. It takes the lock the
+ * hub holds while it runs, so an update never happens under a running hub. A database that is
+ * already up to date needs no lock.
+ * @example await prepareCliDatabase()
  */
-export async function prepareToolchainDatabase(
+export async function prepareCliDatabase(
   db = getDb(),
   path = getConfig().database.path
 ): Promise<void> {
-  const migrator = createMigrator(db);
-  if (await hasToolchainRevisionMigration(migrator)) return;
+  if (await isDatabaseReady(db, path)) return;
   let release: (() => Promise<void>) | undefined;
   try {
     if (path !== ':memory:') release = await acquireCaptureLock(path);
   } catch (error) {
-    if (await hasToolchainRevisionMigration(migrator)) return;
+    if (await isDatabaseReady(db, path)) return;
     const detail = error instanceof Error ? error.message : String(error);
     throw new Error(
       `The database needs an upgrade. Stop the Hub and retry after any backup has finished. ${detail}`,
