@@ -374,6 +374,27 @@ describe('library routes', () => {
     expect(MAX_LIBRARY_CONTENT_BYTES).toBe(512 * 1024);
   });
 
+  it.each([
+    ['setting:settings', 'mango-settings'],
+    ['hook:hooks', 'codex-hooks'],
+  ])('never hands out the content of %s, which can hold keys', async (key, location) => {
+    const { service, forced } = createService([
+      { ...skillResource, key, ref: { ...skillResource.ref, kind: key.split(':')[0] } } as never,
+    ]);
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, createLibraryRoutes(service));
+    restoreAuth = restore;
+
+    const response = await app.handle(
+      new Request(
+        `http://localhost/library/resources/${encodeURIComponent(key)}/content?location=${location}`
+      )
+    );
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ code: 'VALIDATION' });
+    expect(forced).toEqual([]);
+  });
+
   it('rejects malformed keys before resource lookup', async () => {
     const { service, forced } = createService();
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, createLibraryRoutes(service));

@@ -224,7 +224,9 @@ export function ResourceDetail({
           <ContentGroupList groups={groups} locationLabel={locationLabel} />
         )}
 
-        {groups.length >= 2 && resource.divergence !== 'incomparable' && (
+        {/* Files of different vendors, settings and hooks, have nothing to compare line by line,
+            and the hub does not hand out their content: they can hold keys. */}
+        {groups.length >= 2 && resource.divergence === 'divergent' && (
           <div className="space-y-3">
             <Button variant="secondary" size="sm" onClick={() => setComparing((open) => !open)}>
               {comparing

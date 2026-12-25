@@ -145,6 +145,25 @@ function invalidResourceKey() {
   });
 }
 
+/**
+ * Kinds whose files the hub hands out as they are. Settings and hooks are not among them: such a
+ * file can hold keys, as the hub's own config.toml does with the auth secret, and a read-only API
+ * key may ask. `GET /library/settings` shows them with the credentials removed.
+ */
+const SHAREABLE_CONTENT_KINDS: ReadonlySet<ResourceKind> = new Set<ResourceKind>([
+  'instruction',
+  'skill',
+  'command',
+  'subagent',
+]);
+
+function privateContent(kind: ResourceKind) {
+  return status(422, {
+    error: `The content of a ${kind} file can hold credentials and is not available. Use GET /api/library/settings.`,
+    code: ERROR_CODES.VALIDATION,
+  });
+}
+
 function missingResourceResponse(
   scan: LibraryScanResult,
   kind: ResourceKind,
@@ -393,6 +412,7 @@ export function createLibraryRoutes(service: LibraryRouteService = defaultLibrar
         async ({ params, query, user }) => {
           const ref = parseResourceKey(params.key);
           if (!ref) return invalidResourceKey();
+          if (!SHAREABLE_CONTENT_KINDS.has(ref.kind)) return privateContent(ref.kind);
           const workspace = await resolveWorkspaceRoot(query.workspaceRoot);
           if (!workspace.ok) return workspace.failure;
           try {
