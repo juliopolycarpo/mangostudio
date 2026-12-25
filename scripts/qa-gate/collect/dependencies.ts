@@ -6,10 +6,6 @@ import { join } from 'node:path';
 import { ROOT_DIR } from '../../lib/config';
 import type { DependencyStats } from './types';
 
-// PR QA gate snapshots the base lockfile here so dependency deltas are measured
-// against the base, not the overlaid head graph. Falls back to the live lock.
-const DEPENDENCY_LOCK_SNAPSHOT = join(ROOT_DIR, '.mango/artifacts/qa-gate/base-bun.lock');
-
 interface LockedWorkspace {
   readonly dependencies?: Readonly<Record<string, string>>;
   readonly devDependencies?: Readonly<Record<string, string>>;
@@ -44,10 +40,6 @@ export function parseDependencyStats(lockText: string): DependencyStats {
   };
 }
 
-/** Parse dependency counts from the base lock snapshot (or live bun.lock). */
-export const collectDependencyStats = async (): Promise<DependencyStats> => {
-  const lockPath = (await Bun.file(DEPENDENCY_LOCK_SNAPSHOT).exists())
-    ? DEPENDENCY_LOCK_SNAPSHOT
-    : join(ROOT_DIR, 'bun.lock');
-  return parseDependencyStats(await Bun.file(lockPath).text());
-};
+/** Dependency counts of the checkout's bun.lock. */
+export const collectDependencyStats = async (): Promise<DependencyStats> =>
+  parseDependencyStats(await Bun.file(join(ROOT_DIR, 'bun.lock')).text());

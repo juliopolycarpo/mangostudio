@@ -7,7 +7,6 @@ import {
 } from '../metrics-envelope';
 import { buildZip, type ZipEntry } from '../testing/zip-fixture';
 import {
-  baselineIncompleteReason,
   baselineVerdict,
   MAX_METRICS_PAYLOAD_BYTES,
   QA_METRICS_FILE_NAME,
@@ -140,7 +139,7 @@ describe('recordedBaseSha', () => {
   });
 });
 
-describe('baselineIncompleteReason', () => {
+describe('baselineVerdict: completeness of a baseline', () => {
   const measured = (value: unknown) => ({ state: 'measured', value });
   const healthyMetrics = () => ({
     sha: BASE_SHA,
@@ -170,7 +169,7 @@ describe('baselineIncompleteReason', () => {
   ) => archiveOf(JSON.stringify({ schemaVersion, headSha, metrics }));
 
   it('accepts an envelope recorded for the exact sha with every metric measured or unsupported', () => {
-    expect(baselineIncompleteReason(complete(), BASE_SHA)).toBeNull();
+    expect(baselineVerdict(complete(), BASE_SHA).reason).toBeNull();
   });
 
   it('does not mistake fields named like errors or state inside a measured value for measurements', () => {
@@ -178,7 +177,7 @@ describe('baselineIncompleteReason', () => {
       ...healthyMetrics(),
       tests: measured({ errors: 2, headlines: [{ message: 'x' }], state: 'unavailable' }),
     };
-    expect(baselineIncompleteReason(complete(BASE_SHA, metrics), BASE_SHA)).toBeNull();
+    expect(baselineVerdict(complete(BASE_SHA, metrics), BASE_SHA).reason).toBeNull();
   });
 
   it.each(['unavailable', 'partial', 'stale'])(
@@ -186,7 +185,7 @@ describe('baselineIncompleteReason', () => {
     (state) => {
       const metrics = { ...healthyMetrics(), tests: { state, reasons: ['why'] } };
 
-      expect(baselineIncompleteReason(complete(BASE_SHA, metrics), BASE_SHA)).toBe(
+      expect(baselineVerdict(complete(BASE_SHA, metrics), BASE_SHA).reason).toBe(
         `qa-metrics artifact is partial: 1 metric(s) not fully measured (metrics/tests=${state})`
       );
     }
@@ -198,7 +197,7 @@ describe('baselineIncompleteReason', () => {
     metrics.components[1].loc = { state: 'partial', reasons: ['a.rs unreadable'] } as never;
     metrics.tests = { state: 'stale', reasons: ['other commit'] } as never;
 
-    expect(baselineIncompleteReason(complete(BASE_SHA, metrics), BASE_SHA)).toBe(
+    expect(baselineVerdict(complete(BASE_SHA, metrics), BASE_SHA).reason).toBe(
       'qa-metrics artifact is partial: 3 metric(s) not fully measured (metrics/components/apps/api/coverage=unavailable, metrics/components/crates/beta/loc=partial, metrics/tests=stale)'
     );
   });
@@ -206,19 +205,19 @@ describe('baselineIncompleteReason', () => {
   it('does not treat unsupported as incomplete', () => {
     const metrics = { ...healthyMetrics(), circularDeps: { state: 'unsupported', reasons: ['x'] } };
 
-    expect(baselineIncompleteReason(complete(BASE_SHA, metrics), BASE_SHA)).toBeNull();
+    expect(baselineVerdict(complete(BASE_SHA, metrics), BASE_SHA).reason).toBeNull();
   });
 
   it('rejects an unknown state rather than trusting it', () => {
     const metrics = { ...healthyMetrics(), tests: { state: 'success', value: 1 } };
 
-    expect(baselineIncompleteReason(complete(BASE_SHA, metrics), BASE_SHA)).toBe(
+    expect(baselineVerdict(complete(BASE_SHA, metrics), BASE_SHA).reason).toBe(
       'qa-metrics artifact is partial: 1 metric(s) not fully measured (metrics/tests=success)'
     );
   });
 
   it('rejects an envelope with no metrics object', () => {
-    expect(baselineIncompleteReason(complete(BASE_SHA, null), BASE_SHA)).toContain(
+    expect(baselineVerdict(complete(BASE_SHA, null), BASE_SHA).reason).toContain(
       'has no metrics object'
     );
   });
@@ -230,21 +229,21 @@ describe('baselineIncompleteReason', () => {
         { state: 'unavailable', reasons: ['x'] },
       ])
     );
-    const reason = baselineIncompleteReason(complete(BASE_SHA, metrics), BASE_SHA) ?? '';
+    const reason = baselineVerdict(complete(BASE_SHA, metrics), BASE_SHA).reason ?? '';
 
     expect(reason).toContain('9 metric(s)');
     expect(reason).not.toContain('metrics/m5');
   });
 
   it('rejects an envelope recorded for another sha', () => {
-    expect(baselineIncompleteReason(complete(`${'d'.repeat(40)}`), BASE_SHA)).toContain(
+    expect(baselineVerdict(complete(`${'d'.repeat(40)}`), BASE_SHA).reason).toContain(
       `does not match base ${BASE_SHA}`
     );
   });
 
   it('rejects unreadable bytes and invalid JSON', () => {
-    expect(baselineIncompleteReason(new Uint8Array([123]), BASE_SHA)).toContain('unreadable');
-    expect(baselineIncompleteReason(archiveOf('{bad'), BASE_SHA)).toContain('unreadable');
+    expect(baselineVerdict(new Uint8Array([123]), BASE_SHA).reason).toContain('unreadable');
+    expect(baselineVerdict(archiveOf('{bad'), BASE_SHA).reason).toContain('unreadable');
   });
 });
 
@@ -283,10 +282,6 @@ describe('baselineVerdict: other schema versions are incomparable, not unavailab
       expect(verdict.incomparable).toBe(false);
       expect(verdict.reason).toContain('schemaVersion');
     }
-  });
-
-  it('baselineIncompleteReason returns the same incomparable reason', () => {
-    expect(baselineIncompleteReason(v3(), BASE_SHA)).toBe(baselineVerdict(v3(), BASE_SHA).reason);
   });
 
   it('a complete v4 baseline is neither incomparable nor incomplete', () => {

@@ -436,9 +436,7 @@ unprivileged inside CI (`ci.yml`); publishing runs in the trusted
   missing baseline. Anything else makes the baseline unavailable.
 - `publish/managed-comments.mjs` — publisher that updates each comment in
   place by its own marker (update-or-create), removes duplicates per marker,
-  deletes legacy comments (the retired combined report included) only after
-  both replacements are written, and skips publishing when the PR head has
-  moved on.
+  and skips publishing when the PR head has moved on.
 
 ### Check result report
 
