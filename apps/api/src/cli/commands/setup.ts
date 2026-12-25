@@ -157,8 +157,9 @@ async function startHub(args: SetupArgs, d: Required<SetupDeps>): Promise<Server
 
   // Then, and while a terminal is still attached: a unit has no stdin, and a
   // hub that starts without a usable secret refuses every request it then
-  // accepts a connection for.
-  await d.ensureAuthSecret({ log: d.log });
+  // accepts a connection for. A script gets it stored in `.env`, the prompt's
+  // default: unlike the service question, that answer changes nothing else.
+  await d.ensureAuthSecret({ log: d.log, storeWithoutAsking: true });
 
   const target = {
     ...(args.host === undefined ? {} : { host: args.host }),

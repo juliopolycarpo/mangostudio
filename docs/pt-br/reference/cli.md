@@ -128,6 +128,9 @@ um já em execução) e abre o endereço no navegador.
   sobrevive ao comando, e pular silenciosamente deixaria uma instalação
   automatizada com um hub que morre no logout enquanto reporta sucesso.
 - `--no-open` imprime a URL em vez de abrir qualquer coisa.
+- Sem um terminal, um segredo de autenticação ausente é gerado e guardado em
+  `~/.mango/.env`. Um segredo guardado nunca é substituído, um que vem do
+  ambiente não é guardado, e `BETTER_AUTH_SECRET` vazio no ambiente é um erro.
 - Onde nenhum navegador pode ser aberto — uma sessão Linux sem `DISPLAY`,
   tipicamente por SSH — a URL e uma linha `ssh -L` são impressas em vez de uma
   afirmação de que uma janela apareceu.

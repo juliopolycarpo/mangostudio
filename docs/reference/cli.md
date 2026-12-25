@@ -622,6 +622,9 @@ the address in a browser.
   the command, and skipping one silently would leave a scripted install with a
   hub that dies at logout while reporting success.
 - `--no-open` prints the URL instead of opening anything.
+- Without a terminal, a missing auth secret is generated and stored in
+  `~/.mango/.env`. A stored secret is never replaced, one from the environment
+  is not stored, and an empty `BETTER_AUTH_SECRET` in the environment is an error.
 - Where no browser can be opened — a Linux session with no `DISPLAY`, typically
   over SSH — the URL and an `ssh -L` port-forward line are printed instead of a
   claim that a window appeared.
@@ -886,4 +889,5 @@ reads its config. See
 
 If no auth secret is configured, interactive `mangostudio serve` generates a
 strong `BETTER_AUTH_SECRET` and asks whether to persist it in `~/.mango/.env`
-or `~/.mango/config.toml` before starting.
+or `~/.mango/config.toml` before starting. Without a terminal, `serve` and
+`service install` report the missing secret and stop; `setup` stores one.

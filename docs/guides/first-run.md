@@ -40,6 +40,11 @@ mangostudio setup --no-service --no-open
 
 `--no-open` prints the URL instead of opening anything.
 
+A script is not asked where to store the generated secret: it goes into
+`~/.mango/.env`. `setup` never replaces a secret that is already there, and
+stores none when `BETTER_AUTH_SECRET` comes from the environment. If that
+variable is set but empty, it stops and says so.
+
 ## The setup flow in the browser
 
 The first time you sign in, MangoStudio opens **Setup** instead of the chat

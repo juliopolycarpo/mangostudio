@@ -296,6 +296,32 @@ describe('runSetup', () => {
     expect(launcher.serveCalls).toEqual([]);
   });
 
+  it('has the auth secret stored without a prompt before a scripted start', async () => {
+    // The guide promises that `setup --no-service --no-open` creates it on a fresh install.
+    const state = new FakeHubState(null);
+    const calls: string[] = [];
+
+    await runSetup(
+      args({ service: false, open: false }),
+      deps({
+        readState: state.readState,
+        isInteractive: () => false,
+        ensureAuthSecret: (secretDeps) => {
+          calls.push(`secret, storeWithoutAsking: ${secretDeps?.storeWithoutAsking}`);
+          return Promise.resolve();
+        },
+        runServe: () => {
+          calls.push('serve');
+          state.appear();
+          return Promise.resolve();
+        },
+        log: () => undefined,
+      })
+    );
+
+    expect(calls).toEqual(['secret, storeWithoutAsking: true', 'serve']);
+  });
+
   it('refuses to choose about the service when there is nobody to ask', async () => {
     await expect(
       runSetup(
