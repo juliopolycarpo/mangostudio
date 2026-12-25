@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -940,6 +940,9 @@ fn prepare(params: OpenParams, host: PathEnv) -> Result<Prepared, RemoteError> {
     env.insert("COLORTERM".into(), "truecolor".into());
     env.insert("MANGOSTUDIO_TERMINAL".into(), "1".into());
     env.extend(params.env.unwrap_or_default());
+    if let Some(ctype) = missing_utf8_ctype(&env, &host.platform, Path::exists) {
+        env.insert("LC_CTYPE".into(), ctype.into());
+    }
     let args: &[&str] = match shell {
         RuntimeShellKind::Powershell => &["-NoLogo"],
         _ if host.platform == "darwin" => &["-l"],
@@ -1035,6 +1038,42 @@ fn prepare(params: OpenParams, host: PathEnv) -> Result<Prepared, RemoteError> {
         cursor_alias,
         shell_init,
     })
+}
+
+/// The `LC_CTYPE` a terminal needs when its environment names no locale, as in most container
+/// images. The C locale is not UTF-8, so bash reads each byte of `ã` as a Meta key: the second one
+/// comments the line out and submits it.
+///
+/// `LC_CTYPE` rather than `LANG`: it decides only how characters are read, and a startup file such
+/// as Fedora's `/etc/profile.d/lang.sh` still applies the machine's own `LANG`.
+///
+/// Only a locale that is installed is named, because Perl warns on every run about one that is
+/// not. musl has no such directory and needs none: its default locale is already UTF-8.
+fn missing_utf8_ctype(
+    env: &BTreeMap<String, String>,
+    platform: &str,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<&'static str> {
+    // An empty value counts as unset, as it does for `setlocale`.
+    if ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()))
+    {
+        return None;
+    }
+    let installed: &[(&str, &str)] = match platform {
+        "linux" => &[
+            ("/usr/lib/locale/C.utf8", "C.UTF-8"),
+            // Debian 11 and older.
+            ("/usr/lib/locale/C.UTF-8", "C.UTF-8"),
+        ],
+        "darwin" => &[("/usr/share/locale/en_US.UTF-8", "en_US.UTF-8")],
+        _ => &[],
+    };
+    installed
+        .iter()
+        .find(|(directory, _)| exists(Path::new(directory)))
+        .map(|(_, locale)| *locale)
 }
 
 fn default_shell(host: &PathEnv) -> RuntimeShellKind {
