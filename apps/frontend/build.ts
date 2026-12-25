@@ -134,15 +134,18 @@ export function removeTempPaths(): void {
  * Clean up when the build is interrupted.
  *
  * Installed from the CLI entrypoint only, so importing this module for a test
- * does not take over the test runner's signal handling. `once`, and the exit
- * code is the conventional 128 + signal so a shell still sees an interrupt.
+ * does not take over the test runner's signal handling. The exit code is the
+ * conventional 128 + signal so a shell still sees an interrupt. `on`, not
+ * `once`: a listener that has removed itself leaves a repeated signal free to
+ * end the process halfway through the cleanup, before `dist/` is put back.
  */
-function removeTempPathsOnSignal(): void {
+export function removeTempPathsOnSignal(): void {
   for (const [signal, code] of [
+    ['SIGHUP', 129],
     ['SIGINT', 130],
     ['SIGTERM', 143],
   ] as const) {
-    process.once(signal, () => {
+    process.on(signal, () => {
       removeTempPaths();
       process.exit(code);
     });

@@ -104,6 +104,10 @@ por outras contas sem privilégios, não por um processo hostil executado como o
 Cancelamentos
 são observados entre operações limitadas; uma operação SQLite em curso termina
 antes da observação do cancelamento.
+Ctrl+C, SIGTERM e o fechamento do terminal cancelam a captura, que remove o staging antes de
+terminar. Um sinal repetido em até 5 segundos não muda nada. Se a limpeza travar, por exemplo em
+um compartilhamento de rede que parou de responder, Ctrl+C ou SIGTERM depois desses 5 segundos
+encerra o processo na hora e pode deixar as pastas de staging.
 
 O arquivo é sincronizado e publicado por hard link atômico exclusivo. Em um sistema de arquivos
 sem hard links, como exFAT e alguns compartilhamentos de rede, a captura cria um arquivo vazio com

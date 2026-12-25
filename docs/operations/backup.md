@@ -115,6 +115,10 @@ link still names a file within owner-private staging. This protects against repl
 other unprivileged accounts, not a hostile process already running as the same user.
 Cancellation is checked between bounded operations;
 a single SQLite operation finishes before cancellation is observed.
+Ctrl+C, SIGTERM and closing the terminal all cancel a capture, and it removes its staging before
+it ends. A signal repeated within 5 seconds changes nothing. If the cleanup hangs, for example on
+a network share that stopped answering, Ctrl+C or SIGTERM after those 5 seconds ends the process
+at once and can leave the staging folders behind.
 
 To check an archive, unpack it into a new, private folder and compare the hashes. This needs `jq`;
 on macOS use `shasum -a 256 -c` in place of `sha256sum -c`:
@@ -128,16 +132,16 @@ jq -r '.files[] | "\(.sha256)  \(.path)"' manifest.json | sha256sum -c --quiet
 
 No output means that every file matches.
 
-The archive is flushed and published through an exclusive atomic hard link, so success
-never names a partly written file. On a filesystem without hard links, such as exFAT and some
-network shares, capture creates an empty file with the archive's name and then renames the
-archive over it. Neither way replaces an existing file, but a crash between those two steps can
-leave the empty file, which you can delete. Failures and cancellation before publication leave no
-output. Once the archive has its name, cancellation leaves the complete archive in place and
-any cleanup failure is reported as a warning. A crash or cleanup failure can leave private
-`.mango-backup-*` staging. Remove it after confirming the process stopped. A crash after
-publication can leave a complete archive without a success message. Verify its manifest
-and member hashes before relying on it.
+The archive is flushed and published through an exclusive atomic hard link, so success never names a
+partly written file. On a filesystem without hard links, such as exFAT and some network shares,
+capture creates an empty file with the archive's name and then renames the archive over it. Neither
+way replaces an existing file, but a crash between those two steps can leave the empty file, which
+you can delete. Failures and cancellation before publication leave no output. Once the archive has
+its name, cancellation leaves the complete archive in place and any cleanup failure is reported as a
+warning. A crash, or a cleanup that failed or was ended early, can leave private `.mango-backup-*`
+staging. Remove it after confirming the process stopped. A crash after publication can leave a
+complete archive without a success message. Verify its manifest and member hashes before relying on
+it.
 
 ## Database copies made before an update
 
