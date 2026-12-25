@@ -574,9 +574,10 @@ describe('OverviewPage', () => {
     expect(
       within(permissions).getByText('mangostudio-runtime setup --slot host')
     ).toBeInTheDocument();
+    // Shell is one of the denied capabilities, so nothing here can run a command.
     expect(
-      within(permissions).getByText(en.environments.entities.permissions.allowShellHonesty)
-    ).toBeInTheDocument();
+      within(permissions).queryByText(en.environments.entities.permissions.allowShellHonesty)
+    ).not.toBeInTheDocument();
 
     const remote = screen
       .getAllByTestId('environment-entity-card')
