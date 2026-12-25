@@ -24,11 +24,41 @@ const hasBash = isShellAvailable('bash');
 const bunExecutable =
   process.platform === 'win32' ? process.execPath.replaceAll('\\', '/') : process.execPath;
 
+/**
+ * How long the shell and its child may take to start. Git Bash on a busy Windows
+ * runner has taken more than 5 seconds.
+ */
+const SLOW_START_MS = 30_000;
+
+/** The id the child wrote, or null while it has not finished writing it. */
+function readChildPid(pidFile: string): number | null {
+  if (!existsSync(pidFile)) return null;
+  const written = /^([1-9]\d*)\n$/.exec(readFileSync(pidFile, 'utf8'));
+  return written && Number(written[1]);
+}
+
 function nativeChildCommand(pidFilename: string): string {
   return renderShellCommand([
     bunExecutable,
     '-e',
-    `await Bun.write(${JSON.stringify(pidFilename)}, String(process.pid) + "\\n"); await Bun.sleep(10000);`,
+    `await Bun.write(${JSON.stringify(pidFilename)}, String(process.pid) + "\\n"); await Bun.sleep(${2 * SLOW_START_MS});`,
+  ]);
+}
+
+function bashSettings(timeoutSeconds: number) {
+  return new Map([
+    [
+      'bash',
+      {
+        enabled: true,
+        parameters: {
+          timeoutSeconds,
+          maxOutputBytes: 10_000,
+          allowedEnvVars: [],
+          deniedEnvVars: [],
+        },
+      },
+    ],
   ]);
 }
 
@@ -102,62 +132,47 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
     'returns a typed timeout error and kills the shell child process',
     async () => {
       const pidFile = join(tempDir, 'pid.txt');
-      const settingsByToolName = new Map([
-        [
-          'bash',
-          {
-            enabled: true,
-            parameters: {
-              timeoutSeconds: 5,
-              maxOutputBytes: 10_000,
-              allowedEnvVars: [],
-              deniedEnvVars: [],
-            },
-          },
-        ],
-      ]);
-
-      const items = await collectProgress(
-        executeStandardToolCallsWithProgress(
-          [
+      let pid: number | null = null;
+      // The longer limit is only for a shell so slow that it was killed before its child ran.
+      for (const timeoutSeconds of [5, SLOW_START_MS / 1000]) {
+        const items = await collectProgress(
+          executeStandardToolCallsWithProgress(
             [
-              'call-1',
-              {
-                name: 'bash',
-                argsStr: JSON.stringify({
-                  command: nativeChildCommand('pid.txt'),
-                  cwd: tempDir,
-                }),
-              },
+              [
+                'call-1',
+                {
+                  name: 'bash',
+                  argsStr: JSON.stringify({
+                    command: nativeChildCommand('pid.txt'),
+                    cwd: tempDir,
+                  }),
+                },
+              ],
             ],
-          ],
-          {
-            userId: 'user-1',
-            chatId: 'chat-1',
-            environmentId: 'local',
-            settingsByToolName,
-            allowedToolNames: new Set(['bash']),
-          }
-        )
-      );
+            {
+              userId: 'user-1',
+              chatId: 'chat-1',
+              environmentId: 'local',
+              settingsByToolName: bashSettings(timeoutSeconds),
+              allowedToolNames: new Set(['bash']),
+            }
+          )
+        );
 
-      const execution = items.find((item) => item.kind === 'execution');
-      expect(execution?.kind).toBe('execution');
-      if (execution?.kind !== 'execution') return;
+        const execution = items.find((item) => item.kind === 'execution');
+        expect(execution?.kind).toBe('execution');
+        if (execution?.kind !== 'execution') return;
+        expect(execution.execution.isError).toBe(true);
+        expect(execution.execution.resultStr.toLowerCase()).toContain('timed out');
 
-      expect(execution.execution.isError).toBe(true);
-      expect(execution.execution.resultStr.toLowerCase()).toContain('timed out');
-
-      await waitUntil(
-        () => existsSync(pidFile) && /^[1-9]\d*\n$/.test(readFileSync(pidFile, 'utf8')),
-        `the native child PID file at "${pidFile}"`,
-        5_000
-      );
-      const pid = Number(readFileSync(pidFile, 'utf8').trim());
-      expect(Number.isInteger(pid) && pid > 0).toBe(true);
-      expect(() => process.kill(pid, 0)).toThrow();
+        pid = readChildPid(pidFile);
+        if (pid !== null) break;
+      }
+      if (pid === null) throw new Error(`expected the child's id in ${pidFile} | received: none`);
+      const childPid = pid;
+      expect(() => process.kill(childPid, 0)).toThrow();
     },
-    15_000
+    2 * SLOW_START_MS
   );
 
   it.skipIf(!hasBash)(
@@ -165,21 +180,6 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
     async () => {
       const controller = new AbortController();
       const pidFile = join(tempDir, 'pid-abort.txt');
-      const settingsByToolName = new Map([
-        [
-          'bash',
-          {
-            enabled: true,
-            parameters: {
-              timeoutSeconds: 30,
-              maxOutputBytes: 10_000,
-              allowedEnvVars: [],
-              deniedEnvVars: [],
-            },
-          },
-        ],
-      ]);
-
       const run = executeStandardToolCallsWithProgress(
         [
           [
@@ -197,7 +197,7 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
           userId: 'user-1',
           chatId: 'chat-1',
           environmentId: 'local',
-          settingsByToolName,
+          settingsByToolName: bashSettings(2 * (SLOW_START_MS / 1000)),
           allowedToolNames: new Set(['bash']),
           signal: controller.signal,
         }
@@ -205,12 +205,11 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
       const itemsPromise = collectProgress(run);
       try {
         await waitUntil(
-          () => existsSync(pidFile) && /^[1-9]\d*\n$/.test(readFileSync(pidFile, 'utf8')),
+          () => readChildPid(pidFile) !== null,
           `the native child PID file at "${pidFile}"`,
-          5_000
+          SLOW_START_MS
         );
-        const pid = Number(readFileSync(pidFile, 'utf8').trim());
-        expect(Number.isInteger(pid) && pid > 0).toBe(true);
+        const pid = Number(readChildPid(pidFile));
         expect(() => process.kill(pid, 0)).not.toThrow();
         controller.abort();
 
@@ -231,7 +230,7 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
         await itemsPromise;
       }
     },
-    15_000
+    2 * SLOW_START_MS
   );
 });
 
