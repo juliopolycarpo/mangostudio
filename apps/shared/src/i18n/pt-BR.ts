@@ -2092,6 +2092,11 @@ export const messages = {
       conflicted: 'Em conflito',
       typeChanged: 'Tipo alterado',
     },
+    submodule: {
+      ownChanges: 'Arquivos alterados dentro deste submódulo. Faça o commit ou descarte lá.',
+      newCommits:
+        'Em outro commit. Prepare-o para registrar esse commit, ou execute "git submodule update" em um terminal para voltar.',
+    },
     actions: {
       stage: 'Preparar {path}',
       unstage: 'Remover {path} da preparação',
@@ -2140,6 +2145,7 @@ export const messages = {
       generate: 'Gerar mensagem',
       generating: 'Gerando mensagem…',
       generateError: 'Não foi possível gerar uma mensagem de commit.',
+      generateEmpty: 'O modelo respondeu sem um título.',
       truncatedNotice: 'O diff era grande e foi truncado antes da geração.',
       amendLabel: 'Alterar o commit mais recente',
       amendHint: 'Substitui o commit local mais recente.',
@@ -2150,6 +2156,10 @@ export const messages = {
       submitting: 'Criando commit…',
       success: 'Commit {hash} criado',
       error: 'Não foi possível criar o commit.',
+      signingFailed:
+        'O Git não conseguiu assinar o commit. Confira a sua chave de assinatura GPG ou SSH.',
+      signingKeyLocked:
+        'O Git não conseguiu assinar o commit: a chave precisa da senha, e o Git não tem como pedi-la aqui. Desbloqueie a chave no seu agente SSH ou GPG e crie o commit de novo.',
     },
     commitActions: {
       menu: 'Mais ações de commit',
@@ -2259,6 +2269,9 @@ export const messages = {
       removeCancel: 'Manter worktree',
       removed: 'Worktree removida.',
       force: 'Descartar o trabalho não commitado dessa worktree',
+      submodulesTitle: 'Esta worktree tem submódulos',
+      submodulesHint:
+        'O Git só a remove com "{option}" marcado. As alterações e os commits não enviados dentro dos submódulos são perdidos.',
       actionError: 'A ação de worktree falhou.',
       changedError:
         'Nada foi removido: essa worktree está em outro commit agora. A lista foi atualizada.',
@@ -2478,6 +2491,7 @@ export const messages = {
       action: 'A ação do GitHub falhou.',
     },
 
+    markedReady: 'Pull request marcado como pronto para revisão.',
     writeFailed: {
       create: 'Não foi possível criar o pull request.',
       ready: 'Não foi possível marcar o pull request como pronto para revisão.',

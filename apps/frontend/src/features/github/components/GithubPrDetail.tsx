@@ -191,31 +191,38 @@ function MarkReadyAction({
   const mutation = useMutation({
     mutationFn: () => markPullRequestReady({ chatId, number }),
     onSuccess: async (result) => {
-      // A write can still come back not-connected: the user may have lost
-      // GitHub between opening the panel and pressing the button.
-      if (result.state !== 'ok') {
-        toast(t.github.connection[result.state], 'error');
-        return;
-      }
+      if (result.state !== 'ok') return;
+      toast(t.github.markedReady, 'success');
       await queryClient.invalidateQueries({ queryKey: githubKeys.all });
     },
-    onError: (error) => toast(githubWriteErrorMessage(error, 'ready', t.github), 'error'),
   });
 
   if (!isDraft) return null;
 
+  // Beside the button and not in a toast, so that the next try takes it away.
+  const failure = mutation.isError
+    ? githubWriteErrorMessage(mutation.error, 'ready', t.github)
+    : // A write can still come back not-connected: the user may have lost
+      // GitHub between opening the panel and pressing the button.
+      mutation.data && mutation.data.state !== 'ok'
+      ? t.github.connection[mutation.data.state]
+      : null;
+
   return (
-    <Button
-      type="button"
-      variant="secondary"
-      size="sm"
-      disabled={mutation.isPending}
-      onClick={() => mutation.mutate()}
-      className="w-full"
-    >
-      <CheckCircle2 size={ICON_SM} />
-      {t.github.actions.markReady}
-    </Button>
+    <div className="space-y-2">
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        disabled={mutation.isPending}
+        onClick={() => mutation.mutate()}
+        className="w-full"
+      >
+        <CheckCircle2 size={ICON_SM} />
+        {t.github.actions.markReady}
+      </Button>
+      {failure ? <Callout tone="danger" role="alert" title={failure} /> : null}
+    </div>
   );
 }
 

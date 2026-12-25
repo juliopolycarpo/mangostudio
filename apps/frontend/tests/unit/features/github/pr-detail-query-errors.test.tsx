@@ -10,7 +10,9 @@
 
 import { describe, expect, it, jest } from 'bun:test';
 
+import { en } from '@mangostudio/shared/i18n';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import { GithubPrDetail } from '../../../../src/features/github/components/GithubPrDetail';
 import { flushAsyncRender, render } from '../../../support/harness/render';
@@ -94,6 +96,30 @@ describe('GithubPrDetail write actions', () => {
       expect(await screen.findByRole('button', { name: 'Mark ready for review' })).toBeTruthy();
     } finally {
       allowed.restore();
+    }
+  });
+
+  it('drops the refusal of "mark ready" on the next try, and says that it worked', async () => {
+    const scenario = installDraft(true).respondWithJson('POST', '/api/github/pr/ready', {
+      status: 500,
+      body: { error: 'It failed.', code: 'GITHUB_WRITE_FAILED', details: { operation: 'ready' } },
+    });
+    try {
+      const user = userEvent.setup();
+      render(<GithubPrDetail chatId={CHAT_ID} number={NUMBER} onBack={jest.fn()} />);
+      const markReady = await screen.findByRole('button', { name: 'Mark ready for review' });
+      await user.click(markReady);
+      expect(await screen.findByText(en.github.writeFailed.ready)).toBeVisible();
+
+      scenario.respondWithJson('POST', '/api/github/pr/ready', {
+        body: { state: 'ok', repo: DETAIL_OK.repo, pr: { ...DETAIL_OK.pr, isDraft: false } },
+      });
+      await user.click(markReady);
+      expect(await screen.findByText(en.github.markedReady)).toBeVisible();
+      expect(screen.queryByText(en.github.writeFailed.ready)).toBeNull();
+      await flushAsyncRender();
+    } finally {
+      scenario.restore();
     }
   });
 

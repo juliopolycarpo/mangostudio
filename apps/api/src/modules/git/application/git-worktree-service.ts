@@ -324,6 +324,13 @@ function mapWorktreeFailure(error: unknown, operation: string): never {
         commandDetail(error)
       );
     }
+    if (/containing submodules cannot be moved or removed/i.test(output)) {
+      throw new GitWriteError(
+        'Git removes a worktree with submodules only with force. That also discards the changes and the unpushed commits inside them.',
+        409,
+        ERROR_CODES.WORKTREE_HAS_SUBMODULES
+      );
+    }
     const taken = takenMessage(output);
     if (taken) throw new GitWriteError(taken, 409, ERROR_CODES.CONFLICT, commandDetail(error));
   }

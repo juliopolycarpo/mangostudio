@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, type jest } from 'bun:test';
 
+import { en } from '@mangostudio/shared/i18n';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -107,5 +108,50 @@ describe('GitPanel failure reason', () => {
     await act(user);
 
     expect((await screen.findByRole('alert')).textContent).toContain(`${label}\n${REASON}`);
+  });
+
+  function showChanges() {
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [{ path: 'src/new.ts', status: 'added' }],
+        unstaged: [],
+        untracked: [],
+        conflicted: [],
+        clean: false,
+      },
+    });
+    render(<Panel />);
+    return userEvent.setup();
+  }
+
+  it('names the key that Git could not sign with', async () => {
+    const stderr = "error: Couldn't load public key /home/ada/.ssh/id.pub";
+    hooks.commit.mockRejectedValue(
+      new ApiError({
+        error: 'Git could not sign the commit.',
+        code: 'SIGNING_FAILED',
+        details: { stderr },
+      })
+    );
+    const user = showChanges();
+    await user.type(screen.getByRole('textbox', { name: 'Summary' }), 'Ship');
+    await click(user, 'button', 'Commit changes');
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      `${en.git.commit.signingFailed}\n${stderr}`
+    );
+  });
+
+  it('gives the reason of the provider below what failed', async () => {
+    hooks.generate.mockRejectedValue(
+      new ApiError({ error: '401 Incorrect API key: [key]', code: 'PROVIDER_ERROR' })
+    );
+    const user = showChanges();
+    await click(user, 'button', 'Generate message');
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      `${en.git.commit.generateError}\n401 Incorrect API key: [key]`
+    );
   });
 });

@@ -172,6 +172,7 @@ export const messages: FeatureMessages<'github'> = {
       action: 'The GitHub action failed.',
     },
 
+    markedReady: 'Pull request marked as ready for review.',
     writeFailed: {
       create: 'The pull request could not be created.',
       ready: 'The pull request could not be marked as ready for review.',

@@ -78,6 +78,11 @@ const PUBLISHED: [ErrorCode, string, string][] = [
   ],
   ['HEAD_CHANGED', 'https://mangostudio.dev/problems/head-changed', 'Latest commit changed'],
   ['SIGNING_FAILED', 'https://mangostudio.dev/problems/signing-failed', 'Commit signing failed'],
+  [
+    'SIGNING_KEY_LOCKED',
+    'https://mangostudio.dev/problems/signing-key-locked',
+    'Signing key locked',
+  ],
   ['NOTHING_TO_STASH', 'https://mangostudio.dev/problems/nothing-to-stash', 'Nothing to stash'],
   ['STASH_CONFLICT', 'https://mangostudio.dev/problems/stash-conflict', 'Stash conflict'],
   [
@@ -95,6 +100,11 @@ const PUBLISHED: [ErrorCode, string, string][] = [
   ['BRANCH_NOT_MERGED', 'https://mangostudio.dev/problems/branch-not-merged', 'Branch not merged'],
   ['BRANCH_CHANGED', 'https://mangostudio.dev/problems/branch-changed', 'Branch changed'],
   ['WORKTREE_CHANGED', 'https://mangostudio.dev/problems/worktree-changed', 'Worktree changed'],
+  [
+    'WORKTREE_HAS_SUBMODULES',
+    'https://mangostudio.dev/problems/worktree-has-submodules',
+    'Worktree has submodules',
+  ],
   ['DETACHED_COMMITS', 'https://mangostudio.dev/problems/detached-commits', 'Commits on no branch'],
   ['AUTH_REQUIRED', 'https://mangostudio.dev/problems/auth-required', 'Authentication required'],
   [

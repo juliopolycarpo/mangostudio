@@ -19,6 +19,12 @@ export const GitFileChangeSchema = Type.Object({
   path: Type.String(),
   status: GitFileStatusSchema,
   oldPath: Type.Optional(Type.String()),
+  /**
+   * On an unstaged submodule. `new-commits`: it is on another commit than the index
+   * names, which staging records. `own-changes`: only files inside it changed, and this
+   * repository can neither stage nor discard those.
+   */
+  submodule: Type.Optional(Type.Union([Type.Literal('new-commits'), Type.Literal('own-changes')])),
 });
 
 export const GitBranchInfoSchema = Type.Object({

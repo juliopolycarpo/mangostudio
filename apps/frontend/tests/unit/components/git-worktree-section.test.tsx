@@ -297,6 +297,28 @@ describe('WorktreeSection', () => {
     expect(screen.queryByRole('button', { name: labels.removeConfirm })).not.toBeInTheDocument();
   });
 
+  it('says why a worktree with submodules needs the box, and what is lost with it', async () => {
+    const user = userEvent.setup();
+    hooks.data = { worktrees: [mainWorktree, linkedWorktree] };
+    hooks.remove.mockRejectedValueOnce(
+      new ApiError({ error: 'It has submodules.', code: 'WORKTREE_HAS_SUBMODULES' })
+    );
+    hooks.remove.mockResolvedValue({ worktrees: [mainWorktree] });
+
+    renderSection();
+    await user.click(
+      screen.getByRole('button', { name: labels.removeLabel.replace('{path}', '/work/feature') })
+    );
+    await user.click(screen.getByRole('button', { name: labels.removeConfirm }));
+
+    const reason = await screen.findByRole('alert');
+    expect(reason).toHaveTextContent(labels.submodulesTitle);
+    expect(reason).toHaveTextContent('unpushed commits inside the submodules are then lost');
+    await user.click(screen.getByLabelText(labels.force));
+    await user.click(screen.getByRole('button', { name: labels.removeConfirm }));
+    expect(hooks.remove).toHaveBeenLastCalledWith(expect.objectContaining({ force: true }));
+  });
+
   describe('when the removal would lose commits that no branch has', () => {
     const TIP = 'e'.repeat(40);
     const detached = worktree('/work/detached', { branch: null, head: TIP, isDetached: true });

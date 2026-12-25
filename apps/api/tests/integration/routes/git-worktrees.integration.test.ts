@@ -22,7 +22,11 @@ import {
 import { createTargetPaths } from '../../../src/services/runtime-client/target-paths';
 import { insertTestChat, insertTestUser } from '../../support/factories';
 import { asGitPath } from '../../support/git-path';
-import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
+import {
+  addFixtureSubmodule,
+  initFixtureRepository,
+  runFixtureGit,
+} from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { removeFixtureDir, useFixtureDirs } from '../../support/remove-fixture-dir';
 
@@ -557,6 +561,28 @@ describe('Git worktree routes', () => {
     const payload = (await forced.json()) as GitWorktreeListResponse;
     expect(forced.status).toBe(200);
     expect(payload.worktrees.map((worktree) => worktree.path)).toEqual([asGitPath(root)]);
+  });
+
+  it.skipIf(!hasGit)('says that a worktree with submodules needs force', async () => {
+    const { root, parent } = await createTempRepo();
+    const library = join(parent, 'library');
+    await initFixtureRepository(library, { files: { 'lib.txt': 'one\n' } });
+    await addFixtureSubmodule(root, library, 'vendor');
+    const target = join(parent, 'feature');
+    await runFixtureGit(root, ['worktree', 'add', '-b', 'feat/panel', target]);
+    await runFixtureGit(target, [
+      ...['-c', 'protocol.file.allow=always'],
+      ...['submodule', 'update', '--init'],
+    ]);
+    const { app, chatId } = await createChatFixture(root);
+
+    const refused = await sendRemoval(app, { chatId, path: target });
+    expect(await refused.json()).toMatchObject({ code: ERROR_CODES.WORKTREE_HAS_SUBMODULES });
+    expect(refused.status).toBe(409);
+
+    const forced = await sendRemoval(app, { chatId, path: target, force: true });
+    expect(forced.status).toBe(200);
+    expect(existsSync(target)).toBe(false);
   });
 
   it.skipIf(!hasGit)(

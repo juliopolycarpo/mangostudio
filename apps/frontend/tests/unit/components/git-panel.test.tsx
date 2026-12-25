@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 
+import type { GitFileChange } from '@mangostudio/shared/git';
 import { en } from '@mangostudio/shared/i18n';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -625,6 +626,52 @@ describe('GitPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Delete files' }));
 
     expect(hooks.discard).toHaveBeenCalledWith({ paths: ['notes.txt'], mode: 'untracked' });
+  });
+
+  describe('with submodules that changed', () => {
+    const OWN = { path: 'vendor/own', status: 'modified', submodule: 'own-changes' } as const;
+    const MOVED = { path: 'vendor/moved', status: 'modified', submodule: 'new-commits' } as const;
+    const show = (unstaged: GitFileChange[]) => {
+      hooks.data = repoState({
+        status: {
+          branch: { name: 'main', ahead: 0, behind: 0 },
+          staged: [],
+          unstaged,
+          untracked: [],
+          conflicted: [],
+          clean: false,
+        },
+      });
+      render(<Panel />);
+    };
+
+    it('offers neither action for changes inside one, and says why', () => {
+      show([OWN]);
+
+      expect(screen.getByRole('button', { name: 'View diff for vendor/own' })).toBeVisible();
+      expect(screen.getByText(en.git.submodule.ownChanges)).toBeVisible();
+      for (const name of [/^Stage /, /^Discard /, 'More actions in Changes']) {
+        expect(screen.queryByRole('button', { name })).toBeNull();
+      }
+    });
+
+    it('stages one that moved to another commit, and discards only the files', async () => {
+      const user = userEvent.setup();
+      hooks.discard.mockResolvedValue(undefined);
+      show([OWN, MOVED, { path: 'src/panel.tsx', status: 'modified' }]);
+
+      expect(screen.getByText(en.git.submodule.newCommits)).toBeVisible();
+      expect(
+        screen.queryByRole('button', { name: 'Discard worktree changes in vendor/moved' })
+      ).toBeNull();
+      await user.click(screen.getByRole('button', { name: 'Stage all Changes' }));
+      expect(hooks.stage).toHaveBeenCalledWith({ paths: ['vendor/moved', 'src/panel.tsx'] });
+
+      await user.click(screen.getByRole('button', { name: 'More actions in Changes' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Discard tracked changes' }));
+      await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+      expect(hooks.discard).toHaveBeenCalledWith({ paths: ['src/panel.tsx'], mode: 'tracked' });
+    });
   });
 
   // One refresh, in the rail header beside the collapse chevron, and it reads

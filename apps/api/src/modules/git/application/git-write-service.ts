@@ -26,6 +26,7 @@ import type {
 } from '@mangostudio/shared/git';
 import type { GitWriteOperation } from '@mangostudio/shared/realtime';
 
+import { withoutUrlSecrets } from '../../../lib/credential-policy';
 import { recordActivity } from '../../activity/application/record-activity';
 import {
   parseBranchList,
@@ -71,6 +72,11 @@ const UNFINISHED_OPERATIONS = {
   'cherry-pick': 'CHERRY_PICK_HEAD',
   revert: 'REVERT_HEAD',
 } as const;
+const SIGNING_FAILURE_PATTERN =
+  /gpg failed|failed to sign|signing failed|couldn't load public key|no private key|ssh-keygen/i;
+const SIGNING_KEY_PROBLEM_PATTERN = /passphrase|\bagent\b|load key|signing ?key/i;
+/** Without an agent that has the key, SSH and GPG have no terminal here to ask on. */
+const SIGNING_PASSPHRASE_PATTERN = /passphrase|pinentry|inappropriate ioctl/i;
 const MERGE_CONFLICT_PATTERN = /CONFLICT|Merge conflict|needs merge/i;
 
 export class GitWriteError extends Error {
@@ -210,19 +216,26 @@ export async function refuseToLoseDetachedHead(
   await refuseToLoseHead(bindRepo(root, root, selection).git, abandonCommit);
 }
 
+function isSigningFailure(output: string): boolean {
+  if (SIGNING_FAILURE_PATTERN.test(output)) return true;
+  // These words alone could come from a hook. Git prints this line when it has no commit to
+  // write, which a hook that refuses never gets to.
+  return /failed to write commit object/i.test(output) && SIGNING_KEY_PROBLEM_PATTERN.test(output);
+}
+
 function mapCommitFailure(error: unknown, operation: string): never {
   if (error instanceof GitCliError) {
     const output = combinedCommandOutput(error);
-    if (
-      /gpg failed|failed to sign|signing failed|couldn't load public key|no private key|ssh-keygen/i.test(
-        output
-      )
-    ) {
+    if (isSigningFailure(output)) {
+      const detail = commandDetail(error);
+      const needsPassphrase = SIGNING_PASSPHRASE_PATTERN.test(output);
       throw new GitWriteError(
-        'Git could not sign the commit. Check your configured GPG or SSH signing key.',
+        needsPassphrase
+          ? 'The signing key needs its passphrase, and Git cannot ask for it here.'
+          : 'Git could not sign the commit. Check your configured GPG or SSH signing key.',
         422,
-        ERROR_CODES.SIGNING_FAILED,
-        commandDetail(error)
+        needsPassphrase ? ERROR_CODES.SIGNING_KEY_LOCKED : ERROR_CODES.SIGNING_FAILED,
+        detail && withoutUrlSecrets(detail)
       );
     }
     if (/nothing to amend/i.test(output)) {
@@ -470,7 +483,19 @@ export function discardPaths(
       if (input.mode === 'tracked') {
         // Restore only the worktree so staged index entries survive.
         await repo.git(['restore', '--worktree', '--', ...pathspecs]);
-        return await repo.status();
+        const restored = await repo.status();
+        // Git leaves a submodule's checkout alone and still exits 0.
+        const untouched = restored.unstaged.filter(
+          ({ path, submodule }) => submodule && input.paths.includes(path)
+        );
+        if (untouched.length > 0) {
+          throw new GitWriteError(
+            `Git does not discard changes in a submodule from here: ${untouched.map(({ path }) => path).join(', ')}`,
+            409,
+            ERROR_CODES.CONFLICT
+          );
+        }
+        return restored;
       }
 
       const status = await repo.status();

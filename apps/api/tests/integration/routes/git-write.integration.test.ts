@@ -30,7 +30,12 @@ import {
   setRealtimeBusForTests,
 } from '../../../src/services/realtime/realtime-bus';
 import { insertTestChat, insertTestUser } from '../../support/factories';
-import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
+import { asGitPath } from '../../support/git-path';
+import {
+  addFixtureSubmodule,
+  initFixtureRepository,
+  runFixtureGit,
+} from '../../support/git-repository';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
@@ -566,6 +571,62 @@ describe('Git write routes', () => {
     expect((await runFixtureGit(workdir, ['log', '-2', '--format=%s'])).split('\n').sort()).toEqual(
       ['first serialized commit', 'second serialized commit']
     );
+  });
+
+  /** What `ssh-keygen` prints when it cannot sign, and the code that names the cause. */
+  const SIGNER_FAILURES = [
+    {
+      problem: 'a passphrase nobody can type',
+      output: 'Load key "/home/ada/.ssh/id": incorrect passphrase supplied to decrypt private key',
+      code: 'SIGNING_KEY_LOCKED',
+    },
+    {
+      problem: 'a key that the agent does not have',
+      output: "Couldn't find key in agent?",
+      code: 'SIGNING_FAILED',
+    },
+  ];
+  it.skipIf(!hasGit).each(SIGNER_FAILURES)(
+    'names $problem as the reason a commit was not signed, without secrets',
+    async ({ output, code }) => {
+      const workdir = await createTempRepo();
+      const signer = join(workdir, '.git', 'failing-signer');
+      const printed = `${output}\nsee https://ada:hunter2@keys.example/help?token=t0ps3cret`;
+      await writeFile(signer, `#!/bin/sh\ncat >&2 <<'EOF'\n${printed}\nEOF\nexit 1\n`);
+      await chmod(signer, 0o755);
+      await runFixtureGit(workdir, ['config', 'gpg.format', 'ssh']);
+      await runFixtureGit(workdir, ['config', 'gpg.ssh.program', asGitPath(signer)]);
+      await runFixtureGit(workdir, ['config', 'user.signingKey', '/home/ada/.ssh/id']);
+      await runFixtureGit(workdir, ['config', 'commit.gpgSign', 'true']);
+      await writeFile(join(workdir, 'tracked.txt'), 'content\n');
+      await runFixtureGit(workdir, ['add', 'tracked.txt']);
+      const { app, chatId } = await createRouteFixture(workdir);
+
+      const response = await postJson(app, '/git/commit', { chatId, title: 'signed' });
+
+      const body = await response.text();
+      expect(JSON.parse(body)).toMatchObject({
+        code,
+        details: { stderr: expect.stringContaining(output) },
+      });
+      expect(response.status).toBe(422);
+      expect(body).not.toContain('hunter2');
+      expect(body).not.toContain('t0ps3cret');
+    }
+  );
+
+  it.skipIf(!hasGit)('does not blame the signing key for what a hook says', async () => {
+    const workdir = await createTempRepo();
+    const hookPath = join(workdir, '.git', 'hooks', 'pre-commit');
+    await writeFile(hookPath, '#!/bin/sh\necho "passphrase found in config.ts" >&2\nexit 1\n');
+    await chmod(hookPath, 0o755);
+    await writeFile(join(workdir, 'tracked.txt'), 'content\n');
+    await runFixtureGit(workdir, ['add', 'tracked.txt']);
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const response = await postJson(app, '/git/commit', { chatId, title: 'rejected' });
+
+    expect(await response.json()).toMatchObject({ code: 'GIT_COMMAND_FAILED' });
   });
 
   it.skipIf(!hasGit)('returns hook stderr as actionable commit failure detail', async () => {
@@ -1189,6 +1250,30 @@ describe('Git write routes', () => {
     });
     expect(missing.status).toBe(404);
     expect(await missing.json()).toEqual({ error: 'Chat not found', code: 'NOT_FOUND' });
+  });
+
+  it.skipIf(!hasGit)('does not claim to discard the changes inside a submodule', async () => {
+    const parent = await realpath(makeFixtureDir());
+    const library = join(parent, 'library');
+    const workdir = join(parent, 'main');
+    await initFixtureRepository(library, { files: { 'lib.txt': 'one\n' } });
+    await initFixtureRepository(workdir, { files: { 'tracked.txt': 'one\n' } });
+    await addFixtureSubmodule(workdir, library, 'vendor');
+    await writeFile(join(workdir, 'vendor', 'lib.txt'), 'edited\n');
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const response = await postJson(app, '/git/discard', {
+      chatId,
+      paths: ['vendor'],
+      mode: 'tracked',
+    });
+
+    expect(await response.json()).toMatchObject({
+      code: 'CONFLICT',
+      error: 'Git does not discard changes in a submodule from here: vendor',
+    });
+    expect(response.status).toBe(409);
+    expect(await runFixtureGit(join(workdir, 'vendor'), ['diff', '--name-only'])).toBe('lib.txt');
   });
 
   it.skipIf(!hasGit)('discards tracked worktree changes without clearing the index', async () => {

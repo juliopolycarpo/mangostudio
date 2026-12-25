@@ -48,6 +48,7 @@ import { Elysia, type ElysiaStatus, status } from 'elysia';
 
 import { getDb } from '../../../db/database';
 import { type ApiErrorStatus, apiErrorStatus } from '../../../lib/api-error-status';
+import { withoutUrlSecrets } from '../../../lib/credential-policy';
 import {
   environmentUnavailableResponse,
   isEnvironmentUnavailable,
@@ -67,6 +68,7 @@ import {
   listOtherChatWorkdirs,
 } from '../../chats/infrastructure/chat-repository';
 import { NoModelAvailableError } from '../../generation/application/resolve-model';
+import { ProviderReplyError } from '../../generation/application/turn-failure';
 import { modelUnavailableResponse } from '../../generation/http/model-unavailable-response';
 import {
   EmptyGeneratedCommitMessageError,
@@ -124,6 +126,16 @@ const CHAT_GIT_ERRORS = {
   500: ApiErrorResponseSchema,
   503: ApiErrorResponseSchema,
 };
+
+/** A gateway can answer with a whole page; its start says what went wrong. */
+const MAX_PROVIDER_REASON_LENGTH = 500;
+
+function shortReason(reason: string): string {
+  const characters = Array.from(reason);
+  return characters.length <= MAX_PROVIDER_REASON_LENGTH
+    ? reason
+    : `${characters.slice(0, MAX_PROVIDER_REASON_LENGTH - 1).join('')}…`;
+}
 
 type GitCommandFailure = ElysiaStatus<503, ApiErrorResponse> | ElysiaStatus<500, ApiErrorResponse>;
 
@@ -342,6 +354,7 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
         response: {
           200: GenerateCommitMessageResponseSchema,
           ...CHAT_GIT_ERRORS,
+          502: ApiErrorResponseSchema,
           504: ApiErrorResponseSchema,
         },
       },
@@ -394,6 +407,15 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
             const refusal = modelUnavailableResponse(error);
             return status(refusal.status, refusal.body);
           }
+          if (error instanceof ProviderReplyError) {
+            // Only the safe text: the cause can quote the key.
+            const reason = withoutUrlSecrets(error.message);
+            console.error('[git] commit message generation refused by the provider:', reason);
+            return status(502, {
+              error: shortReason(reason),
+              code: ERROR_CODES.PROVIDER_ERROR,
+            });
+          }
           // A cancelled request is the client hanging up, not a server fault worth logging.
           if (!request.signal.aborted) {
             console.error('[git] commit message generation failed', error);
@@ -402,7 +424,7 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
           if (timedOut) return timedOut;
           return status(500, {
             error: 'Commit message generation failed',
-            code: ERROR_CODES.PROVIDER_ERROR,
+            code: ERROR_CODES.INTERNAL,
           });
         }
       }

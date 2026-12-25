@@ -59,6 +59,8 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
   const [formOpen, setFormOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<GitWorktree | null>(null);
   const [force, setForce] = useState(false);
+  // Git refused the open removal because the worktree has submodules.
+  const [hasSubmodules, setHasSubmodules] = useState(false);
   // The commit a refused removal would have lost.
   const [losingCommit, setLosingCommit] = useState<string | null>(null);
 
@@ -93,6 +95,10 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
       if (error instanceof ApiError && error.code === ERROR_CODES.WORKTREE_CHANGED) {
         setRemoveTarget(null);
         toast(labels.changedError, 'error');
+        return;
+      }
+      if (error instanceof ApiError && error.code === ERROR_CODES.WORKTREE_HAS_SUBMODULES) {
+        setHasSubmodules(true);
         return;
       }
       toast(resolveApiErrorMessage(error, labels.actionError), 'error');
@@ -153,6 +159,7 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
         pending={removeMutation.isPending}
         onRemove={(worktree) => {
           setForce(false);
+          setHasSubmodules(false);
           setRemoveTarget(worktree);
         }}
       />
@@ -168,6 +175,11 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
           onConfirm={() => void confirmRemove()}
           onCancel={() => setRemoveTarget(null)}
         >
+          {hasSubmodules ? (
+            <Callout tone="warning" role="alert" title={labels.submodulesTitle}>
+              {formatMessage(labels.submodulesHint, { option: labels.force })}
+            </Callout>
+          ) : null}
           <label className="flex cursor-pointer items-center gap-2 pt-2 text-sm text-fg">
             <Checkbox checked={force} onChange={(event) => setForce(event.target.checked)} />
             {labels.force}
