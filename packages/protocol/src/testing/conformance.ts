@@ -14,11 +14,6 @@ export interface ConformancePair {
   /** Severs the connection the way a crash or a cut network would. */
   drop(): void | Promise<void>;
   close(): void | Promise<void>;
-  /**
-   * Writes raw bytes on side `a`'s transport as if the far peer sent them,
-   * for byte-oriented transports. Enables the schema-invalid hello case.
-   */
-  injectRaw?(line: string): void | Promise<void>;
 }
 
 export interface ConformanceFixture {
