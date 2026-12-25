@@ -69,6 +69,21 @@ describe('a delegation that fails before the subagent runs', () => {
     expect(subagentCallCount).toBe(1);
   });
 
+  it('ends the card it opened as failed', async () => {
+    const { execution, events } = await runDelegationCall(delegationInput());
+
+    const opened = events.map((event) =>
+      event.type === 'system_event' ? event.event : event.type
+    );
+    expect(opened).toContain('subagent_delegation_started');
+    expect(events).toContainEqual({
+      type: 'subagent_failed',
+      callId: 'call-delegate',
+      agentId: DELETED_AGENT_ID,
+      error: (execution.result as { error: string }).error,
+    });
+  });
+
   it('passes on the reason when the lookup itself breaks', async () => {
     lookupSpy = spyOn(agentSettings, 'getAgentProfile').mockRejectedValue(
       new Error('database is locked')
