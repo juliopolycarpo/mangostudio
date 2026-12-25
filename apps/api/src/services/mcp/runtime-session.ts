@@ -157,10 +157,12 @@ async function connectSession(
   } catch (error) {
     hideUrlSecrets(error);
     if (error instanceof McpConnectionError) throw error;
-    throw new McpConnectionError(
-      `Failed to connect to MCP server "${config.slug}": ${messageOf(error)}`,
-      { cause: error }
-    );
+    // A runtime words its own refusals the same way, so the lead is not said twice.
+    const lead = `Failed to connect to MCP server "${config.slug}": `;
+    const message = messageOf(error);
+    throw new McpConnectionError(message.startsWith(lead) ? message : `${lead}${message}`, {
+      cause: error,
+    });
   }
 }
 

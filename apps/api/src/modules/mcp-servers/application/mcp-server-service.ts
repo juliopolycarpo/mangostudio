@@ -16,6 +16,7 @@ import { findCredentialArguments } from '../../../lib/credential-arguments';
 import { createKeyedLock } from '../../../lib/keyed-lock';
 import {
   disposeMcpServer,
+  failMcpServer,
   getMcpRuntimeStatus,
   readFromMcpServer,
 } from '../../../services/mcp/connection-manager';
@@ -282,13 +283,15 @@ export async function testMcpServer(
     );
     return { ok: true, status: 'connected', tools };
   } catch (error) {
-    // Never leave a half-open or still-connecting session behind a failed probe.
-    await disposeMcpServer(userId, id);
-    return {
-      ok: false,
-      status: 'error',
-      error: error instanceof Error ? error.message : String(error),
-    };
+    const message = error instanceof Error ? error.message : String(error);
+    const current = await getMcpServerRow(db, userId, id);
+    // Never leave a half-open or still-connecting session behind a failed probe. After an
+    // edit the session belongs to the new configuration, which this probe did not check.
+    if (current?.updatedAt === row.updatedAt) {
+      if (current.enabled) await failMcpServer(userId, id, message);
+      else await disposeMcpServer(userId, id);
+    }
+    return { ok: false, status: 'error', error: message };
   }
 }
 

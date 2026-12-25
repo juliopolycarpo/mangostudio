@@ -454,6 +454,12 @@ describe('mcp server routes', () => {
       expect(probePayload.ok).toBe(false);
       expect(probePayload.status).toBe('error');
       expect(probePayload.error).toBeString();
+      // The page reads the list again after a test, and has to find the same answer there.
+      const list = await app.handle(jsonRequest('/mcp/servers', 'GET'));
+      expect(((await list.json()) as McpServerListResponse).servers[0]).toMatchObject({
+        status: 'error',
+        statusError: probePayload.error,
+      });
 
       const tools = await app.handle(jsonRequest(`/mcp/servers/${id}/tools`, 'GET'));
       expect(endpoint.requests).toEqual(['POST /', 'POST /']);
@@ -463,6 +469,42 @@ describe('mcp server routes', () => {
       await endpoint.stop();
     }
   });
+});
+
+it('leaves the session of an edited server alone when a test of the old one fails', async () => {
+  const endpoint = await startSilentMcpHttpEndpoint();
+  try {
+    const app = authedApp();
+    const created = await app.handle(
+      jsonRequest('/mcp/servers', 'POST', {
+        name: 'Edited',
+        slug: 'edited',
+        transport: 'http',
+        url: endpoint.url,
+        timeoutMs: 1_500,
+      })
+    );
+    const { id } = (await created.json()) as McpServer;
+    const oldTest = app.handle(jsonRequest(`/mcp/servers/${id}/test`, 'POST'));
+    while (endpoint.requests.length === 0) await Bun.sleep(10);
+
+    await app.handle(
+      jsonRequest(`/mcp/servers/${id}`, 'PUT', {
+        transport: 'stdio',
+        command: process.execPath,
+        args: [FIXTURE_PATH],
+        timeoutMs: null,
+      })
+    );
+    const tools = await app.handle(jsonRequest(`/mcp/servers/${id}/tools`, 'GET'));
+    expect(tools.status).toBe(200);
+    expect(await (await oldTest).json()).toMatchObject({ ok: false });
+
+    const list = await app.handle(jsonRequest('/mcp/servers', 'GET'));
+    expect(((await list.json()) as McpServerListResponse).servers[0]?.status).toBe('connected');
+  } finally {
+    await endpoint.stop();
+  }
 });
 
 describe('credentials outside the write-only fields', () => {

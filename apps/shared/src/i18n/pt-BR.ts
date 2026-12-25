@@ -1381,7 +1381,7 @@ export const messages = {
     mcp: {
       title: 'Servidores MCP',
       description:
-        'Gerencie servidores Model Context Protocol e disponibilize suas ferramentas nos chats. O status mostra a última conexão conhecida — use Testar para atualizá-lo.',
+        'Gerencie servidores Model Context Protocol e disponibilize suas ferramentas nos chats. Um servidor se conecta ao ser salvo; use Testar para verificá-lo de novo.',
       addServer: 'Adicionar servidor',
       editServer: 'Editar servidor',
       empty:

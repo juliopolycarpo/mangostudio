@@ -751,7 +751,7 @@ export const messages: FeatureMessages<'settings'> = {
     mcp: {
       title: 'MCP servers',
       description:
-        'Manage Model Context Protocol servers and expose their tools to your chats. Status shows the last known connection — use Test to refresh it.',
+        'Manage Model Context Protocol servers and expose their tools to your chats. A server connects when you save it; use Test to check it again.',
       addServer: 'Add server',
       editServer: 'Edit server',
       empty: 'No MCP servers yet. Add one to make its tools available in chats.',
