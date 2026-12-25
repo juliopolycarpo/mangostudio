@@ -12,9 +12,11 @@ import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { REALTIME_CLOSE_CODES } from '@mangostudio/shared/realtime';
 import { encodeTerminalClientMessage } from '@mangostudio/shared/terminal';
 import { Elysia } from 'elysia';
+import { sql } from 'kysely';
 
 import { getApiKeyApi, sessionConnections } from '../../../src/auth';
 import { getDb } from '../../../src/db/database';
+import { deleteExpiredSessions } from '../../../src/db/expired-sessions';
 import { sseResponse } from '../../../src/lib/sse-stream';
 import { createRealtimeRoutes } from '../../../src/modules/realtime/http/realtime-routes';
 import { createTerminalSessionService } from '../../../src/modules/terminals/application/terminal-session-service';
@@ -126,6 +128,23 @@ async function authenticate(
 const signUp = (hub: Hub) =>
   authenticate(hub, 'sign-up/email', `revoked-${crypto.randomUUID()}@mangostudio.test`);
 const signInAgain = (hub: Hub, { email }: SignedIn) => authenticate(hub, 'sign-in/email', email);
+
+/** Sessions of browsers that never came back, stored before every session a test signs in later. */
+async function addForgottenSessions(userId: string, count: number): Promise<void> {
+  const now = new Date();
+  const session = {
+    userId,
+    expiresAt: new Date(now.getTime() + 60_000).toISOString(),
+    createdAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+  };
+  const rows = Array.from({ length: count }, () => ({
+    ...session,
+    id: crypto.randomUUID(),
+    token: crypto.randomUUID(),
+  }));
+  await getDb().insertInto('session').values(rows).execute();
+}
 
 function post(hub: Hub, endpoint: string, body: unknown, cookie = ''): Promise<Response> {
   return fetch(`${hub.url}/auth/${endpoint}`, {
@@ -255,8 +274,10 @@ describe('a session ended by', () => {
   for (const { name, revoke, otherSurvives } of REVOCATIONS) {
     it(`${name} is refused on its next request and loses its sockets and streams`, async () => {
       const hub = await startHub();
-      const victim = await signUp(hub);
-      const other = await signInAgain(hub, victim);
+      const owner = await signUp(hub);
+      await addForgottenSessions(owner.userId, 120);
+      const victim = await signInAgain(hub, owner);
+      const other = await signInAgain(hub, owner);
       const realtime = await openSocket(hub, '/ws', victim.cookie);
       const terminal = await openTerminal(hub, victim);
       const stream = await openStream(hub, { Cookie: victim.cookie });
@@ -291,6 +312,19 @@ describe('a session ended by', () => {
       );
     });
   }
+});
+
+it('deletes the expired sessions and keeps the others', async () => {
+  const hub = await startHub();
+  const signedIn = await signUp(hub);
+  await addForgottenSessions(signedIn.userId, 3);
+
+  await deleteExpiredSessions(getDb(), new Date(Date.now() + 60_000));
+
+  const { rows } = await sql<{ token: string }>`
+    SELECT token FROM session WHERE userId = ${signedIn.userId}`.execute(getDb());
+  expect(rows).toEqual([{ token: signedIn.token }]);
+  expect(await probeStatus(hub, signedIn)).toBe(200);
 });
 
 describe('what a revoked session leaves alone', () => {

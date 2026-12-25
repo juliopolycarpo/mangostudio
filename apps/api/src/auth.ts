@@ -16,6 +16,9 @@ import type { Database } from './db/types';
 import { assertValidAuthSecret, getConfig } from './lib/config';
 import { SessionConnections } from './plugins/session-connections';
 
+/** More rows than one account can have in any of Better Auth's tables. */
+const ALL_ROWS = 1_000_000;
+
 /** Where Better Auth serves its endpoints; the route mounts the handler under it. */
 export const AUTH_BASE_PATH = '/api/auth';
 
@@ -54,6 +57,10 @@ export function createAuthInstance(db: Kysely<Database> = getDb()) {
     // context creation, so an origin *removed* after init stays trusted on that
     // path until the process restarts.
     trustedOrigins: () => getConfig().corsOrigins,
+
+    // Better Auth reads at most 100 rows by default, the oldest first. Listing or revoking the
+    // sessions of an account with more of them would silently leave out the newest.
+    advanced: { database: { defaultFindManyLimit: ALL_ROWS } },
 
     // No `session.cookieCache`: a session cached in the cookie is accepted without
     // looking at the database, so a revoked one kept working until the copy expired.
