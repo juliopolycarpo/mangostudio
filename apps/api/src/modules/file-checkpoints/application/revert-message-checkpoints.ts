@@ -17,6 +17,7 @@ import type { Kysely } from 'kysely';
 import type { Database, FileCheckpointSelect } from '../../../db/types';
 import { getRuntimeClient, runtimeStagesSnapshots } from '../../../services/runtime-client';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';
+import { scheduleGitFileMutationInvalidation } from '../../git/application/git-realtime-service';
 import {
   buildWorkdirPolicy,
   resolveEffectiveRestrictToolsToWorkdir,
@@ -87,8 +88,10 @@ export async function revertMessageFileCheckpoints(
   // the operation; the finally below frees those uploads however the revert ends.
   const uploadedIds: string[] = [];
   let result: { revertedFiles: number };
+  let askedToRevert = false;
   try {
     const operations = await buildRevertOperations(target, rows, uploadedIds);
+    askedToRevert = true;
     result = await runtime.snapshot.revert({
       chatId,
       expected,
@@ -103,6 +106,9 @@ export async function revertMessageFileCheckpoints(
     }
     throw error;
   } finally {
+    // Also after a failure: a revert that stops at a file somebody saved has already restored
+    // the ones before it, and a lost connection hides how far it got.
+    if (askedToRevert) scheduleGitFileMutationInvalidation({ ...runtimeContext, chatId });
     await Promise.all(
       uploadedIds.map((stagedId) => runtime.snapshot.release({ stagedId }).catch(() => undefined))
     );

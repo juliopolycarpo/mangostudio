@@ -10,11 +10,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
+import { gitTopic, type RealtimeInvalidateEvent } from '@mangostudio/shared/realtime';
 import { fixtures } from '@mangostudio/shared/test-utils';
 import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
 import { fileCheckpointRoutes } from '../../../src/modules/file-checkpoints/http/file-checkpoint-routes';
+import { resetGitRealtimeInvalidationsForTests } from '../../../src/modules/git/application/git-realtime-service';
+import {
+  createRealtimeBus,
+  setRealtimeBusForTests,
+} from '../../../src/services/realtime/realtime-bus';
 import { executeCreateFile } from '../../../src/services/tools/builtin/create-file';
 import { executeMoveFile } from '../../../src/services/tools/builtin/move-file';
 import type { ToolContext } from '../../../src/services/tools/types';
@@ -27,6 +33,7 @@ import {
 } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
+import { waitUntil } from '../../support/wait-until';
 
 let user: UserFixture;
 let chat: ChatFixture;
@@ -50,6 +57,8 @@ beforeEach(async () => {
 afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
+  resetGitRealtimeInvalidationsForTests();
+  setRealtimeBusForTests(undefined);
   removeFixtureDirSync({ role: 'file-checkpoints', path: workdir });
   removeFixtureDirSync({ role: 'file-checkpoints', path: outsideDir });
 });
@@ -166,5 +175,40 @@ describe('POST /chats/:id/checkpoints/:messageId/revert', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ revertedFiles: 1, uncheckpointedSources: [] });
+  });
+
+  /** The Git frames for this chat from here on, without the one the turn's own write queued. */
+  function recordGitFrames(): RealtimeInvalidateEvent[] {
+    resetGitRealtimeInvalidationsForTests();
+    const frames: RealtimeInvalidateEvent[] = [];
+    const bus = createRealtimeBus();
+    bus.subscribe(user.id, (event) => {
+      if (event.topic === gitTopic(chat.id)) frames.push(event);
+    });
+    setRealtimeBusForTests(bus);
+    return frames;
+  }
+
+  it('tells every open Git panel that the files changed', async () => {
+    await executeCreateFile({ path: join(workdir, 'made.txt'), content: 'made\n' }, turnContext());
+    const frames = recordGitFrames();
+
+    expect((await revert()).status).toBe(200);
+
+    await waitUntil(() => frames.length > 0, 'the Git frame of a revert');
+    expect(frames).toEqual([
+      { type: 'invalidate', topic: gitTopic(chat.id), scopes: ['state', 'diffs'] },
+    ]);
+  });
+
+  it('tells them after a refused revert too, which can stop with some files restored', async () => {
+    const path = join(workdir, 'made.txt');
+    await executeCreateFile({ path, content: 'made\n' }, turnContext());
+    writeFileSync(path, 'saved by the user\n');
+    const frames = recordGitFrames();
+
+    expect((await revert()).status).toBe(409);
+
+    await waitUntil(() => frames.length > 0, 'the Git frame of a refused revert');
   });
 });

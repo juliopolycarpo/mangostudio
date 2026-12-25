@@ -141,7 +141,8 @@ publicados lado a lado, e um não substitui o outro, para que uma aba antiga, qu
 nunca aprende uma chave, continue funcionando com `git:<chatId>`; uma aba nova
 que mantém ambos junta o par em uma única nova busca. Todo caminho de escrita o
 publica: o serviço de escrita git, a administração de worktrees, as escritas do
-GitHub, as mutações de arquivo das ferramentas de um turno e a conclusão do turno
+GitHub, as mutações de arquivo das ferramentas de um turno, a reversão dos
+arquivos de um turno e a conclusão do turno, inclusive de agentes externos
 (`apps/api/src/modules/git/application/repo-invalidation.ts`).
 
 A chave é um digest opaco (URL-safe, no máximo 64 caracteres) do id do ambiente e

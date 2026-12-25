@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { invalidateGitScopes } from '@/features/workspace/hooks/use-git-state';
 import { client } from '@/lib/api-client';
 import { unwrapApi } from '@/lib/utils';
 
@@ -30,6 +31,11 @@ export function useRevertChatFileCheckpoints(chatId: string | null) {
       if (chatId) {
         void queryClient.invalidateQueries({ queryKey: chatFileCheckpointKeys.detail(chatId) });
       }
+    },
+    // The hub tells every tab. This one does not wait for it, so the panel is right without a
+    // realtime connection too. Also after a failure, which can leave some files restored.
+    onSettled: () => {
+      if (chatId) void invalidateGitScopes(queryClient, chatId, ['state', 'diffs']);
     },
   });
 }

@@ -142,8 +142,8 @@ worktrees and subdirectories included. The two are published side by side rather
 than one replacing the other so an older tab, which never learns a key, keeps
 working off `git:<chatId>`; a newer tab that holds both coalesces the pair into
 one refetch. Every write path publishes it: the git write service, worktree
-administration, the GitHub writes, file mutations by a turn's tools and turn
-completion (`apps/api/src/modules/git/application/repo-invalidation.ts`).
+administration, the GitHub writes, file mutations by a turn's tools, reverting a
+turn's files and turn completion, external agents included (`apps/api/src/modules/git/application/repo-invalidation.ts`).
 
 The key is an opaque digest (URL-safe, at most 64 characters) of the environment
 id and the repository's resolved common directory, the same scope that

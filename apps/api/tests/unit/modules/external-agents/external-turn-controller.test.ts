@@ -11,6 +11,7 @@ import {
   EXTERNAL_TURN_PAYLOAD_MAX_BYTES,
   NO_EXTERNAL_AGENT_CAPABILITIES,
 } from '@mangostudio/shared/external-agents';
+import { gitTopic, type RealtimeInvalidateEvent } from '@mangostudio/shared/realtime';
 import { RuntimeConsentDeniedError } from '@mangostudio/shared/runtime-contract';
 import type {
   ExternalApprovalPart,
@@ -43,6 +44,10 @@ import { readContinuation } from '../../../../src/modules/external-agents/infras
 import { listAttemptsForMessage } from '../../../../src/modules/external-agents/infrastructure/external-turn-attempt-repository';
 import { cancelActiveTurn } from '../../../../src/modules/generation/application/active-turn-registry';
 import { foldCheckpointDeltasIntoRows } from '../../../../src/modules/messages/infrastructure/message-checkpoint-deltas';
+import {
+  createRealtimeBus,
+  setRealtimeBusForTests,
+} from '../../../../src/services/realtime/realtime-bus';
 import {
   RuntimeRequestNoReplyError,
   RuntimeRequestNotSentError,
@@ -508,6 +513,34 @@ describe('external turn controller', () => {
       terminalReason: 'completed',
       nativeTurnId: 'native-turn-1',
     });
+  });
+
+  it('tells every open Git panel when the turn ends, whatever ended it', async () => {
+    const frames: RealtimeInvalidateEvent[] = [];
+    const bus = createRealtimeBus();
+    bus.subscribe(userId, (event) => {
+      if (event.topic === gitTopic(chatId)) frames.push(event);
+    });
+    setRealtimeBusForTests(bus);
+    try {
+      const { runtime, controller } = harness();
+      const running = startTurn(controller);
+      await waitForTurnStart(runtime);
+      expect(frames).toEqual([]);
+
+      runtime.emit({ type: 'error', error: { code: 'crashed', message: 'vendor crashed' } });
+      await running;
+
+      expect(frames).toEqual([
+        {
+          type: 'invalidate',
+          topic: gitTopic(chatId),
+          scopes: ['state', 'diffs', 'history', 'github'],
+        },
+      ]);
+    } finally {
+      setRealtimeBusForTests(undefined);
+    }
   });
 
   /**
