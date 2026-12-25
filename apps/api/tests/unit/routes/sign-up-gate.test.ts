@@ -152,6 +152,13 @@ describe('sign-up after the last account was deleted', () => {
     expect(await unclaimedHubWarning('0.0.0.0', file.db)).toContain('ALLOW_SIGN_UP=true');
   });
 
+  it('tells it for the host the hub is about to use, which the configuration may not have', async () => {
+    await emptyHub({ server, security });
+
+    expect(await unclaimedHubWarning('0.0.0.0', file.db)).toContain('ALLOW_SIGN_UP=true');
+    expect(await unclaimedHubWarning('localhost', file.db)).toBeNull();
+  });
+
   it('tells it on loopback too, when a proxy is in front', async () => {
     await emptyHub({ server, security, auth: { ...BASE_TEST_AUTH, url: 'https://hub.test' } });
 
