@@ -3,12 +3,12 @@ import { type Browser, type BrowserContext, expect, type Page, test } from '@pla
 import { newSignedInContext } from './support/own-account';
 
 const PHONE_WIDTHS = [320, 375, 430] as const;
-/** Every tab of the environments area, with what shows that its content has arrived. */
+/** Every tab of the environments area by its link, with what shows that its content has arrived. */
 const TABS = [
   ['/environments', 'overview-agent-card'],
   ['/environments/runtimes', 'runtime-card'],
   ['/environments/agents', 'agent-cli-card'],
-  ['/environments/library/skills', 'environment-scope-header'],
+  ['/environments/library', 'environment-scope-header'],
   ['/environments/health', 'health-list'],
   ['/environments/machine', 'machine-hub-card'],
 ] as const;
@@ -72,10 +72,15 @@ for (const locale of ['en', 'pt-BR'] as const) {
       locale
     );
     const page = await context.newPage();
+    await page.setViewportSize({ width: PHONE_WIDTHS[0], height: 812 });
+    await page.goto(TABS[0][0]);
+    await expect(page.locator('html')).toHaveAttribute('lang', locale, { timeout: 15_000 });
     for (const [tab, content] of TABS) {
       await page.setViewportSize({ width: PHONE_WIDTHS[0], height: 812 });
-      await page.goto(tab);
-      await expect(page.locator('html')).toHaveAttribute('lang', locale, { timeout: 15_000 });
+      // Not `goto`: a page load is some 30 requests, and a load per tab took the suite over the
+      // hub's limit per address, which then failed whichever spec came next.
+      await page.locator(`nav a[href="${tab}"]`).click();
+      await expect(page).toHaveURL((url) => url.pathname.startsWith(tab));
       await expect(page.getByTestId(content).first()).toBeVisible({ timeout: 15_000 });
       for (const width of PHONE_WIDTHS) {
         await page.setViewportSize({ width, height: 812 });
