@@ -42,10 +42,6 @@ The [contributor quickstart](../docs/guides/contributor-quickstart.md) has the s
 ```bash
 # Start the dev server (API and frontend together on :3001)
 bun run dev
-
-# Or start each workspace individually
-bun run dev --api
-bun run dev --frontend
 ```
 
 ## Documentation Map

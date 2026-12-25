@@ -147,7 +147,7 @@ Cria uma ou mais imagens via modelos de geração de imagem durante um turno de 
 
 - **Nome da tool:** `generate_image`
 - **Categoria:** `image`
-- **Parâmetros:** `prompt` (obrigatório), `count` (1–4), `model`, e `quality` só enquanto `letAiDecideQuality` está ligado
+- **Parâmetros:** `prompt` (obrigatório), `count` (de 1 até `maxImagesPerCall`), `model`, e `quality` só enquanto `letAiDecideQuality` está ligado
 - **Settings:** `timeoutSeconds` (5s–1200s, padrão 600s), `maxImagesPerCall`, `defaultQuality`, `defaultModel`, `letAiDecideQuality`
 - **Execução:** Planeja imagens com `createGenerateImageToolPlan()`, produz resultados por imagem via streaming e resume tudo em um único resultado. As imagens são feitas uma após a outra, e `timeoutSeconds` vale para a chamada inteira: o padrão reserva 150 segundos para cada uma das quatro imagens que uma chamada pode fazer por padrão. Aumente o valor junto com `maxImagesPerCall`. A chamada de um subagente também termina no timeout do subagente. Quando só parte das imagens foi feita, a chamada conta como falha e o resultado diz quantas faltam, para o modelo não a dar como concluída; as imagens prontas são mantidas. `notes` no resultado diz o que não foi atendido: imagens acima de `maxImagesPerCall`, uma `quality` que as configurações do usuário fixam ou um tamanho que o modelo de imagem não oferece. O `imageSystemPrompt` do usuário acompanha cada imagem. Veja [tamanhos de imagem](image-generation.md#tamanhos-de-imagem).
 
@@ -256,7 +256,7 @@ Executam um comando de shell e retornam `stdout`, `stderr`, código de saída e 
 - **Nomes das tools:** `bash`, `zsh`, `powershell`
 - **Categoria:** `system`
 - **Parâmetros:** `command` (obrigatório), `cwd` (diretório de trabalho opcional; absoluto, começando com `~`, ou relativo ao diretório de trabalho do chat)
-- **Settings:** `timeoutSeconds` (5s–600s, padrão 30s), `maxOutputBytes` (1KB–1MB por stream, padrão 100KB)
+- **Settings:** `timeoutSeconds` (5s–600s, padrão 30s), `maxOutputBytes` (1KB–1MB por stream, padrão 100KB), `checkpointWorkspaceWrites` (padrão desligado; guarda uma cópia dos arquivos listados pelo Git no diretório do chat em volta de cada comando, para que reverter possa restaurá-los, até 500 arquivos / 16 MiB, com cerca de 0,1–1,5 s a mais por comando; um arquivo que outro programa edita durante o comando conta como do comando)
 - **Disponibilidade:** `registerTools()` registra as três definições. A resolução de capacidades do turno expõe apenas shells listados no manifesto do runtime selecionado, exigindo também consentimento para shell e ativação pelo usuário. O `PATH` do host da API não decide a disponibilidade de shells em um ambiente remoto.
 - **Segurança:** Desabilitadas por padrão (`enabledByDefault: false`); exigem ativação explícita. O runtime selecionado aplica o timeout de execução e o limite `maxOutputBytes` por stream (sinalizado por `truncated`). Abort do pai (cancelamento do usuário ou encerramento do stream) é rastreado separadamente do timeout e não aparece como erro de timeout. No Linux e no macOS, um comando interrompido recebe SIGTERM e tem dois segundos para se encerrar antes de ser morto; no Windows ele é encerrado de imediato.
 - **Processos em segundo plano:** O que um comando deixa em execução é encerrado quando ele retorna, mesmo com `nohup`. O código de saída não mostra isso, então o resultado traz `endedBackgroundProcesses: true` e a descrição da tool diz o mesmo. No Linux e no macOS, um processo que foi para a própria sessão (`setsid`) não é encerrado nem informado.

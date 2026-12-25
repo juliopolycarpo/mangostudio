@@ -897,34 +897,11 @@ costs a single launch instead of two, and a cold install costs one fewer launch 
 Each launch also used to pay the System32-stub relaunch described above, so the round-trip
 savings compound with the direct-binary resolution rather than being independent of it.
 
-Which release those bytes come from is resolved by channel, not by splicing the hub's
-version into a URL. Stable maps to `v<version>` and versioned asset names, and so does a
-sha-stamped canary: `resolveRuntimeRelease` returns `tagVersion === assetVersion ===
-version`, so a canary release publishes under its own build's name like a stable one does —
-immutable releases mean it can never move. Only a canary version with no sha — naming the
-frozen pre-2026-09-16 release — still resolves the rolling `v<root>-canary` tag under
-rolling names. The cache stays keyed on the hub's own version either way, so two canary
-builds never share a cache entry.
-
-That frozen rolling tag is the one hazard left: it was clobbered with every green commit
-before 2026-09-16, so the asset behind its name is not necessarily a given hub's pair — and
-its checksum still verifies, because `SHA256SUMS` was clobbered with it. Before installing
-from it, the hub reads `canary-manifest.json` (published beside the assets, checksummed
-like them) and refuses when the tag has moved past its own build. The refusal lands on the
-hub, before any remote write, instead of surfacing as a handshake failure on somebody's
-machine. A rolling release that publishes no manifest is tolerated and falls back to the
-install-time version check. The manifest is only read at a layout version this hub
-understands; an unknown `schemaVersion` reads as no manifest rather than as a record it
-would be guessing at. A per-commit canary release skips all of it: `rolling` is `false`,
-there is no manifest fetch, and nothing needs confirming because nothing can be replaced.
-
-The manifest's source commit is kept rather than discarded once it has served that check.
-It lands in the slot's `runtime.json` beside the digest and comes back out through
-`runtime health`, so "which canary is on this machine" has an answer that survives the
-filename collision. It is provenance, not a gate — nothing compares it to decide whether to
-reinstall, which remains the digest's job — and it is written only for a rolling install
-(a canary version with no sha), and cleared rather than carried, so a sha from a previous
-canary cannot claim a slot holds a build it does not.
+Those bytes come from the release of the hub's own version, on every channel:
+`resolveRuntimeRelease` takes the tag `v<version>` and asset names that carry the same
+version, canary sha included. Releases are immutable, so a version names one build and
+nothing has to be confirmed before an install beyond its checksum. The cache is keyed on the
+version as well, so two canary builds never share an entry.
 
 ### When the release cannot be reached
 
@@ -942,8 +919,7 @@ What may vouch for a cached file is a digest recorded when it was downloaded —
 `<file>.sha256` sidecar, or the `SHA256SUMS` kept beside it from the same download — never
 one re-derived from the bytes being checked, since a file always agrees with its own hash.
 No record, or a record that disagrees, is a failure naming the version that could not be
-fetched. Rolling releases keep no checksums copy: the tag republishes `SHA256SUMS` under one
-filename, so a copy records what the tag used to hold.
+fetched.
 
 A launch that took this path says so — `offlineRuntimeCache` on the environment's connection
 status, a badge on the card, and a line in the install stream for an SSH push — because a hub

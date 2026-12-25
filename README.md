@@ -372,16 +372,16 @@ Scanned via `jscpd` during CI (qa-gate). Configuration is defined inline in `scr
 
 The frontend ships with a built-in design system under `apps/frontend/src/components/ui/`:
 
-- **`Button`** — variants `primary`, `secondary`, `ghost`; `loading` prop
+- **`Button`** — variants `primary`, `secondary`, `subtle`, `subtle-danger`, `danger`; `loading` prop
 - **`Input`** — label, error message, spread of `InputHTMLAttributes`
-- **`Card`** — variants `glass` (glassmorphism) and `solid`
+- **`Card`** — flat surface with a hairline border
 - **`Spinner`** — loading indicator with sizes `sm`, `md`, `lg`
 - **`Toast`** — non-blocking notifications via `useToast()` hook
 - **`Toggle`** — accessibility-first toggle switch
 
 ## Internationalization (i18n)
 
-UI strings are centralized in `@mangostudio/shared/i18n`. Supports pt-BR (default) and en, with automatic detection via `navigator.language`.
+UI strings are centralized in `@mangostudio/shared/i18n`. Supports en (default) and pt-BR, with automatic detection via `navigator.language`.
 
 ```tsx
 import { useI18n } from '@/hooks/use-i18n';

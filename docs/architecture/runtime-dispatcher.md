@@ -119,7 +119,7 @@ fabricates a successful outcome on its own.
   the TypeScript SDK's own guard, which the TypeScript runtime's `consent-gate.ts` avoided for
   exactly that reason — the Rust seam does not have the problem the TypeScript one does). The default,
   `DenyingAuthorization`, reports every capability a method actually declares as missing, so a
-  zero-capability method (`runtime.health` is the only one today) still passes even the denying
+  zero-capability method (`runtime.health`, `runtime.discover`, `terminal.close`) still passes even the denying
   default — mirroring `consent-gate.ts`'s own `missingCapabilities`/`consentDenial` split. The
   `DENIED` error `AuthorizationGuard` builds mirrors `consent-gate.ts`'s `consentDenial` byte for
   byte: message, and details `{ kind: "consent_denied", method, missing, slot, capability }` where

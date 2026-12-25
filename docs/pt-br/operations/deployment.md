@@ -583,7 +583,7 @@ Para alvos executáveis, isso verifica:
 
 - se o binário existe e é executável
 - se os assets do frontend estão presentes, como `index.html`, JS e CSS
-- se o endpoint de health responde com `GET /health`
+- se o endpoint de health responde com `GET /api/health`
 - se o fallback da SPA serve `index.html` para rotas não API
 - se as rotas da API não estão sendo interceptadas pelo fallback da SPA
 - se as rotas de auth retornam as respostas esperadas

@@ -129,7 +129,7 @@ Creates one or more images via image generation models during a text chat turn.
 
 - **Tool name:** `generate_image`
 - **Category:** `image`
-- **Parameters:** `prompt` (required), `count` (1–4), `model`, and `quality` only while `letAiDecideQuality` is on
+- **Parameters:** `prompt` (required), `count` (1 up to `maxImagesPerCall`), `model`, and `quality` only while `letAiDecideQuality` is on
 - **Settings:** `timeoutSeconds` (5s–1200s, default 600s), `maxImagesPerCall`, `defaultQuality`, `defaultModel`, `letAiDecideQuality`
 - **Execution:** Plans images via `createGenerateImageToolPlan()`, streams per-image outcomes, summarizes into a single result. The images are made one after another, and `timeoutSeconds` covers the whole call: the default allows 150 seconds for each of the four images a call may make by default. Raise it with `maxImagesPerCall`. A sub-agent's call also ends at the sub-agent timeout. When only some images were made, the call counts as failed and the result says how many are missing, so the model does not report it as done; the finished images are kept. `notes` in the result says what was not honoured: images above `maxImagesPerCall`, a `quality` the user's settings fix, or a size the image model does not offer. The user's `imageSystemPrompt` goes with every image. See [image sizes](image-generation.md#image-sizes).
 

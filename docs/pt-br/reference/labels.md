@@ -62,7 +62,7 @@ limpeza de labels não gere novas cobranças.
 ## `type:` (o quê)
 
 - `type: ci` — `.github/{workflows,actions,labeler.yml,dependabot.yml}`
-- `type: dependencies` — `package.json`, `bun.lock` (também aplicada automaticamente pelo Dependabot nos ecossistemas `bun`, `github-actions`, `cargo` e `docker`)
+- `type: dependencies` — `package.json`, `bun.lock`, `deny.toml` (também aplicada automaticamente pelo Dependabot nos ecossistemas `bun`, `github-actions`, `cargo` e `docker`)
 - `type: test` — `**/*.{test,spec}.{ts,tsx}`, `scripts/tests/**`, `tests/**`, `playwright.config.ts`
 - `type: refactor` — manual, espelha o tipo `refactor` de Conventional Commit
 - `type: perf` — manual, espelha o tipo `perf` de Conventional Commit

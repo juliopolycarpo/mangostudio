@@ -662,7 +662,7 @@ This verifies executable targets:
 
 - Binary exists and is executable.
 - Frontend assets are present (`index.html`, JS, CSS).
-- Health endpoint responds (`GET /health`).
+- Health endpoint responds (`GET /api/health`).
 - SPA fallback serves `index.html` for non-API routes.
 - API routes are not intercepted by SPA fallback.
 - Auth routes return expected responses.

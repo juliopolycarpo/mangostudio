@@ -37,7 +37,7 @@ Repository (generated-image-repository.ts)
 When the `generate_image` tool is invoked during a text chat turn:
 
 1. **Tool detection** — `stream-text-turn.ts` detects the `generate_image` tool call.
-2. **Standard tools first** — Non-image tools execute in parallel via `Promise.all`.
+2. **Standard tools alongside** — Non-image tools run at the same time as the images, so a tool that asks the user something does not wait for them.
 3. **Image planning** — `createGenerateImageToolPlan()` parses the LLM's arguments (prompt, count, quality, model) and user settings.
 4. **Per-image streaming** — `generateImagesForToolPlan()` yields per-image outcomes:
    - `image_generation_started` SSE event for each planned image.
@@ -91,14 +91,14 @@ Images are stored on the filesystem under the configured `images.dir` directory 
 
 Nothing looks for files that no row names. Such a file can come from a turn that died between writing the image and recording it, but it can also belong to a newer database that you put aside to [go back a version](../operations/backup.md#database-copies-made-before-an-update). The API cannot tell the two apart, so it keeps both.
 
-A file counts as referenced when an `/images/<name>` URL appears in one of the columns listed in `IMAGE_REFERENCE_SOURCES` (`apps/api/src/modules/generated-images/infrastructure/image-reference-sources.ts`): `generated_images.imageUrl`; `messages.imageUrl`, `referenceImage`, `text`, `parts` and `providerState`; the `delta` of a streaming turn's `message_checkpoint_deltas` rows; and `chats.lastProviderState` and `lastContextState`. A schema test fails when a text column is added without being registered there or classified as holding no image URL.
+A file counts as referenced when an `/images/<name>` URL appears in one of the columns listed in `IMAGE_REFERENCE_SOURCES` (`apps/api/src/modules/generated-images/infrastructure/image-reference-sources.ts`): `generated_images.imageUrl`; `messages.imageUrl`, `referenceImage`, `text`, `expandedText`, `parts` and `providerState`; the `delta` of a streaming turn's `message_checkpoint_deltas` rows; and `chats.lastProviderState` and `lastContextState`. A schema test fails when a text column is added without being registered there or classified as holding no image URL.
 
 ## Gallery
 
 The gallery (`apps/frontend/src/features/gallery/GalleryPage.tsx`) provides:
 
 - **Infinite scroll** — Cursor-based pagination with `IntersectionObserver`.
-- **Responsive grid** — 1–4 columns based on viewport width.
+- **Responsive grid** — 2–4 columns based on viewport width.
 - **Image cards** — Lazy-loaded images with gradient overlay on hover showing the prompt.
 - **Modal view** — Click to enlarge with download option.
 - **Filtering** — Queries by user ID, ordered by creation date descending.

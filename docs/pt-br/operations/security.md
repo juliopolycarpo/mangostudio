@@ -66,7 +66,7 @@ Habilite só atrás de um proxy que escreve esse header.
 
 ### Segurança Do Build
 
-- `bun build --compile` empacota o hub como executável standalone; compilação não é uma fronteira de confidencialidade. JavaScript empacotado e corpos de funções podem continuar inspecionáveis. Não embuta secrets nem dependa do empacotamento para manter o código privado. As flags de distribuição em `scripts/lib/build.ts` incluem bytecode, ESM e source maps externos, além de minificação em produção.
+- `bun build --compile` empacota o hub como executável standalone; compilação não é uma fronteira de confidencialidade. JavaScript empacotado e corpos de funções podem continuar inspecionáveis. Não embuta secrets nem dependa do empacotamento para manter o código privado. As flags de distribuição em `scripts/lib/build.ts` incluem ESM e source maps externos, além de minificação em produção. O compilador nativo é o padrão; bytecode serve só para compilação cruzada.
 - Assets do frontend são minificados e tree-shaken.
 - Variáveis de ambiente não são embutidas no binário.
 
