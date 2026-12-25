@@ -12,12 +12,14 @@ import { setTestSession } from '../../support/setup/auth-client-stub';
 const actualQueries = await import('../../../src/features/chat/queries');
 
 let transcript: Message[] = [];
+let isTranscriptFetching = false;
 
 void mock.module('../../../src/features/chat/queries', () => ({
   ...actualQueries,
   useMessagesQuery: () => ({
     data: { pages: [{ messages: transcript, contextInfo: null }] },
     status: 'success',
+    isFetching: isTranscriptFetching,
   }),
 }));
 
@@ -56,6 +58,7 @@ const { render } = await import('../../support/harness/render');
 
 beforeEach(() => {
   transcript = [];
+  isTranscriptFetching = false;
   setTestSession({ user: { id: 'user-1', name: 'Taylor Tester' } });
 });
 
@@ -88,6 +91,30 @@ function renderChatPage(overrides: Partial<React.ComponentProps<typeof ChatPage>
   };
 
   return { ...render(<ChatPage {...props} />), props };
+}
+
+/** The transcript while a reply is written, and the same one once it has ended. */
+function replyRow(isGenerating: boolean): Message[] {
+  return [
+    {
+      id: 'reply-1',
+      chatId: 'chat-1',
+      role: 'ai',
+      text: 'Working',
+      timestamp: 1,
+      isGenerating,
+      interactionMode: 'agent',
+    },
+  ];
+}
+
+/** Renders the page while a reply runs, then ends the reply on it. */
+function renderAfterWatchedReply(overrides: Partial<React.ComponentProps<typeof ChatPage>>) {
+  transcript = replyRow(true);
+  const page = renderChatPage(overrides);
+  transcript = replyRow(false);
+  page.rerender(<ChatPage {...page.props} />);
+  return page;
 }
 
 describe('ChatPage context warning', () => {
@@ -182,7 +209,7 @@ describe('ChatPage before the model catalog answers', () => {
   });
 
   it('starts one summarized chat when the settings ask for a new chat', async () => {
-    const { props, rerender } = renderChatPage({
+    const { props, rerender } = renderAfterWatchedReply({
       contextSettings: {
         ...DEFAULT_CONTEXT_SETTINGS,
         compactionBehavior: 'continue_with_summary_new_chat',
@@ -201,7 +228,10 @@ describe('ChatPage before the model catalog answers', () => {
       ...DEFAULT_CONTEXT_SETTINGS,
       compactionBehavior: 'auto_compact_current_chat' as const,
     };
-    const { props, rerender } = renderChatPage({ contextSettings: auto, isModelResolving: true });
+    const { props, rerender } = renderAfterWatchedReply({
+      contextSettings: auto,
+      isModelResolving: true,
+    });
 
     const early = (props.onCompactCurrentChat as ReturnType<typeof jest.fn>).mock.calls.length;
     expect(early, `expected compactions with an unresolved model: 0 | received: ${early}`).toBe(0);
@@ -217,7 +247,7 @@ describe('ChatPage before the model catalog answers', () => {
       ...DEFAULT_CONTEXT_SETTINGS,
       compactionBehavior: 'auto_compact_current_chat' as const,
     };
-    const { props, rerender } = renderChatPage({
+    const { props, rerender } = renderAfterWatchedReply({
       contextSettings: auto,
       isModelResolving: true,
       composer: EXTERNAL_COMPOSER,
@@ -308,6 +338,7 @@ describe('ChatPage with an automatic context action during a reply', () => {
   it.each(AUTOMATIC_ACTIONS)(
     '$behavior waits for the reply to end, then runs once',
     async ({ behavior, action }) => {
+      transcript = replyRow(true);
       const { props, rerender } = renderChatPage({
         contextSettings: { ...DEFAULT_CONTEXT_SETTINGS, compactionBehavior: behavior },
         isGenerating: true,
@@ -320,6 +351,7 @@ describe('ChatPage with an automatic context action during a reply', () => {
       const early = (run as ReturnType<typeof jest.fn>).mock.calls.length;
       expect(early, `expected ${action} calls during the reply: 0 | received: ${early}`).toBe(0);
 
+      transcript = replyRow(false);
       rerender(<ChatPage {...lastStep} isGenerating={false} />);
       await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
       rerender(<ChatPage {...lastStep} isGenerating={false} />);
@@ -329,17 +361,7 @@ describe('ChatPage with an automatic context action during a reply', () => {
   );
 
   it('waits for a reply that another tab is running', async () => {
-    transcript = [
-      {
-        id: 'reply-1',
-        chatId: 'chat-1',
-        role: 'ai',
-        text: 'Working',
-        timestamp: 1,
-        isGenerating: true,
-        interactionMode: 'agent',
-      },
-    ];
+    transcript = replyRow(true);
     const { props, rerender } = renderChatPage({
       contextSettings: {
         ...DEFAULT_CONTEXT_SETTINGS,
@@ -348,16 +370,66 @@ describe('ChatPage with an automatic context action during a reply', () => {
     });
     expect(props.onCompactCurrentChat).not.toHaveBeenCalled();
 
-    transcript = transcript.map((message) => ({ ...message, isGenerating: false }));
+    transcript = replyRow(false);
     rerender(<ChatPage {...props} />);
 
     await waitFor(() => expect(props.onCompactCurrentChat).toHaveBeenCalledTimes(1));
   });
 
   it.each(AUTOMATIC_ACTIONS)(
+    '$behavior asks instead of acting on a chat that was already full when opened',
+    async ({ behavior, action }) => {
+      const user = userEvent.setup();
+      const { props } = renderChatPage({
+        contextSettings: { ...DEFAULT_CONTEXT_SETTINGS, compactionBehavior: behavior },
+      });
+
+      const calls = (props[action] as ReturnType<typeof jest.fn>).mock.calls.length;
+      expect(calls, `expected ${action} calls on opening: 0 | received: ${calls}`).toBe(0);
+      await user.type(screen.getByRole('textbox'), 'hello');
+      expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+      await user.click(screen.getByRole('button', { name: 'Continue anyway' }));
+      expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+    }
+  );
+
+  it.each(AUTOMATIC_ACTIONS)(
+    '$behavior leaves a full chat alone when a reply ends in the chat the user came from',
+    ({ behavior, action }) => {
+      const auto = { ...DEFAULT_CONTEXT_SETTINGS, compactionBehavior: behavior };
+      transcript = replyRow(true);
+      const { props, rerender } = renderChatPage({ contextSettings: auto, isGenerating: true });
+      // The turn keeps streaming, and `isGenerating` stays true, after the switch.
+      transcript = [];
+      rerender(<ChatPage {...props} chatId="chat-2" />);
+      rerender(<ChatPage {...props} chatId="chat-2" isGenerating={false} />);
+
+      const calls = (props[action] as ReturnType<typeof jest.fn>).mock.calls.length;
+      expect(calls, `expected ${action} calls in the other chat: 0 | received: ${calls}`).toBe(0);
+    }
+  );
+
+  it('does not take a cached row for a reply it saw end', () => {
+    // Left mid-reply and opened again: the cache still says the reply runs.
+    transcript = replyRow(true);
+    isTranscriptFetching = true;
+    const { props, rerender } = renderChatPage({
+      contextSettings: {
+        ...DEFAULT_CONTEXT_SETTINGS,
+        compactionBehavior: 'continue_with_summary_new_chat',
+      },
+    });
+    transcript = replyRow(false);
+    isTranscriptFetching = false;
+    rerender(<ChatPage {...props} />);
+
+    expect(props.onStartSummarizedChat).not.toHaveBeenCalled();
+  });
+
+  it.each(AUTOMATIC_ACTIONS)(
     '$behavior does not summarize a summary that still fills the context',
     ({ behavior, action }) => {
-      const { props } = renderChatPage({
+      const { props } = renderAfterWatchedReply({
         contextSettings: { ...DEFAULT_CONTEXT_SETTINGS, compactionBehavior: behavior },
         contextInfo: { ...usage(90_000), mode: 'compacted' },
       });

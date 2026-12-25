@@ -59,6 +59,11 @@ The first two wait while a reply is running. So does the automatic action of `au
 and `continue_with_summary_new_chat`: the page starts it once the reply has ended, one time for that
 usage report. It does not start for a report with mode `compacted`, whose context is the summary itself.
 
+Both automatic actions follow only a reply that ended while the page showed its chat. A chat that is
+already full when it is opened shows the callout instead. Moving the user to a new chat would make the old
+one impossible to read, and compacting it would spend a model call and drop the provider's state for a
+chat the user may only want to read. The callout still keeps the next message from running into the limit.
+
 ### `compactChatUseCase`
 
 1. Refuses with 409 `CONFLICT` while a turn is generating in the chat.

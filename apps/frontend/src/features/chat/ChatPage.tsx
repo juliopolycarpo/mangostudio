@@ -192,12 +192,16 @@ export function ChatPage({
   // It also waits for the reply: usage is reported after every step of a turn,
   // and the hub refuses to summarize one that is still being written. The rows
   // cover a reply that another tab, or this one before a reload, started.
-  const replyRunning = isGenerating || messages.some((message) => message.isGenerating);
+  const replyInTranscript = messages.some((message) => message.isGenerating);
+  const replyRunning = isGenerating || replyInTranscript;
   const contextActionUnavailable = isModelResolving || replyRunning;
   const contextControls = useChatContextControls({
     chatId,
     contextInfo,
     contextSettings,
+    // Only the rows name the chat: `isGenerating` is also true here while a reply
+    // runs in the chat the user just left. Rows being fetched may be old ones.
+    isReplyInProgress: replyInTranscript && !older.ahead?.busy,
     isContextActionBlocked: isContextActionPending || contextActionUnavailable,
     onCompactCurrentChat,
     onStartSummarizedChat,
