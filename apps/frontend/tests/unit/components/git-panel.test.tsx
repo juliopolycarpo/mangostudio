@@ -1346,6 +1346,60 @@ describe('GitPanel', () => {
     expect(hooks.stashPop).toHaveBeenCalledWith({ hash: STASH_HASH });
   });
 
+  it('says that nothing was stashed, and names the option that would stash new files', async () => {
+    const user = userEvent.setup();
+    hooks.stashSave.mockRejectedValue(
+      new ApiError({ error: 'Nothing was stashed.', code: 'NOTHING_TO_STASH' })
+    );
+    hooks.data = repoState();
+
+    render(<Panel />);
+
+    await user.click(screen.getByRole('button', { name: 'More repository actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Stashes…' }));
+    await user.type(screen.getByRole('textbox', { name: 'Stash message' }), 'New files');
+    await user.click(screen.getByRole('button', { name: 'Save stash' }));
+
+    expect(
+      await screen.findByText(
+        'Nothing was stashed: tracked files have no changes. To stash new files, turn on "Include untracked files".'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Stash message' })).toHaveValue('New files');
+
+    await user.click(screen.getByRole('checkbox', { name: 'Include untracked files' }));
+    await user.click(screen.getByRole('button', { name: 'Save stash' }));
+    expect(await screen.findByText(en.git.stash.nothingSaved)).toBeInTheDocument();
+  });
+
+  it('switches anyway when the changes that blocked it are gone', async () => {
+    const user = userEvent.setup();
+    hooks.data = repoState();
+    hooks.branches = {
+      branches: [
+        { name: 'main', current: true, ahead: 0, behind: 0 },
+        { name: 'feat/history', current: false, ahead: 0, behind: 0 },
+      ],
+      remotes: [],
+    };
+    hooks.branchSwitch
+      .mockRejectedValueOnce(
+        new ApiError({ error: 'Local changes would be overwritten.', code: 'CHECKOUT_BLOCKED' })
+      )
+      .mockResolvedValueOnce(undefined);
+    hooks.stashSave.mockRejectedValue(
+      new ApiError({ error: 'Nothing was stashed.', code: 'NOTHING_TO_STASH' })
+    );
+
+    render(<Panel />);
+    await user.click(screen.getByLabelText('Change branch'));
+    await user.click(screen.getByRole('button', { name: 'Switch to feat/history' }));
+    await user.click(screen.getByRole('button', { name: 'Stash and switch' }));
+
+    expect(await screen.findByText('Switched to feat/history.')).toBeInTheDocument();
+    expect(hooks.branchSwitch).toHaveBeenCalledTimes(2);
+  });
+
   it('drops a stash only after confirming', async () => {
     const user = userEvent.setup();
     hooks.stashDrop.mockResolvedValue({ stashes: [] });

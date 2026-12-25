@@ -697,6 +697,40 @@ describe('Git write routes', () => {
     expect(stashesAfterPop.stashes).toEqual([]);
   });
 
+  it.skipIf(!hasGit)('refuses a stash that would save nothing', async () => {
+    const workdir = await createTempRepo();
+    await writeFile(join(workdir, 'tracked.txt'), 'initial\n');
+    await runFixtureGit(workdir, ['add', 'tracked.txt']);
+    await runFixtureGit(workdir, ['commit', '-m', 'initial']);
+    // An older entry must not be taken for the one this request asked for.
+    const existing = await stashFromTerminal(workdir, 'older work');
+    await writeFile(join(workdir, 'untracked.txt'), 'new file\n');
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const refused = await postJson(app, '/git/stash', { chatId, message: 'new files' });
+
+    expect({ status: refused.status, body: await refused.json() }).toEqual({
+      status: 409,
+      body: {
+        code: 'NOTHING_TO_STASH',
+        error:
+          'Nothing was stashed: tracked files have no changes. Untracked files are stashed only when included.',
+      },
+    });
+    expect((await listStashes(app, chatId)).map(({ hash }) => hash)).toEqual([existing]);
+
+    const saved = await postJson(app, '/git/stash', { chatId, includeUntracked: true });
+    expect(saved.status).toBe(200);
+    expect(existsSync(join(workdir, 'untracked.txt'))).toBe(false);
+
+    const empty = await postJson(app, '/git/stash', { chatId, includeUntracked: true });
+    expect(empty.status).toBe(409);
+    expect(await empty.json()).toEqual({
+      code: 'NOTHING_TO_STASH',
+      error: 'Nothing was stashed: there are no changes.',
+    });
+  });
+
   it.skipIf(!hasGit)('applies a stash without consuming it, then drops the entry', async () => {
     const workdir = await createTempRepo();
     await writeFile(join(workdir, 'tracked.txt'), 'initial\n');

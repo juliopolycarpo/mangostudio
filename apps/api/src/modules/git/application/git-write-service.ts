@@ -466,12 +466,23 @@ export function stashSave(
     { label: 'Saving stash', publishes: 'stashSave' },
     async (repo) => {
       const message = input.message?.trim();
+      const stashBefore = await readRefHash(repo, 'refs/stash');
       await repo.git([
         'stash',
         'push',
         ...(input.includeUntracked ? ['-u'] : []),
         ...(message ? ['-m', message] : []),
       ]);
+      // Git exits 0 when it finds nothing to stash, and only its prose says so.
+      if ((await readRefHash(repo, 'refs/stash')) === stashBefore) {
+        throw new GitWriteError(
+          input.includeUntracked
+            ? 'Nothing was stashed: there are no changes.'
+            : 'Nothing was stashed: tracked files have no changes. Untracked files are stashed only when included.',
+          409,
+          ERROR_CODES.NOTHING_TO_STASH
+        );
+      }
       return await repo.state();
     }
   );
