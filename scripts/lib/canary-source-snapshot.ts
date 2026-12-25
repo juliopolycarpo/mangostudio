@@ -5,8 +5,8 @@ import {
   sameCanarySource,
   selectCanarySource,
 } from './canary-source';
+import { isCanaryVersionOf } from './canary-version';
 import { parseGitHubTimestamp } from './github-timestamp';
-import { isValidSemver, normalizeVersion } from './release-version';
 import {
   isCommitSha,
   isGitHubRepository,
@@ -371,14 +371,7 @@ function parseSource(raw: unknown): CanarySource {
   };
 }
 function validateVersion(version: string, channel: string, sha: string): void {
-  const short = sha.slice(0, 7);
-  const identifier = /^0\d+$/.test(short) ? `g${short}` : short;
-  if (
-    !isValidSemver(version) ||
-    normalizeVersion(version) !== version ||
-    !version.endsWith(`-canary.${identifier}`) ||
-    channel !== 'canary'
-  )
+  if (!isCanaryVersionOf(version, sha) || channel !== 'canary')
     throw new Error(
       `Invalid selected application identity: expected canonical canary version for ${sha} and channel canary; received ${version}/${channel}`
     );

@@ -7,9 +7,9 @@ import {
   parseCanaryPromotionReceipt,
 } from './canary-publication-evidence';
 import type { CanarySource } from './canary-source';
+import { isCanaryVersionOf } from './canary-version';
 import { type DistributionManifest, parseDistributionManifest } from './distribution-manifest';
 import { parseGitHubTimestamp } from './github-timestamp';
-import { isValidSemver, normalizeVersion } from './release-version';
 import {
   invalidValue,
   isCommitSha,
@@ -670,17 +670,12 @@ function validateCanaryRun(
 function validateSelection(source: CanarySource, version: string, revision: string): void {
   for (const value of [source.runId, source.runAttempt, source.runNumber, source.workflowId])
     requirePositiveSafeInteger(value, 'selected run identity');
-  const short = typeof source.sourceSha === 'string' ? source.sourceSha.slice(0, 7) : '';
-  const identifier = /^0\d+$/.test(short) ? `g${short}` : short;
   if (
     !isGitHubRepository(source.repository) ||
-    !isCommitSha(source.sourceSha) ||
     !isCommitSha(revision) ||
     source.workflowPath !== '.github/workflows/ci.yml' ||
     source.runUrl !== `https://github.com/${source.repository}/actions/runs/${source.runId}` ||
-    !isValidSemver(version) ||
-    normalizeVersion(version) !== version ||
-    !version.endsWith(`-canary.${identifier}`)
+    !isCanaryVersionOf(version, source.sourceSha)
   )
     throw new Error(
       'Invalid approval selection: expected frozen CI identity, canonical source/version and separate full workflow revision'

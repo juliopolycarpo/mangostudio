@@ -223,6 +223,7 @@ const CODEQL_RUST_EVIDENCE: EvidenceLane = {
   events: ['push', 'schedule', 'workflow_dispatch'],
 };
 
+/** Whether a repository file at `ref` has the bytes of this checkout, the qualification revision. */
 function matchesQualificationBytes(
   api: CanaryValidationApi,
   repository: string,
@@ -424,19 +425,7 @@ function settleCodeqlRust(
   // The relevance pattern decides what "no Rust change" means. Trust it only
   // when the source carries the same predicate as this qualification revision.
   const predicatePath = 'scripts/lib/ci-lanes.ts';
-  const predicate = requireJsonRecord(
-    api.get(`repos/${source.repository}/contents/${predicatePath}?ref=${source.sourceSha}`),
-    `source ${predicatePath}`
-  );
-  const expectedPredicate = readFileSync(
-    new URL(`../../${predicatePath}`, import.meta.url),
-    'utf8'
-  );
-  if (
-    predicate.encoding !== 'base64' ||
-    typeof predicate.content !== 'string' ||
-    Buffer.from(predicate.content, 'base64').toString('utf8') !== expectedPredicate
-  ) {
+  if (!matchesQualificationBytes(api, source.repository, predicatePath, source.sourceSha)) {
     throw new Error(
       `codeql.yml run ${runId}: Rust analyses were skipped but ${predicatePath} at ${source.sourceSha} differs from the qualification revision; expected identical relevance predicate bytes or both Rust analyses on the SHA`
     );
@@ -508,16 +497,7 @@ function relevance(
   };
   if (!source.pushBeforeSha) return unknown;
   for (const path of ['scripts/lib/rust-lanes.ts', 'scripts/lib/protocol.ts']) {
-    const content = requireJsonRecord(
-      api.get(`repos/${source.repository}/contents/${path}?ref=${source.sourceSha}`),
-      `source ${path}`
-    );
-    const expected = readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
-    if (
-      content.encoding !== 'base64' ||
-      typeof content.content !== 'string' ||
-      Buffer.from(content.content, 'base64').toString('utf8') !== expected
-    ) {
+    if (!matchesQualificationBytes(api, source.repository, path, source.sourceSha)) {
       return {
         cargo: true,
         protocol: true,
@@ -624,16 +604,7 @@ export function qualifyCanarySource(
     'codeql.yml',
   ]) {
     const path = `.github/workflows/${workflow}`;
-    const content = requireJsonRecord(
-      api.get(`repos/${source.repository}/contents/${path}?ref=${source.sourceSha}`),
-      `source ${path}`
-    );
-    const expected = readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
-    if (
-      content.encoding !== 'base64' ||
-      typeof content.content !== 'string' ||
-      Buffer.from(content.content, 'base64').toString('utf8') !== expected
-    ) {
+    if (!matchesQualificationBytes(api, source.repository, path, source.sourceSha)) {
       throw new Error(
         // Canary has no input that selects another source, and an older run differs more, not
         // less. The only way forward is a newer green main run, so the refusal says that.

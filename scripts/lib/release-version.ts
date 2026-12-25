@@ -195,6 +195,12 @@ export function resolveReleaseVersion(options: ResolveReleaseVersionOptions = {}
   return normalized;
 }
 
+/** How the version of a canary built from `sha` ends, `g`-prefixed when the short SHA is numeric. */
+export function canarySuffix(sha: string): string {
+  const short = sha.slice(0, 7);
+  return `-canary.${/^0\d+$/.test(short) ? `g${short}` : short}`;
+}
+
 /** Build the canary prerelease version for a main-branch commit:
  * `<root>-canary.<sha7>`, e.g. 0.1.0-canary.1234abc. The sha is truncated to 7
  * lowercase hex chars; a purely numeric short sha with a leading zero is an
@@ -208,9 +214,7 @@ export function canaryReleaseVersion(sha: string, rootDir: string = ROOT_DIR): s
   if (!/^[0-9a-f]{7,40}$/.test(normalized)) {
     throw new Error(`Invalid commit sha "${sha}"; expected at least 7 hexadecimal characters.`);
   }
-  const short = normalized.slice(0, 7);
-  const identifier = /^0\d+$/.test(short) ? `g${short}` : short;
-  const version = `${rootReleaseVersion(rootDir)}-canary.${identifier}`;
+  const version = `${rootReleaseVersion(rootDir)}${canarySuffix(normalized)}`;
   assertValidVersion(version, 'canary sha');
   return version;
 }

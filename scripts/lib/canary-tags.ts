@@ -3,6 +3,7 @@ import {
   type RegistryClient,
   verifyCanaryNpmPublication,
 } from './canary-publication';
+import { isCanaryVersionOf } from './canary-version';
 import { type CanaryVisibilityOptions, CanaryVisibilityWindow } from './canary-visibility';
 import type { DistributionManifest } from './distribution-manifest';
 import { MAIN_PACKAGE, NPM_PLATFORMS, platformPackageName } from './npm-pack';
@@ -266,14 +267,8 @@ export async function planCanaryTagUpdates(
   signal?: AbortSignal
 ): Promise<CanaryTagPlan> {
   const source = manifest.sourceSha;
-  const short = typeof source === 'string' ? source.slice(0, 7) : '';
-  const identifier = /^0\d+$/.test(short) ? `g${short}` : short;
   if (
-    !isCommitSha(source) ||
-    typeof manifest.packageVersion !== 'string' ||
-    !isValidSemver(manifest.packageVersion) ||
-    normalizeVersion(manifest.packageVersion) !== manifest.packageVersion ||
-    !manifest.packageVersion.endsWith(`-canary.${identifier}`) ||
+    !isCanaryVersionOf(manifest.packageVersion, source) ||
     manifest.channel !== 'canary' ||
     manifest.runtimeProfile !== 'shipping' ||
     manifest.dirty !== false
