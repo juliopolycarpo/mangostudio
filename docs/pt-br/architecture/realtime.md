@@ -96,14 +96,15 @@ HTTP como fonte da verdade e atualizar as queries relevantes depois de
 
 ### Tópicos
 
-| Tópico         | Autorização                            | Escopos opcionais                                                       |
-| -------------- | -------------------------------------- | ----------------------------------------------------------------------- |
-| `settings`     | Qualquer sessão autenticada por cookie | `app`, `provider`, `tool`, `agent`, `mcp`, `tool-identity`              |
-| `environments` | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
-| `activity`     | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
-| `chats`        | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
-| `git:<chatId>` | O usuário deve ser dono de `<chatId>`  | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
-| `repo:<key>`   | Qualquer sessão autenticada por cookie | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
+| Tópico          | Autorização                            | Escopos opcionais                                                       |
+| --------------- | -------------------------------------- | ----------------------------------------------------------------------- |
+| `settings`      | Qualquer sessão autenticada por cookie | `app`, `provider`, `tool`, `agent`, `mcp`, `tool-identity`              |
+| `environments`  | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
+| `activity`      | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
+| `chats`         | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
+| `chat-activity` | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
+| `git:<chatId>`  | O usuário deve ser dono de `<chatId>`  | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
+| `repo:<key>`    | Qualquer sessão autenticada por cookie | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
 
 `activity` é um único tópico para todos os tipos de evento, em vez de um por
 produtor. O feed é uma única consulta, portanto um tópico por tipo apenas
@@ -134,6 +135,15 @@ edição e a exclusão de chat, que não mexem nessa coluna, publicam por conta 
 A reversão dos arquivos de um turno também, porque uma página relê os todos e os
 botões de reverter nos mesmos frames. `chat-list-signal-boundary.test.ts` garante as
 duas regras.
+
+`chat-activity` significa que a resposta de `GET /api/chats/activity` mudou: um turno ativo
+começou ou terminou, ou passou a esperar pela pessoa ou deixou de esperar. Uma espera não muda
+chat nenhum, por isso tem um tópico próprio e nunca refaz a leitura da lista de chats. O registro
+de turnos ativos
+(`apps/api/src/modules/generation/application/active-turn-registry.ts`) publica por
+`publishChatActivityInvalidation`, então um turno que termina de qualquer forma o anuncia e leva
+suas esperas junto. A barra lateral lê a lista de novo a cada quadro e depois de cada `subscribed`,
+o que cobre um reinício do hub.
 
 `repo:<key>` é o equivalente, no escopo do repositório, de `git:<chatId>`. Uma
 escrita de git ou GitHub publica os mesmos escopos nos dois: o frame por chat

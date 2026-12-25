@@ -1,7 +1,8 @@
-import type { Chat } from '@mangostudio/shared/chat';
+import type { Chat, ChatActivityState } from '@mangostudio/shared/chat';
 import type { GitSummary } from '@mangostudio/shared/git';
 import { CHAT_SIDEBAR_WIDTH_MAX, CHAT_SIDEBAR_WIDTH_MIN } from '@mangostudio/shared/workspaces';
 import {
+  Hand,
   House,
   Image,
   LayoutGrid,
@@ -98,6 +99,8 @@ export interface SidebarProps {
   onDeleteChat: (chatId: string) => Promise<void>;
   onNewChat: () => void;
   contextCache?: Map<string, ContextInfo>;
+  /** The chats with a live turn, by id; see `useChatActivity`. */
+  chatActivity?: ReadonlyMap<string, ChatActivityState> | undefined;
   /**
    * Batched git badges keyed by chat id, fetched by the shell so this list
    * stays presentational. A missing key is still loading; `null` is a chat
@@ -139,6 +142,7 @@ export function Sidebar({
   onDeleteChat,
   onNewChat,
   contextCache,
+  chatActivity,
   gitSummaries,
   onGitRowsInViewChange,
   environmentAlertCount = 0,
@@ -488,6 +492,9 @@ export function Sidebar({
                   const isCurrent = currentPage === 'chat' && currentChatId === chat.id;
                   const editing = editingChatId === chat.id;
                   const title = chatTitleLabel(chat.title, t.chat.untitled);
+                  // The open chat shows its reply and its cards itself.
+                  const activity = isCurrent ? undefined : chatActivity?.get(chat.id);
+                  const activityLabel = activity && t.sidebar.activity[activity];
                   // Hidden from assistive tech so the select button's accessible
                   // name stays the chat title: a button flattens its descendants
                   // into that name, and the ring contributes both an SVG <title>
@@ -496,13 +503,21 @@ export function Sidebar({
                   // One 20px slot for both occupants (the 20px ring, the 16px
                   // icon), centred in it: sized to its content the column would
                   // step 4px between a chat with a ring and one without, and
-                  // every title below would start at a different x.
+                  // every title below would start at a different x. A live turn takes
+                  // the slot for the same reason: nothing in the row moves. Its two
+                  // states differ in shape, and the button says which in words.
                   const leadingIcon = (
                     <span
                       aria-hidden="true"
+                      title={activityLabel}
+                      data-activity={activity}
                       className="flex size-5 shrink-0 items-center justify-center"
                     >
-                      {ctx ? (
+                      {activity === 'waiting' ? (
+                        <Hand size={ICON_MD} className="text-warning" />
+                      ) : activity === 'answering' ? (
+                        <StatusDot tone="accent" pulse />
+                      ) : ctx ? (
                         <ContextRing ratio={ctx.estimatedUsageRatio} severity={ctx.severity} />
                       ) : (
                         <MessageSquare size={ICON_MD} />
@@ -560,6 +575,9 @@ export function Sidebar({
                           <span className="truncate text-sm" title={title}>
                             {title}
                           </span>
+                          {activityLabel ? (
+                            <span className="sr-only">, {activityLabel}</span>
+                          ) : null}
                         </button>
                       )}
 

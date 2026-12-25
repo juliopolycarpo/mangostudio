@@ -141,6 +141,13 @@ async function reloadMessages(): Promise<Array<Record<string, unknown>>> {
   return body.messages;
 }
 
+/** What the sidebar would be told about the account's chats. */
+async function chatActivity(): Promise<unknown> {
+  const response = await app.handle(new Request('http://localhost/chats/activity'));
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { items: unknown }).items;
+}
+
 function assistantParts(messages: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
   const assistant = messages.find((message) => message.role === 'ai');
   return (assistant?.parts ?? []) as Array<Record<string, unknown>>;
@@ -193,11 +200,14 @@ describe('POST /respond/stream — interactive MCP end to end', () => {
         })
       );
 
+      expect(await chatActivity()).toEqual([{ chatId, state: 'waiting' }]);
+
       const response = await respondToElicitation(elicitationId, action);
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ ok: true, status: expectedStatus });
 
       const events = await recorder.finish();
+      expect(await chatActivity()).toEqual([]);
       assertPublicStreamSchema(events);
       expect(eventTypes(events)).toEqual([
         'user_message_id',
@@ -337,6 +347,7 @@ describe('POST /respond/stream — interactive MCP end to end', () => {
 
     fixture.controls.release('fail-after-elicit');
     const events = await recorder.finish();
+    expect(await chatActivity()).toEqual([]);
 
     assertPublicStreamSchema(events);
     expect(events).toContainEqual(
@@ -430,12 +441,15 @@ describe('POST /respond/stream — interactive MCP end to end', () => {
     const assistantMessageId = String(assistantEvent.messageId);
     const elicitationId = String(requestEvent.elicitationId);
 
+    expect(await chatActivity()).toEqual([{ chatId, state: 'waiting' }]);
+
     const cancel = await app.handle(
       jsonRequest(`/chats/${chatId}/messages/${assistantMessageId}/recovery/cancel`, 'POST', {})
     );
     expect(cancel.status).toBe(200);
     expect(await cancel.json()).toEqual({ messageId: assistantMessageId, status: 'interrupted' });
     const abortedEvents = await recorder.finish();
+    expect(await chatActivity()).toEqual([]);
     assertPublicStreamSchema(abortedEvents);
 
     const interruptedParts = assistantParts(await reloadMessages());

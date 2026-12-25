@@ -18,7 +18,7 @@ import { BootstrapShellContent } from '@/features/bootstrap/BootstrapShellConten
 import { isAuthFailure, loadShellBootstrap } from '@/features/bootstrap/shell-bootstrap';
 import { useShellBootstrap } from '@/features/bootstrap/use-shell-bootstrap';
 import { selectTranscriptIsEmpty, useChatHasTurns } from '@/features/chat/hooks/use-chat-has-turns';
-import { useMessagesQuery } from '@/features/chat/queries';
+import { useChatActivity, useMessagesQuery } from '@/features/chat/queries';
 import { CommandPaletteHost } from '@/features/command-palette/CommandPaletteHost';
 import { useCommandPalette } from '@/features/command-palette/use-command-palette';
 import { EnvironmentSelector } from '@/features/environments/components/EnvironmentSelector';
@@ -138,6 +138,7 @@ function AuthenticatedLayout() {
   // value, so the hook sees the same array on every one of this layout's
   // re-renders and bails out on the reference.
   const [gitChatIdsInView, setGitChatIdsInView] = useState<readonly string[]>(NO_CHAT_IDS);
+  const chatActivity = useChatActivity();
   const gitSummaries = useBatchedGitSummaries(gitChatIdsInView, { includeCached: true });
   // A commit, push or pull request from any chat in a repository, or from a
   // linked worktree of it, refreshes the badges of the rows in that repository.
@@ -218,6 +219,7 @@ function AuthenticatedLayout() {
         onDeleteChat={app.deleteChat}
         onNewChat={() => void app.handleNewChat()}
         contextCache={app.contextCache}
+        chatActivity={chatActivity}
         gitSummaries={gitSummaries}
         onGitRowsInViewChange={setGitChatIdsInView}
         environmentAlertCount={environmentAlertCount}

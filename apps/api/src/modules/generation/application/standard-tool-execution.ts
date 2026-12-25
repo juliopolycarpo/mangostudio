@@ -51,6 +51,7 @@ import type {
   WorkdirPolicy,
 } from '../../../services/tools/types';
 import { noteUncheckpointedSource } from '../../file-checkpoints/application/note-uncheckpointed-source';
+import { setTurnWait } from './active-turn-registry';
 import { shouldExposeDelegateTool } from './delegate-tool-availability';
 import {
   type DelegateToSubagentRequest,
@@ -503,6 +504,7 @@ async function executeMcpToolCall(
     callId,
     (part) => {
       elicitationParts.push(part);
+      setTurnWait(context.chatId, part.elicitationId, true);
       // The call is now blocked on user input; it resumes when the
       // elicitation reaches a terminal status.
       lifecycle.transition('awaiting_user');
@@ -510,6 +512,7 @@ async function executeMcpToolCall(
     },
     (statusEvent) => {
       lifecycle.transition('running');
+      setTurnWait(context.chatId, statusEvent.elicitationId, false);
       context.onEvent?.({ type: 'mcp_elicitation_status', ...statusEvent });
     }
   );

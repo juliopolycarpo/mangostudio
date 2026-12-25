@@ -1900,6 +1900,10 @@ export const messages = {
     loadingMore: 'Carregando mais chats…',
     loadMore: 'Carregar mais chats',
     currentChatGroup: 'Chat aberto',
+    activity: {
+      answering: 'Respondendo',
+      waiting: 'Aguardando você',
+    },
     // Rótulos de harness estilo terminal — nomes de marca, iguais nos dois idiomas.
     runner: {
       mango: 'mango',

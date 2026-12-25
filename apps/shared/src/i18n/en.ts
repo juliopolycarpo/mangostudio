@@ -710,6 +710,10 @@ export const messages: CoreMessages = {
     loadingMore: 'Loading more chats…',
     loadMore: 'Load more chats',
     currentChatGroup: 'Open chat',
+    activity: {
+      answering: 'Answering',
+      waiting: 'Waiting for you',
+    },
     // Terminal-style harness labels — brand names, identical in both locales.
     runner: {
       mango: 'mango',
