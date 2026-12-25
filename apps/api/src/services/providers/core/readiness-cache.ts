@@ -3,11 +3,13 @@ interface CachedEntry<T> {
   readonly expiresAt: number;
 }
 
-interface ReadinessCacheOptions {
+interface ReadinessCacheOptions<T> {
   ttlMs?: number;
   now?: () => number;
   onHit?: (key: string) => void;
   onMiss?: (key: string) => void;
+  /** False for an answer to give but not remember. Every answer is remembered by default. */
+  keep?: (value: T) => boolean;
 }
 
 const DEFAULT_TTL_MS = 15_000;
@@ -20,7 +22,7 @@ export function createReadinessCacheKey(userId: string, modelName?: string): str
  * Short-lived cache for provider readiness work so warmup can overlap with
  * unrelated DB I/O without changing runtime behavior or connector routing.
  */
-export function createReadinessCache<T>(options: ReadinessCacheOptions = {}): {
+export function createReadinessCache<T>(options: ReadinessCacheOptions<T> = {}): {
   get: (key: string, loader: () => Promise<T>) => Promise<T>;
   prime: (key: string, loader: () => Promise<T>) => Promise<void>;
   clearWhere: (predicate: (key: string) => boolean) => void;
@@ -30,6 +32,7 @@ export function createReadinessCache<T>(options: ReadinessCacheOptions = {}): {
   const now = options.now ?? (() => Date.now());
   const onHit = options.onHit;
   const onMiss = options.onMiss;
+  const keep = options.keep ?? (() => true);
   const cachedEntries = new Map<string, CachedEntry<T>>();
   const inflightEntries = new Map<string, Promise<T>>();
   // Bumped for a key whenever a load in flight for it is cleared, so that
@@ -60,7 +63,7 @@ export function createReadinessCache<T>(options: ReadinessCacheOptions = {}): {
     const startedAtGeneration = generations.get(key) ?? 0;
     const loadPromise = loader()
       .then((value) => {
-        if ((generations.get(key) ?? 0) === startedAtGeneration) {
+        if (keep(value) && (generations.get(key) ?? 0) === startedAtGeneration) {
           cachedEntries.set(key, { value, expiresAt: now() + ttlMs });
         }
         return value;

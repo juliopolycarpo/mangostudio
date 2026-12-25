@@ -29,6 +29,17 @@ import { unwrapApi } from '@/lib/utils';
 const GITHUB_STALE_TIME_MS = 60_000;
 
 /**
+ * "Not installed" and "not signed in" are stale at once, as in the API's cache:
+ * a section that comes back after the user fixed it must ask again.
+ */
+function githubStaleTime(query: {
+  readonly state: { readonly data?: { readonly state: string } };
+}): number {
+  const state = query.state.data?.state;
+  return state === 'gh-not-installed' || state === 'not-authenticated' ? 0 : GITHUB_STALE_TIME_MS;
+}
+
+/**
  * Query keys for every GitHub read.
  *
  * Repo-scoped keys carry `chatId` rather than the repository, because the chat
@@ -72,7 +83,7 @@ type ForceRefresh = () => boolean;
 export function githubInboxQueryOptions(environmentId?: string, forceRefresh?: ForceRefresh) {
   return queryOptions({
     queryKey: githubKeys.inbox(environmentId),
-    staleTime: GITHUB_STALE_TIME_MS,
+    staleTime: githubStaleTime,
     queryFn: (): Promise<GithubInboxResponse> =>
       unwrapApi(
         client.api.github.inbox.get({
@@ -98,7 +109,7 @@ export function githubPrsQueryOptions(
 ) {
   return queryOptions({
     queryKey: githubKeys.prs(chatId, filter),
-    staleTime: GITHUB_STALE_TIME_MS,
+    staleTime: githubStaleTime,
     queryFn: (): Promise<GithubPrsResponse> =>
       unwrapApi(
         client.api.github.prs.get({
@@ -121,7 +132,7 @@ export function githubIssuesQueryOptions(
 ) {
   return queryOptions({
     queryKey: githubKeys.issues(chatId, filter),
-    staleTime: GITHUB_STALE_TIME_MS,
+    staleTime: githubStaleTime,
     queryFn: (): Promise<GithubIssuesResponse> =>
       unwrapApi(
         client.api.github.issues.get({
@@ -144,7 +155,7 @@ export function githubPrDetailQueryOptions(
 ) {
   return queryOptions({
     queryKey: githubKeys.pr(chatId, number),
-    staleTime: GITHUB_STALE_TIME_MS,
+    staleTime: githubStaleTime,
     queryFn: (): Promise<GithubPrDetailResponse> =>
       unwrapApi(
         client.api.github.pr.get({
@@ -167,7 +178,7 @@ export function githubPrChecksQueryOptions(
 ) {
   return queryOptions({
     queryKey: githubKeys.checks(chatId, number),
-    staleTime: GITHUB_STALE_TIME_MS,
+    staleTime: githubStaleTime,
     queryFn: (): Promise<GithubPrChecksResponse> =>
       unwrapApi(
         client.api.github.pr.checks.get({
@@ -192,7 +203,7 @@ export function githubPrThreadsQueryOptions(
 ) {
   return queryOptions({
     queryKey: githubKeys.threads(chatId, number),
-    staleTime: GITHUB_STALE_TIME_MS,
+    staleTime: githubStaleTime,
     queryFn: (): Promise<GithubPrThreadsResponse> =>
       unwrapApi(
         client.api.github.pr['review-threads'].get({

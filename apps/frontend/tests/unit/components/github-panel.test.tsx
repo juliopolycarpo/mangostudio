@@ -400,6 +400,25 @@ describe('GithubPanel', () => {
     }
   });
 
+  it('asks the repository again too, although it had answered "not signed in"', async () => {
+    const user = userEvent.setup();
+    const signedOut = { state: 'not-authenticated' };
+    const { scenario } = await renderPanel({ inbox: signedOut, prs: signedOut });
+    try {
+      scenario.respondWithJson('GET', '/api/github/inbox?refresh=true', {
+        body: { state: 'ok', cachedAt: 2_000, items: [INBOX_ITEM] },
+      });
+      scenario.respondWithJson('GET', PRS_PATH, { body: OK_PRS_WRITABLE });
+
+      await user.click(screen.getByRole('button', { name: 'Refresh' }));
+
+      expect(await screen.findByText('Tighten the runtime probe cache')).toBeVisible();
+      expect(await screen.findByText(PR.title)).toBeVisible();
+    } finally {
+      scenario.restore();
+    }
+  });
+
   it('keeps the review queue when only the repository has no remote', async () => {
     const { scenario } = await renderPanel({
       inbox: { state: 'ok', cachedAt: Date.now(), items: [INBOX_ITEM] },

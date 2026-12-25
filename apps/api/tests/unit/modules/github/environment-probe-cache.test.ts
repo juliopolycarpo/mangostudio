@@ -62,22 +62,19 @@ describe('createEnvironmentProbeCache', () => {
     expect(probe.seen).toHaveLength(2);
   });
 
-  it('expires a false verdict on the same clock as a true one', async () => {
-    // Otherwise installing the tool or signing in would need a hub restart.
-    let now = 0;
+  it('remembers a true verdict for the TTL and never a false one', async () => {
+    // The advice for `false` is "sign in, then refresh": the refresh has to ask again.
     const verdictTrueFor = new Set<string>();
     const probe = new RecordingProbe(verdictTrueFor);
     const cached = createEnvironmentProbeCache({
       probe: probe.run,
-      now: () => now,
+      now: () => 0,
       ttlMs: 60_000,
     });
 
     expect(await cached(DEVBOX)).toBe(false);
     verdictTrueFor.add('devbox');
-    now = 59_999;
-    expect(await cached(DEVBOX)).toBe(false);
-    now = 60_000;
+    expect(await cached(DEVBOX), 'expected the sign-in to show at once').toBe(true);
     expect(await cached(DEVBOX)).toBe(true);
     expect(probe.seen).toHaveLength(2);
   });
