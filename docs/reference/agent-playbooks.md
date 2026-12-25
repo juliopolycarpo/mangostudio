@@ -716,7 +716,8 @@ change groups, with the GitHub card collapsed at the bottom.
 
 - `CommitForm.tsx` owns the message state and amend mode; `CommitActions.tsx` owns
   `useCommitActions`, which chains the mutations behind each menu entry and aborts on the
-  first failure. Add a new commit variant there, not in the form.
+  first failure. "Commit and sync" pulls first, so a new remote commit does not make the branch
+  diverge; only an unfinished merge is committed before the pull. Add a new commit variant there, not in the form.
 - Unstaged and untracked changes render as one group. `GitDiscardSelection[]` is the unit
   of a discard because a mixed bulk discard needs one call per mode.
 - Secondary controls live in menus: the panel header overflow (stash sheet, prune
