@@ -110,6 +110,9 @@ The curated model table uses this lookup priority:
 3. Legacy family heuristics after exact/prefix matches.
 4. Fallback: 128,000 tokens.
 
+ChatGPT connectors use the windows of the Codex backend instead, which are smaller than the public API's:
+`getChatGptContextLimit()` has them per model, and 272,000 tokens at most for a model it does not list.
+
 ## Context Settings (User-Configurable)
 
 Users can configure compaction behavior in Settings → Context:
