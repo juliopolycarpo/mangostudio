@@ -24,16 +24,21 @@ import { runtimeShellCommands } from '../runtime-command';
 import { CommandGroup, EntityPanel } from './EntityPanel';
 import { ServiceInstallStep, ShellCommandLines } from './ShellCommandLines';
 
-function serveListenArgs(baseUrl: string): string {
-  const trimmed = baseUrl.trim();
-  if (!trimmed) return 'serve --listen <host:port>';
+function parseUrl(address: string): URL | null {
   try {
-    const url = new URL(trimmed);
-    const port = url.port || (url.protocol === 'https:' ? '443' : '80');
-    return `serve --listen ${url.hostname}:${port}`;
+    return new URL(address);
   } catch {
-    return 'serve --listen <host:port>';
+    return null;
   }
+}
+
+function serveListenArgs(url: URL | null): string {
+  if (!url) return 'serve --listen <host:port>';
+  // The runtime does not serve TLS: the proxy that does already has the address's own port.
+  if (url.protocol === 'https:') {
+    return `serve --listen 127.0.0.1:${url.port === '8787' ? '8788' : '8787'}`;
+  }
+  return `serve --listen ${url.hostname}:${url.port || '80'}`;
 }
 
 interface DirectUrlPanelProps {
@@ -65,6 +70,7 @@ export function DirectUrlPanel({ environment }: DirectUrlPanelProps) {
   const schemeMissing = baseChanged && trimmedBaseUrl.length > 0 && !hasHttpScheme(trimmedBaseUrl);
   const canSave =
     !schemeMissing && ((baseChanged && trimmedBaseUrl.length > 0) || trimmedToken.length > 0);
+  const servedUrl = parseUrl(trimmedBaseUrl || initial.baseUrl);
   const warnPlaintext = shouldWarnPlaintextHttpRuntime(trimmedBaseUrl);
 
   const save = async () => {
@@ -137,13 +143,14 @@ export function DirectUrlPanel({ environment }: DirectUrlPanelProps) {
         {environment.hasRuntimeToken && trimmedToken ? labels.tokenReplace : labels.tokenSave}
       </Button>
 
-      <CommandGroup title={labels.stepServe}>
+      <CommandGroup
+        title={labels.stepServe}
+        hint={servedUrl?.protocol === 'https:' ? labels.serveBehindProxy : undefined}
+      >
         <ShellCommandLines
           powerShellLabel={labels.stepServePowerShell}
           shells={shells}
-          command={({ runtime }) =>
-            `${runtime} ${serveListenArgs(trimmedBaseUrl || initial.baseUrl)}`
-          }
+          command={({ runtime }) => `${runtime} ${serveListenArgs(servedUrl)}`}
         />
         <ServiceInstallStep
           shells={shells}

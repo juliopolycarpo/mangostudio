@@ -150,7 +150,10 @@ Configure the rest first:
 - **connect** — run `connect` once so `hubUrl` and a pairing token are stored.
 - **serve** — run `serve --listen <host:port>` once so `serveListen` and a serve
   token are stored. Leave out `--token` and `MANGOSTUDIO_RUNTIME_SERVE_TOKEN` for
-  that run: `serve` stores the token it generates, never one it is given.
+  that run: `serve` stores the token it generates, never one it is given. The
+  runtime does not serve TLS. For an `https://` Direct URL, run a reverse proxy on
+  that machine that answers the address and forwards it, WebSocket upgrades
+  included, to a loopback port: `serve --listen 127.0.0.1:8787`.
 
 Running `install` again applies a changed unit, for example another `--mode`: a
 running service is restarted on it. On Linux and Windows an unchanged install
