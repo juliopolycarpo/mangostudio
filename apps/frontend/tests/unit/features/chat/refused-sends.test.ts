@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 
-import type { Message } from '@mangostudio/shared/chat';
+import type { ChatAttachment, Message } from '@mangostudio/shared/chat';
 
-import { getComposerDraft, setComposerDraft } from '@/features/chat/lib/composer-draft-store';
+import {
+  getComposerDraft,
+  onAttachmentsWithdrawn,
+  setComposerDraft,
+} from '@/features/chat/lib/composer-draft-store';
 import {
   forgetRefusedSend,
   isRefusedRow,
@@ -122,6 +126,31 @@ describe('a send nobody confirmed', () => {
     withRefusedSend(CHAT_ID, transcript([row('a', 1), asked('b', 9)]));
 
     expect(getComposerDraft(CHAT_ID)).toBe('a better question');
+  });
+
+  it('takes back exactly the files of the stored row, also from an edited draft', () => {
+    const file = (id: string): ChatAttachment => ({
+      id,
+      chatId: CHAT_ID,
+      originalName: `${id}.png`,
+      mimeType: 'image/png',
+      sizeBytes: 1,
+      kind: 'image',
+      url: `/uploads/${id}.png`,
+      createdAt: 1,
+    });
+    const withdrawn: string[] = [];
+    const stop = onAttachmentsWithdrawn((ids) => withdrawn.push(...ids));
+    lose(row('a', 1));
+    setComposerDraft(CHAT_ID, 'a better question');
+
+    withRefusedSend(CHAT_ID, transcript([{ ...row('a', 1), attachments: [file('older')] }]));
+    expect(withdrawn).toEqual([]);
+
+    const stored = { ...asked('b', 9), attachments: [file('sent-1'), file('sent-2')] };
+    withRefusedSend(CHAT_ID, transcript([row('a', 1), stored]));
+    stop();
+    expect(withdrawn).toEqual(['sent-1', 'sent-2']);
   });
 });
 

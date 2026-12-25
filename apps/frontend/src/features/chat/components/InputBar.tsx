@@ -37,7 +37,11 @@ import { useSlashCommands } from '../hooks/use-slash-commands';
 import { availableBuiltIns, resolveModelChoice } from '../lib/built-in-commands';
 import { CHAT_COLUMN_CLASS } from '../lib/chat-column';
 import { COMPOSER_ACCENT_PROPERTY, composerAccent } from '../lib/composer-accent';
-import { getComposerDraft, onComposerFocusRequest } from '../lib/composer-draft-store';
+import {
+  getComposerDraft,
+  onAttachmentsWithdrawn,
+  onComposerFocusRequest,
+} from '../lib/composer-draft-store';
 import {
   applySlashCompletion,
   matchSlashCommands,
@@ -188,6 +192,16 @@ export function InputBar({
       return [...current, ...attachments.filter((attachment) => !known.has(attachment.id))];
     });
   }, []);
+
+  useEffect(
+    () =>
+      onAttachmentsWithdrawn((attachmentIds) =>
+        setUnsentAttachments((current) =>
+          current.filter((attachment) => !attachmentIds.includes(attachment.id))
+        )
+      ),
+    []
+  );
 
   const uploads = useComposerAttachments(chatId, handleAttachments);
 

@@ -1,7 +1,7 @@
 import type { Message } from '@mangostudio/shared/chat';
 
 import { flattenTranscript, type MessagesCache } from '../transcript-pages';
-import { withdrawFromComposer } from './composer-draft-store';
+import { withdrawAttachmentsFromComposer, withdrawFromComposer } from './composer-draft-store';
 
 const REFUSED_ID_PREFIX = 'refused-';
 
@@ -79,22 +79,22 @@ export function forgetRefusedSend(chatId: string): void {
   refusedSends.delete(chatId);
 }
 
-/** True when the hub's rows hold the question of `send` after what was there before it. */
-function wasStoredAfterAll(send: RefusedSend, stored: MessagesCache): boolean {
+/** The hub's row for the question of `send`: one after what was there before it. */
+function findStoredQuestion(send: RefusedSend, stored: MessagesCache): Message | undefined {
   const question = send.rows.find((row) => row.role === 'user');
   const rows = flattenTranscript(stored);
   const before = rows.findIndex((row) => row.id === send.lastStoredId);
   // Without the row to count from, an older question with the same words would match.
-  if (!question || (send.lastStoredId !== undefined && before === -1)) return false;
+  if (!question || (send.lastStoredId !== undefined && before === -1)) return undefined;
   return rows
     .slice(before + 1)
-    .some((row) => row.role === 'user' && row.text.trim() === question.text.trim());
+    .find((row) => row.role === 'user' && row.text.trim() === question.text.trim());
 }
 
 /**
  * Puts the refused rows of `chatId` where they belong by time: after what was said
  * before the send, and before the turns that followed it. An unconfirmed send the hub
- * turns out to have is forgotten instead, and its text leaves the composer.
+ * turns out to have is forgotten instead, and its text and files leave the composer.
  *
  * @example
  * return withRefusedSend(chatId, await catchUpNewestPages(current, fetchPage));
@@ -104,9 +104,12 @@ export function withRefusedSend(chatId: string, transcript: MessagesCache): Mess
   const send = refusedSends.get(chatId);
   if (!send?.rows.length || stored.pages.length === 0) return stored;
   const refused = send.rows;
-  if (send.isUnconfirmed && wasStoredAfterAll(send, stored)) {
+  const storedQuestion = send.isUnconfirmed ? findStoredQuestion(send, stored) : undefined;
+  if (storedQuestion) {
     refusedSends.delete(chatId);
     for (const row of refused) if (row.role === 'user') withdrawFromComposer(chatId, row.text);
+    // Also when the text was edited and stays: no other message can carry these files.
+    withdrawAttachmentsFromComposer((storedQuestion.attachments ?? []).map(({ id }) => id));
     return stored;
   }
   const { timestamp } = refused[0];
