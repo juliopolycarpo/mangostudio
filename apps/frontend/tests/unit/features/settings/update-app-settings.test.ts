@@ -24,6 +24,7 @@ describe('updateAppSettings', () => {
 
     expect(mockPut.mock.calls[0]?.[1]).toEqual({
       headers: { 'x-mangostudio-writer-id': getTabWriterId() },
+      fetch: { keepalive: true },
     });
   });
 
@@ -32,6 +33,7 @@ describe('updateAppSettings', () => {
 
     expect(mockPut.mock.calls[0]?.[1]).toEqual({
       headers: { 'x-mangostudio-writer-id': getTabWriterId(), 'if-match': '"r1"' },
+      fetch: { keepalive: true },
     });
   });
 });

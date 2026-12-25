@@ -5,13 +5,13 @@ import {
   DEFAULT_COMMIT_MESSAGE_PROMPT,
 } from '@mangostudio/shared/git';
 import { RotateCcw } from 'lucide-react';
-import { useEffect, useState } from 'react';
 
 import { CommitNumberInput } from '@/components/settings/CommitNumberInput';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
 import { SettingToggle } from '@/components/settings/SettingToggle';
+import { UnsavedTextNote } from '@/components/settings/UnsavedTextNote';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { Select } from '@/components/ui/Select';
@@ -19,6 +19,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { useModelCatalog } from '@/hooks/use-model-catalog';
+import { useSavedTextDraft } from '@/hooks/use-saved-text-draft';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { modelSelectOptions } from '@/lib/model-select-options';
 
@@ -27,7 +28,8 @@ interface GitSettingsPageProps {
   readonly setSignCommits: (value: boolean) => void;
   readonly setSignOff: (value: boolean) => void;
   readonly setPreferredCommitMessageModel: (value: string) => void;
-  readonly setCommitMessageSystemPrompt: (value: string) => void;
+  /** Rejects when the prompt was not stored, so the field can keep it. */
+  readonly saveCommitMessageSystemPrompt: (value: string) => unknown;
   readonly resetCommitMessageSystemPrompt: () => void;
   readonly setCommitMessageMaxDiffKb: (value: number) => void;
 }
@@ -37,7 +39,7 @@ export function GitSettingsPage({
   setSignCommits,
   setSignOff,
   setPreferredCommitMessageModel,
-  setCommitMessageSystemPrompt,
+  saveCommitMessageSystemPrompt,
   resetCommitMessageSystemPrompt,
   setCommitMessageMaxDiffKb,
 }: GitSettingsPageProps) {
@@ -45,16 +47,10 @@ export function GitSettingsPage({
   const labels = t.settings.git;
   const commitMessageLabels = labels.commitMessages;
   const { catalog } = useModelCatalog();
-  const [systemPromptDraft, setSystemPromptDraft] = useState(settings.commitMessage.systemPrompt);
-  useEffect(() => {
-    setSystemPromptDraft(settings.commitMessage.systemPrompt);
-  }, [settings.commitMessage.systemPrompt]);
-
-  const persistSystemPrompt = () => {
-    const nextPrompt = systemPromptDraft.trim() ? systemPromptDraft : DEFAULT_COMMIT_MESSAGE_PROMPT;
-    setSystemPromptDraft(nextPrompt);
-    setCommitMessageSystemPrompt(nextPrompt);
-  };
+  // A blank prompt is not a prompt: what is stored for it is the default.
+  const systemPrompt = useSavedTextDraft(settings.commitMessage.systemPrompt, (text) =>
+    saveCommitMessageSystemPrompt(text.trim() ? text : DEFAULT_COMMIT_MESSAGE_PROMPT)
+  );
 
   return (
     <SettingsPage title={labels.title} description={labels.description}>
@@ -106,7 +102,7 @@ export function GitSettingsPage({
               variant="secondary"
               size="sm"
               onClick={() => {
-                setSystemPromptDraft(DEFAULT_COMMIT_MESSAGE_PROMPT);
+                systemPrompt.drop();
                 resetCommitMessageSystemPrompt();
               }}
             >
@@ -115,13 +111,8 @@ export function GitSettingsPage({
             </Button>
           }
         >
-          <Textarea
-            id="commit-message-prompt"
-            value={systemPromptDraft}
-            onChange={(event) => setSystemPromptDraft(event.target.value)}
-            onBlur={persistSystemPrompt}
-            rows={8}
-          />
+          <Textarea id="commit-message-prompt" {...systemPrompt.props} rows={8} />
+          <UnsavedTextNote shown={systemPrompt.failed} />
         </SettingsRow>
 
         <SettingsRow

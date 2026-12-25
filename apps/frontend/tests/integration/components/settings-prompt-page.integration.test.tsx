@@ -13,8 +13,9 @@ import { render } from '../../support/harness/render';
 function createDefaultProps() {
   return {
     promptSettings: DEFAULT_PROMPT_SETTINGS,
-    onTextSystemPromptChange: jest.fn(),
-    onImageSystemPromptChange: jest.fn(),
+    onTextSystemPromptSave: jest.fn(),
+    onImageSystemPromptSave: jest.fn(),
+    onRuleFilePathSave: jest.fn(),
     onUpdateRuleFile: jest.fn(),
     onAddCustomRule: jest.fn(),
     onRemoveCustomRule: jest.fn(),
@@ -46,8 +47,9 @@ describe('Settings Prompts Page — Integration', () => {
 
     const textarea = screen.getByLabelText('Default text system prompt');
     fireEvent.change(textarea, { target: { value: 'Be concise.' } });
+    fireEvent.blur(textarea);
 
-    expect(props.onTextSystemPromptChange).toHaveBeenCalledWith('Be concise.');
+    expect(props.onTextSystemPromptSave).toHaveBeenCalledWith('Be concise.');
   });
 
   it('allows editing image system prompt and calls the handler', () => {
@@ -56,8 +58,9 @@ describe('Settings Prompts Page — Integration', () => {
 
     const textarea = screen.getByLabelText('Default image system prompt');
     fireEvent.change(textarea, { target: { value: '4K cinematic.' } });
+    fireEvent.blur(textarea);
 
-    expect(props.onImageSystemPromptChange).toHaveBeenCalledWith('4K cinematic.');
+    expect(props.onImageSystemPromptSave).toHaveBeenCalledWith('4K cinematic.');
   });
 
   it('adds a custom rule when clicking Add rule', () => {

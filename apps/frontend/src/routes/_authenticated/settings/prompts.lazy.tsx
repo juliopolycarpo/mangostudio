@@ -18,8 +18,9 @@ function PromptSettingsRoute() {
     <PromptSettings
       promptSettings={app.settings.promptSettings}
       defaultAgentHasOwnPrompt={Boolean(defaultAgent?.systemPrompt.trim())}
-      onTextSystemPromptChange={app.settings.setTextSystemPrompt}
-      onImageSystemPromptChange={app.settings.setImageSystemPrompt}
+      onTextSystemPromptSave={app.settings.saveTextSystemPrompt}
+      onImageSystemPromptSave={app.settings.saveImageSystemPrompt}
+      onRuleFilePathSave={app.settings.saveRuleFilePath}
       onUpdateRuleFile={app.settings.updateRuleFileSetting}
       onAddCustomRule={app.settings.addCustomRule}
       onRemoveCustomRule={app.settings.removeCustomRule}

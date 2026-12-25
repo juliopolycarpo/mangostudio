@@ -7,15 +7,19 @@ import type {
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Toggle, ToggleSwitch } from '@/components/ui/Toggle';
+import { useSavedTextDraft } from '@/hooks/use-saved-text-draft';
 
 import { SettingsRow } from './SettingsRow';
 import { SettingsSegmented } from './SettingsSegmented';
+import { UnsavedTextNote } from './UnsavedTextNote';
 
 interface RuleFileRowsProps {
   setting: RuleFileSetting;
   isFixed?: boolean;
   onUpdate: (updates: Partial<RuleFileSetting>) => void;
   onRemove?: () => void;
+  /** The write behind a custom rule's path field; rejects when it was not stored. */
+  onSavePath?: (path: string) => unknown;
   labels: {
     enabledLabel: string;
     injectionRoleLabel: string;
@@ -53,8 +57,11 @@ export function RuleFileRows({
   isFixed = false,
   onUpdate,
   onRemove,
+  onSavePath,
   labels,
 }: RuleFileRowsProps) {
+  const path = useSavedTextDraft(setting.path, (next) => onSavePath?.(next));
+
   const roleOptions: { value: PromptInjectionRole; label: string }[] = [
     { value: 'system', label: labels.injectionRoleSystem },
     { value: 'user', label: labels.injectionRoleUser },
@@ -89,10 +96,10 @@ export function RuleFileRows({
             <Input
               id={`rule-path-${setting.id}`}
               label={labels.rulePathLabel}
-              value={setting.path}
               placeholder={labels.rulePathPlaceholder}
-              onChange={(e) => onUpdate({ path: e.target.value })}
+              {...path.props}
             />
+            <UnsavedTextNote shown={path.failed} />
           </div>
           <div className="flex h-8 items-center gap-3">
             <Toggle

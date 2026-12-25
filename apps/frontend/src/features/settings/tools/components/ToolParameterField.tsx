@@ -25,6 +25,7 @@ import { useModelCatalog } from '@/hooks/use-model-catalog';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { isComposingKey } from '@/lib/keyboard';
+import { useCommitOnLeave } from '@/lib/page-leave';
 import { cn } from '@/lib/utils';
 
 import { toolParameterText } from '../lib/tool-text';
@@ -147,6 +148,7 @@ function PathListField({
     setEditingIndex(null);
     setEditingPath('');
   };
+  useCommitOnLeave(saveEdit);
 
   const cancelEdit = () => {
     setEditingIndex(null);
