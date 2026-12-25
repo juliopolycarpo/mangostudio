@@ -3,8 +3,8 @@ import Type, { type Static } from 'typebox';
 import { ApiErrorResponseSchema } from '../errors/schemas';
 
 /**
- * Settings invalidation sections. The first three are the settings pages; the
- * fourth is the tool identity registry, which shares the topic because it is
+ * Settings invalidation sections. The first five are the settings pages; the
+ * last is the tool identity registry, which shares the topic because it is
  * one more per-user preference store — but it is read far outside settings, so
  * its subscriber lives with the identity query rather than on the settings
  * layout.
@@ -13,6 +13,8 @@ export const SettingsScopeSchema = Type.Union([
   Type.Literal('app'),
   Type.Literal('provider'),
   Type.Literal('tool'),
+  Type.Literal('agent'),
+  Type.Literal('mcp'),
   Type.Literal('tool-identity'),
 ]);
 export type SettingsScope = Static<typeof SettingsScopeSchema>;
@@ -218,6 +220,23 @@ export type RealtimePongMessage = Static<typeof RealtimePongMessageSchema>;
  * write produces. Lowercase: it is also the key Elysia reads the header under.
  */
 export const REALTIME_WRITER_ID_HEADER = 'x-mangostudio-writer-id' as const;
+
+/**
+ * Optional headers on a write to something several tabs can edit: the revision
+ * the edit was made on, and the writing tab's id, which the hub echoes on the
+ * realtime invalidation so that tab can recognise its own write.
+ *
+ * With `if-match`, the hub answers 409 when the stored state is no longer that
+ * one. A write that omits it is not checked against what the caller last read.
+ *
+ * The writer id is deliberately a bare string here: a malformed one must cost
+ * the tab a redundant refetch, never a rejected save. The hub drops it from the
+ * event instead (see `RealtimeWriterIdSchema`).
+ */
+export const RevisionedWriteHeadersSchema = Type.Object({
+  'if-match': Type.Optional(Type.String()),
+  [REALTIME_WRITER_ID_HEADER]: Type.Optional(Type.String()),
+});
 
 /**
  * Opaque id a browser tab picks for itself (one per page load) and sends with

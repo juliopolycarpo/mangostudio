@@ -4,6 +4,10 @@ import {
   AgentProfileUpsertBodySchema,
   CreateAgentProfileBodySchema,
 } from '@mangostudio/shared/agents';
+import {
+  REALTIME_WRITER_ID_HEADER,
+  RevisionedWriteHeadersSchema,
+} from '@mangostudio/shared/realtime';
 import { Elysia, t } from 'elysia';
 
 import { getDb } from '../../../db/database';
@@ -54,10 +58,14 @@ export const agentRoutes = new Elysia()
     {
       params: t.Object({ agentId: t.String() }),
       body: AgentProfileUpsertBodySchema,
+      headers: RevisionedWriteHeadersSchema,
     },
-    async ({ body, params, user }) => {
+    async ({ body, headers, params, user }) => {
       try {
-        return await updateAgentProfile(getDb(), user?.id ?? '', params.agentId, body);
+        return await updateAgentProfile(getDb(), user?.id ?? '', params.agentId, body, {
+          expectedRevision: headers['if-match'],
+          writerId: headers[REALTIME_WRITER_ID_HEADER],
+        });
       } catch (error) {
         return handleAgentSettingsError(error);
       }
@@ -68,10 +76,11 @@ export const agentRoutes = new Elysia()
     '/agents',
     {
       body: CreateAgentProfileBodySchema,
+      headers: RevisionedWriteHeadersSchema,
     },
-    ({ body }) => {
+    ({ body, headers, user }) => {
       try {
-        return createAgentProfile(body);
+        return createAgentProfile(user?.id ?? '', body, headers[REALTIME_WRITER_ID_HEADER]);
       } catch (error) {
         return handleAgentSettingsError(error);
       }
@@ -82,10 +91,15 @@ export const agentRoutes = new Elysia()
     '/agents/:agentId',
     {
       params: t.Object({ agentId: t.String() }),
+      headers: RevisionedWriteHeadersSchema,
     },
-    ({ params }) => {
+    ({ headers, params, user }) => {
       try {
-        return deleteAgentProfile(params.agentId);
+        return deleteAgentProfile(
+          user?.id ?? '',
+          params.agentId,
+          headers[REALTIME_WRITER_ID_HEADER]
+        );
       } catch (error) {
         return handleAgentSettingsError(error);
       }

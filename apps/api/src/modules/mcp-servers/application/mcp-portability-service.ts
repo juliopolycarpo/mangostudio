@@ -31,6 +31,7 @@ import { compareText } from '../../../lib/compare-text';
 import { disposeMcpServer } from '../../../services/mcp/connection-manager';
 import { mcpEnvSecrets, mcpHeaderSecrets } from '../../../services/mcp/mcp-secret-bundle';
 import { parseJsonStringArray, parseJsonStringRecord } from '../../../services/mcp/runtime-config';
+import { publishSettingsInvalidation } from '../../../services/realtime/settings-invalidation';
 import { computeHash, constantTimeEquals, hashJson } from '../../../utils/hash';
 import { generateId } from '../../../utils/id';
 import { McpServerError } from '../domain/mcp-server';
@@ -155,7 +156,8 @@ export async function previewMcpPortabilityImport(
 export async function applyMcpPortabilityImport(
   db: Kysely<Database>,
   userId: string,
-  body: ApplyMcpPortabilityImportBody
+  body: ApplyMcpPortabilityImportBody,
+  writerId?: string
 ): Promise<McpPortabilityApplyResponse> {
   const source = loadMcpImportSource(body);
   const plan = await buildPortabilityPlan(db, userId, source);
@@ -201,6 +203,7 @@ export async function applyMcpPortabilityImport(
     })
   );
 
+  if (operations.length > 0) publishSettingsInvalidation(userId, 'mcp', writerId);
   return summarizeApply(plan.entries, decisions, operations);
 }
 

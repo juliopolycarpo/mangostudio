@@ -6,7 +6,9 @@ import { type RealtimeSignal } from '@/lib/realtime/realtime-client';
 import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
 import { isOwnWriterId } from '@/lib/realtime/writer-id';
 
+import { agentSettingsKeys } from '../agents/queries';
 import { appSettingsKeys } from '../app/queries';
+import { mcpServerKeys } from '../mcp/queries';
 import { providerSettingsKeys } from '../providers/queries';
 import { toolSettingsKeys } from '../tools/queries';
 
@@ -23,13 +25,18 @@ function isSettingsPageScope(scope: SettingsScope): scope is SettingsPageScope {
 
 /**
  * Section → cache family. Each section maps to the root of its query-key
- * family, so a write to one section never refetches the other two.
+ * family, so a write to one section never refetches the others.
  */
 const SECTION_QUERY_KEYS: Record<SettingsPageScope, readonly unknown[]> = {
   app: appSettingsKeys.all,
   provider: providerSettingsKeys.all,
   tool: toolSettingsKeys.all,
+  agent: agentSettingsKeys.all,
+  mcp: mcpServerKeys.list(),
 };
+
+/** Sections whose writes name their tab, and whose own mutation already refreshes the cache. */
+const SECTIONS_SKIPPING_OWN_ECHO: ReadonlySet<SettingsPageScope> = new Set(['app', 'agent', 'mcp']);
 
 /**
  * Sections to refresh for a signal.
@@ -38,12 +45,12 @@ const SECTION_QUERY_KEYS: Record<SettingsPageScope, readonly unknown[]> = {
  * just wrote, and the server's echo of that write can land while the user is
  * still editing the same control. Refetching then would replace what they are
  * typing with what they typed a moment earlier. The writer id names the
- * originating tab, so the echo of this tab's own write drops the `app` section
- * and nothing else — another tab's write, a hub-originated event, or a frame
+ * originating tab, so the echo of this tab's own write drops the sections that
+ * send one and nothing else — another tab's write, a hub-originated event, or a frame
  * from a hub that sends no writer id all apply at once.
  *
- * Dropping only `app` keeps the other sections live: a `provider` event still
- * applies during an app settings edit.
+ * Dropping only the written section keeps the others live: a `provider` event
+ * still applies during an app settings edit.
  */
 function sectionsToRefresh(signal: RealtimeSignal): readonly SettingsPageScope[] {
   if (signal.type === 'subscribed') {
@@ -57,7 +64,9 @@ function sectionsToRefresh(signal: RealtimeSignal): readonly SettingsPageScope[]
   const scopes = (signal.message.scopes as readonly SettingsScope[] | undefined) ?? SETTINGS_SCOPES;
   const writerId = 'writerId' in signal.message ? signal.message.writerId : undefined;
   const ownEcho = isOwnWriterId(writerId);
-  return scopes.filter(isSettingsPageScope).filter((scope) => !(ownEcho && scope === 'app'));
+  return scopes
+    .filter(isSettingsPageScope)
+    .filter((scope) => !(ownEcho && SECTIONS_SKIPPING_OWN_ECHO.has(scope)));
 }
 
 async function invalidateScopes(

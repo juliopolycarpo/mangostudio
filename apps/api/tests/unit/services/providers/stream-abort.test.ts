@@ -53,7 +53,9 @@ function makeDb(onInsert?: ActivityInsertCapture['onInsert']): Record<string, un
   const db: Record<string, unknown> = {
     selectFrom: (table: string) =>
       makeChain(
-        table === 'activity_events' || table === 'environment_toolchains'
+        table === 'activity_events' ||
+          table === 'environment_toolchains' ||
+          table === 'user_agent_settings'
           ? undefined
           : OWNED_CHAT_ROW
       ),

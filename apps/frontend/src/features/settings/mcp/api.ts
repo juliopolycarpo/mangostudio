@@ -20,18 +20,28 @@ import type {
 } from '@mangostudio/shared/mcp';
 
 import { client } from '@/lib/api-client';
+import { revisionedWriteHeaders, tabWriterHeaders } from '@/lib/realtime/writer-id';
 import { unwrapApi } from '@/lib/utils';
 
 export function addMcpServer(body: AddMcpServerBody): Promise<McpServer> {
-  return unwrapApi(client.api.mcp.servers.post(body));
+  return unwrapApi(client.api.mcp.servers.post(body, { headers: tabWriterHeaders() }));
 }
 
-export function updateMcpServer(id: string, body: UpdateMcpServerBody): Promise<McpServer> {
-  return unwrapApi(client.api.mcp.servers({ id }).put(body));
+/** Patches a server. With `revision`, the hub answers 409 when that is no longer the stored one. */
+export function updateMcpServer(
+  id: string,
+  body: UpdateMcpServerBody,
+  revision?: string
+): Promise<McpServer> {
+  return unwrapApi(
+    client.api.mcp.servers({ id }).put(body, { headers: revisionedWriteHeaders(revision) })
+  );
 }
 
 export async function deleteMcpServer(id: string): Promise<void> {
-  await unwrapApi(client.api.mcp.servers({ id }).delete());
+  await unwrapApi(
+    client.api.mcp.servers({ id }).delete(undefined, { headers: tabWriterHeaders() })
+  );
 }
 
 export function testMcpServer(id: string): Promise<TestMcpServerResponse> {
@@ -64,5 +74,7 @@ export function previewPortableMcpImport(
 export function applyPortableMcpImport(
   body: ApplyMcpPortabilityImportBody
 ): Promise<McpPortabilityApplyResponse> {
-  return unwrapApi(client.api.mcp.servers.portability.import.apply.post(body));
+  return unwrapApi(
+    client.api.mcp.servers.portability.import.apply.post(body, { headers: tabWriterHeaders() })
+  );
 }

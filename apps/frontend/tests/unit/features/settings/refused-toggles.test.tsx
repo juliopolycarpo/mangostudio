@@ -38,6 +38,7 @@ const SERVER: McpServer = {
   status: 'connected',
   createdAt: 1,
   updatedAt: 1,
+  revision: '"1"',
 };
 
 const SKILL: SkillDescriptor = {

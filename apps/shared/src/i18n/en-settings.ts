@@ -122,6 +122,14 @@ export const messages: Pick<Messages, 'settings'> = {
       rulePathLabel: 'Path',
       rulePathPlaceholder: 'e.g. ~/my-projects/rules.md',
     },
+    editConflict: {
+      title: 'This was changed somewhere else',
+      description:
+        'Another tab or program saved a newer version after you started. Your edits are still here and are not saved.',
+      keepMine: 'Keep my edits',
+      loadSaved: 'Load the saved version',
+      refused: 'Not saved: a newer version was saved somewhere else.',
+    },
     agents: {
       title: 'Agents',
       description: 'Configure built-in and Markdown agents for focused workflows.',

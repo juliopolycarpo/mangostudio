@@ -7,7 +7,10 @@ import type {
 } from '@mangostudio/shared/agents';
 import { assertAgentProfile, isAgentId, isReasoningEffort } from '@mangostudio/shared/agents';
 import { MAX_TOOL_ITERATIONS_MAX, MAX_TOOL_ITERATIONS_MIN } from '@mangostudio/shared/app-settings';
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { isRecord } from '@mangostudio/shared/utils/is-record';
+
+import { computeHash } from '../../../utils/hash';
 
 const BUILT_IN_AGENT_IDS = ['default', 'explore'] as const;
 const RESERVED_AGENT_SLUGS = ['chat', 'default', 'explore', 'agents', 'claude'] as const;
@@ -24,6 +27,24 @@ export class AgentSettingsError extends Error {
     super(message);
     this.name = 'AgentSettingsError';
   }
+}
+
+/** The revision of a stored agent, from its exact stored text. */
+export function agentContentRevision(storedText: string): string {
+  return `"${computeHash(storedText)}"`;
+}
+
+export function staleAgentError(): AgentSettingsError {
+  return new AgentSettingsError(
+    'The agent changed after this edit started. Reload it and apply your edit again.',
+    409,
+    ERROR_CODES.CONFLICT
+  );
+}
+
+/** Refuses an edit that was not made on `current`. An edit without a revision always passes. */
+export function assertAgentRevision(expected: string | undefined, current: string): void {
+  if (expected !== undefined && expected !== current) throw staleAgentError();
 }
 
 export function isBuiltInAgentId(value: string): value is BuiltInAgentId {

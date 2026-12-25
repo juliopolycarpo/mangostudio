@@ -1,7 +1,7 @@
 import type { AppSettingsPutBody, AppSettingsResponse } from '@mangostudio/shared/app-settings';
 
 import { client } from '@/lib/api-client';
-import { tabWriterHeaders } from '@/lib/realtime/writer-id';
+import { revisionedWriteHeaders } from '@/lib/realtime/writer-id';
 import { unwrapApi } from '@/lib/utils';
 
 /**
@@ -21,10 +21,7 @@ export function updateAppSettings(
   return unwrapApi(
     client.api.settings.app.put(patch, {
       // The writer id lets this tab recognise the realtime echo of this very write.
-      headers: {
-        ...tabWriterHeaders(),
-        ...(revision === undefined ? {} : { 'if-match': revision }),
-      },
+      headers: revisionedWriteHeaders(revision),
     })
   );
 }

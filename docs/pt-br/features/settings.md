@@ -248,6 +248,19 @@ Resposta (tipada via shared contracts)
 
 Todas as queries de settings usam `staleTime` de 30 segundos no TanStack Query. Mutations invalidam automaticamente suas listas correspondentes em caso de sucesso.
 
+## O mesmo formulário em duas abas
+
+Uma mudança salva é anunciada às outras abas do usuário, que buscam a seção de novo.
+
+- **Agentes e servidores MCP** salvam o formulário inteiro. Por isso, cada gravação informa a
+  `revision` em que foi feita, e o hub recusa uma antiga com 409 `CONFLICT`. Um formulário sem
+  edições mostra a versão mais nova. Um formulário com edições as mantém e oferece duas saídas:
+  manter os campos editados sobre a versão mais nova ou carregar a versão mais nova.
+- **Configurações de provedores e de ferramentas** são salvas sozinhas e não têm um botão que possa
+  ser recusado. Elas enviam só os campos editados, e o hub os mescla; assim, abas que editam campos
+  diferentes mantêm as duas mudanças. Quando as duas editam o mesmo campo, vale a última gravação.
+- **Skills** têm um único interruptor cada. Essa mudança não é anunciada às outras abas.
+
 ## Migração: `localStorage` → Banco De Dados
 
 Originalmente, app settings eram persistidos em `localStorage` do browser via `useGlobalSettings()`. O PR #210 migrou isso para uma API com persistência em banco:

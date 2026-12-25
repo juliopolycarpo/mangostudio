@@ -16,6 +16,7 @@ import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
+import { changedFields, rebaseDraft } from '@/lib/rebase-draft';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { useProviderSettings, useUpdateProviderSettings } from '../hooks/use-provider-settings';
@@ -131,10 +132,9 @@ function ProviderSettingsEditor({
 
   // Both states are seeded once at mount, so a descriptor refreshed by another
   // tab's write would never reach these controls — the section would keep
-  // showing the value it loaded with, and the next local edit would PUT that
-  // whole stale form back over the remote change. Adopt the remote value only
-  // into a form the user has not edited: one still matching the descriptor this
-  // editor was last showing has no local edit to lose.
+  // showing the value it loaded with. Adopt the remote value of every field the
+  // user has not edited: one still matching the descriptor this editor was last
+  // showing has no local edit to lose.
   const shownFormRef = useRef(initialForm);
 
   useEffect(() => {
@@ -143,24 +143,29 @@ function ProviderSettingsEditor({
     if (areProviderSettingsEqual(shownForm, nextForm)) return;
     shownFormRef.current = nextForm;
 
-    setForm((currentForm) =>
-      areProviderSettingsEqual(currentForm, shownForm) ? nextForm : currentForm
-    );
+    const sentForm = activeSaveRef.current?.form;
+    setForm((currentForm) => rebaseDraft(shownForm, currentForm, nextForm, sentForm));
     // Always the newest known server state, so a dirty form stays dirty against
     // it and a failed save rolls back to what the server actually holds.
     setCommittedForm(nextForm);
   }, [descriptor.settings]);
 
   const persistForm = useCallback(
-    (requestedForm: UpdateProviderRuntimeSettingsBody): void => {
+    (
+      requestedForm: UpdateProviderRuntimeSettingsBody,
+      /** A save that was open while this form was edited. */
+      overtakenForm?: UpdateProviderRuntimeSettingsBody
+    ): void => {
       const save = async () => {
         try {
-          const nextDescriptor = await mutateAsync(requestedForm);
+          // Only the edited fields: the hub merges them, so a field another tab changed since
+          // stays as that tab saved it.
+          const nextDescriptor = await mutateAsync(
+            changedFields(committedForm, requestedForm, overtakenForm)
+          );
           const nextCommittedForm = formFromDescriptor(nextDescriptor.settings);
           setCommittedForm(nextCommittedForm);
-          setForm((currentForm) =>
-            areProviderSettingsEqual(currentForm, requestedForm) ? nextCommittedForm : currentForm
-          );
+          setForm((currentForm) => rebaseDraft(requestedForm, currentForm, nextCommittedForm));
         } catch (err) {
           setForm((currentForm) =>
             areProviderSettingsEqual(currentForm, requestedForm) ? committedForm : currentForm
@@ -204,7 +209,7 @@ function ProviderSettingsEditor({
       }
       if (areProviderSettingsEqual(activeSave.form, flush.form)) return;
       // An edit made during a save follows it, so the older form cannot land last.
-      void activeSave.settled.then(() => flush.persistForm(flush.form));
+      void activeSave.settled.then(() => flush.persistForm(flush.form, activeSave.form));
     },
     []
   );

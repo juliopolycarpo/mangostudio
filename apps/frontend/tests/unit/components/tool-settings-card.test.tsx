@@ -189,6 +189,32 @@ describe('ToolSettingsRow', () => {
     expect(countToolWrites()).toBe(1);
   });
 
+  it('saves only the edited parameter and takes the one another tab changed', async () => {
+    const twoParameters = (timezone: string, format: string): ToolSettingsDescriptor => ({
+      ...DESCRIPTOR,
+      parameters: { timezone, format },
+      parameterDescriptors: [
+        ...DESCRIPTOR.parameterDescriptors,
+        { name: 'format', label: 'Format', type: 'string', required: true, defaultValue: 'iso' },
+      ],
+    });
+    fetchScenario.respondWithJson('PUT', TOOL_PATH, { body: twoParameters('Asia/Tokyo', 'long') });
+    const { rerender } = render(<ToolSettingsRow descriptor={twoParameters('UTC', 'iso')} />);
+    useFakeTimers();
+
+    fireEvent.change(screen.getByDisplayValue('UTC'), { target: { value: 'Asia/Tokyo' } });
+    rerender(<ToolSettingsRow descriptor={twoParameters('UTC', 'long')} />);
+    expect(screen.getByDisplayValue('long')).toBeInTheDocument();
+    await act(async () => {
+      await advanceTimersByTimeAsync(400);
+    });
+
+    const put = fetchScenario.fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
+    expect(JSON.parse(put?.[1]?.body as string)).toEqual({
+      parameters: { timezone: 'Asia/Tokyo' },
+    });
+  });
+
   describe('when the row unmounts while a write is open', () => {
     /** Holds each PUT open until the test answers it, oldest first. */
     function holdToolWrites() {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,6 +10,7 @@ import {
   AgentProfileListResponseSchema,
   AgentProfileSchema,
   type AgentProfileUpsertBody,
+  type StoredAgentProfile,
 } from '@mangostudio/shared/agents';
 import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
 import { sql } from 'kysely';
@@ -26,6 +27,7 @@ import { errorHandler } from '../../../src/plugins/error-handler';
 import { settingsRoutes } from '../../../src/routes/settings';
 import { makeTestIdentity, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
 const TEST_AUTH_SECRET = 'test-secret-at-least-32-characters-long';
@@ -73,6 +75,70 @@ afterEach(() => {
 });
 
 describe('settings agents routes', () => {
+  describe('two tabs editing the same agent', () => {
+    const body: AgentProfileUpsertBody = {
+      name: 'Researcher',
+      description: '',
+      role: 'subagent',
+      systemPrompt: 'Research first.',
+      toolNames: [],
+      toolsEnabled: true,
+      subagentIds: [],
+      metadata: {},
+    };
+
+    function openAgent(agentId: string) {
+      const { app, restore } = createAuthenticatedApiTestApp(testUser, settingsRoutes);
+      restoreAuth = restore;
+      const url = `/settings/agents/${agentId}`;
+      const read = async () =>
+        (await (await app.handle(jsonRequest(url, 'GET'))).json()) as StoredAgentProfile;
+      const save = (edit: Partial<AgentProfileUpsertBody>, revision?: string) =>
+        app.handle(
+          jsonRequest(url, 'PUT', { ...body, ...edit }, revision ? { 'if-match': revision } : {})
+        );
+      return { read, save };
+    }
+
+    for (const agentId of ['default', 'user:researcher']) {
+      it(`refuses the older edit of ${agentId} and keeps what the other tab saved`, async () => {
+        if (agentId !== 'default') createAgentProfile(testUser.id, { ...body, slug: 'researcher' });
+        const { read, save } = openAgent(agentId);
+        const opened = await read();
+
+        const first = await save({ systemPrompt: 'Tab one.' }, opened.revision);
+        const second = await save({ description: 'Tab two.' }, opened.revision);
+
+        expect(first.status).toBe(200);
+        expect(second.status).toBe(409);
+        expect(await second.json()).toMatchObject({ code: 'CONFLICT' });
+        const stored = await read();
+        expect(stored).toMatchObject({ systemPrompt: 'Tab one.', description: '' });
+        expect(stored.revision).toBe(((await first.json()) as StoredAgentProfile).revision);
+        expect((await save({ description: 'Tab two.' }, stored.revision)).status).toBe(200);
+      });
+    }
+
+    it('refuses an edit when a program changed the agent file since it was read', async () => {
+      createAgentProfile(testUser.id, { ...body, slug: 'researcher' });
+      const { read, save } = openAgent('user:researcher');
+      const opened = await read();
+      const path = join(agentsDir, 'researcher.md');
+      writeFileSync(path, `${readFileSync(path, 'utf8')}\nAdded in an editor.\n`);
+
+      expect((await save({}, opened.revision)).status).toBe(409);
+      expect(readFileSync(path, 'utf8')).toContain('Added in an editor.');
+    });
+
+    it('still saves for a client that sends no revision', async () => {
+      const { read, save } = openAgent('default');
+
+      expect((await save({ systemPrompt: 'One.' })).status).toBe(200);
+      expect((await save({ systemPrompt: 'Two.' })).status).toBe(200);
+      expect((await read()).systemPrompt).toBe('Two.');
+    });
+  });
+
   it('logs an unexpected failure behind the generic 500', async () => {
     const { app, restore } = createAuthenticatedApiTestApp(testUser, errorHandler, settingsRoutes);
     restoreAuth = restore;
@@ -248,7 +314,7 @@ describe('settings agents routes', () => {
 
     it('does not lend the setting to another agent with an empty prompt', async () => {
       await setTextSystemPrompt('Setting prompt');
-      createAgentProfile({
+      createAgentProfile(testUser.id, {
         name: 'Blank',
         description: '',
         role: 'primary',

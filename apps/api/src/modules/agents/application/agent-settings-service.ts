@@ -6,11 +6,13 @@ import type {
   BuiltInAgentId,
   CreateAgentProfileBody,
   DeleteAgentProfileResponse,
+  StoredAgentProfile,
 } from '@mangostudio/shared/agents';
 import { BUILT_IN_DEFAULT_AGENT, BUILT_IN_EXPLORE_AGENT } from '@mangostudio/shared/agents';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
+import { publishSettingsInvalidation } from '../../../services/realtime/settings-invalidation';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';
 import { listToolSettingsDescriptors } from '../../tool-settings/application/tool-settings-service';
 import {
@@ -25,6 +27,8 @@ import {
 import {
   getSavedBuiltInAgentSettings,
   listSavedBuiltInAgentSettings,
+  type SavedBuiltInAgent,
+  UNSAVED_AGENT_REVISION,
   upsertBuiltInAgentSettings,
 } from '../infrastructure/agent-settings-repository';
 import {
@@ -32,7 +36,7 @@ import {
   deleteMarkdownAgent,
   listMarkdownAgentProfiles,
   previewAgentMarkdown,
-  readMarkdownAgent,
+  readStoredMarkdownAgent,
   writeMarkdownAgent,
 } from './agent-file-service';
 
@@ -56,7 +60,7 @@ export async function getAgentProfile(
   userId: string,
   rawAgentId: string
 ): Promise<AgentProfile> {
-  const profile = await getEditableAgentProfile(db, userId, rawAgentId);
+  const { revision: _revision, ...profile } = await getEditableAgentProfile(db, userId, rawAgentId);
   if (profile.id !== 'default' || profile.systemPrompt.trim()) return profile;
 
   const { promptSettings } = await getAppSettings(db, userId);
@@ -74,35 +78,55 @@ export async function getEditableAgentProfile(
   db: Kysely<Database>,
   userId: string,
   rawAgentId: string
-): Promise<AgentProfile> {
+): Promise<StoredAgentProfile> {
   const agentId = assertAgentId(rawAgentId);
 
   if (isBuiltInAgentId(agentId)) {
     return getEffectiveBuiltInProfile(db, userId, agentId);
   }
 
-  return readMarkdownAgent(agentId).profile;
+  return readStoredMarkdownAgent(agentId);
 }
 
-// Migrated from ESLint
+/** The preconditions and origin of a write, from its request headers. */
+export interface AgentWriteOrigin {
+  /** The revision the edit was made on. Without it the write replaces whatever is stored. */
+  readonly expectedRevision?: string;
+  /** The tab that writes, so it can skip the echo of its own change. */
+  readonly writerId?: string;
+}
+
+/**
+ * Replaces an agent and tells the user's other tabs.
+ * @example await updateAgentProfile(db, user.id, 'default', body, { expectedRevision: '"r1"' });
+ */
 export async function updateAgentProfile(
   db: Kysely<Database>,
   userId: string,
   rawAgentId: string,
-  body: AgentProfileUpsertBody
-): Promise<AgentProfile> {
+  body: AgentProfileUpsertBody,
+  { expectedRevision, writerId }: AgentWriteOrigin = {}
+): Promise<StoredAgentProfile> {
   const agentId = assertAgentId(rawAgentId);
 
   if (isBuiltInAgentId(agentId)) {
     const profile = profileFromBody(agentId, body, { type: 'builtin' });
-    return upsertBuiltInAgentSettings(db, userId, profile);
+    const stored = await upsertBuiltInAgentSettings(db, userId, agentId, profile, expectedRevision);
+    publishSettingsInvalidation(userId, 'agent', writerId);
+    return stored;
   }
 
-  readMarkdownAgent(agentId);
-  return writeMarkdownAgent(profileFromBody(agentId, body, { type: 'markdown' }));
+  const profile = profileFromBody(agentId, body, { type: 'markdown' });
+  const stored = writeMarkdownAgent(profile, expectedRevision);
+  publishSettingsInvalidation(userId, 'agent', writerId);
+  return stored;
 }
 
-export function createAgentProfile(body: CreateAgentProfileBody): AgentProfile {
+export function createAgentProfile(
+  userId: string,
+  body: CreateAgentProfileBody,
+  writerId?: string
+): StoredAgentProfile {
   const slug = body.slug ? body.slug : slugFromName(body.name);
   if (!slug) {
     throw new AgentSettingsError('Agent name must produce a non-empty slug.', 422, 'VALIDATION');
@@ -110,16 +134,23 @@ export function createAgentProfile(body: CreateAgentProfileBody): AgentProfile {
 
   const agentId = userAgentIdFromSlug(slug);
   const profile = profileFromBody(agentId, body, { type: 'markdown' });
-  return createMarkdownAgent(profile);
+  const stored = createMarkdownAgent(profile);
+  publishSettingsInvalidation(userId, 'agent', writerId);
+  return stored;
 }
 
-export function deleteAgentProfile(rawAgentId: string): DeleteAgentProfileResponse {
+export function deleteAgentProfile(
+  userId: string,
+  rawAgentId: string,
+  writerId?: string
+): DeleteAgentProfileResponse {
   const agentId = assertAgentId(rawAgentId);
   if (isBuiltInAgentId(agentId)) {
     throw new AgentSettingsError('Built-in agents cannot be deleted.', 422, 'VALIDATION');
   }
 
   deleteMarkdownAgent(agentId);
+  publishSettingsInvalidation(userId, 'agent', writerId);
   return { success: true };
 }
 
@@ -138,7 +169,7 @@ export function previewAgentProfileMarkdown(
 async function getEffectiveBuiltInProfiles(
   db: Kysely<Database>,
   userId: string
-): Promise<ReadonlyArray<AgentProfile>> {
+): Promise<ReadonlyArray<StoredAgentProfile>> {
   const [savedProfiles, defaultProfile, exploreProfile] = await Promise.all([
     listSavedBuiltInAgentSettings(db, userId),
     synthesizeBuiltInProfile(db, userId, 'default'),
@@ -146,8 +177,8 @@ async function getEffectiveBuiltInProfiles(
   ]);
 
   return [
-    savedProfiles.get('default') ?? defaultProfile,
-    savedProfiles.get('explore') ?? exploreProfile,
+    toStoredBuiltIn(savedProfiles.get('default'), defaultProfile),
+    toStoredBuiltIn(savedProfiles.get('explore'), exploreProfile),
   ];
 }
 
@@ -155,11 +186,23 @@ async function getEffectiveBuiltInProfile(
   db: Kysely<Database>,
   userId: string,
   agentId: BuiltInAgentId
-): Promise<AgentProfile> {
-  return (
-    (await getSavedBuiltInAgentSettings(db, userId, agentId)) ??
-    (await synthesizeBuiltInProfile(db, userId, agentId))
+): Promise<StoredAgentProfile> {
+  const saved = await getSavedBuiltInAgentSettings(db, userId, agentId);
+  return toStoredBuiltIn(
+    saved,
+    saved?.profile ?? (await synthesizeBuiltInProfile(db, userId, agentId))
   );
+}
+
+/** A row that no longer parses shows the synthesized agent, but a save still has to name it. */
+function toStoredBuiltIn(
+  saved: SavedBuiltInAgent | undefined,
+  synthesized: AgentProfile
+): StoredAgentProfile {
+  return {
+    ...(saved?.profile ?? synthesized),
+    revision: saved?.revision ?? UNSAVED_AGENT_REVISION,
+  };
 }
 
 /**

@@ -1,12 +1,10 @@
-import {
-  type AgentProfile,
-  type AgentProfileUpsertBody,
-  serializeAgentMarkdown,
-} from '@mangostudio/shared/agents';
+import { type AgentProfileUpsertBody, serializeAgentMarkdown } from '@mangostudio/shared/agents';
 import { useCallback, useEffect, useState } from 'react';
 
+import { EditConflictNotice } from '@/components/settings/EditConflictNotice';
 import { Card } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { rebaseDraft } from '@/lib/rebase-draft';
 
 import type { AgentEditorMode, AgentEditorProps, EditableAgentProfile } from './AgentEditor.types';
 import { AgentEditorActionBar, AgentEditorHeader } from './AgentEditorChrome';
@@ -51,25 +49,24 @@ export function AgentEditor({
   const [mode, setMode] = useState<AgentEditorMode>('friendly');
   const [rawMarkdown, setRawMarkdown] = useState(() => serializeAgentMarkdown(agent));
   const [showResetConfirm, setShowResetConfirm] = useState(false);
+  /** The stored agent the draft was made on. `agent` moves on when another tab saves. */
+  const [base, setBase] = useState<EditableAgentProfile>(agent);
   /**
-   * The last save: the draft as sent, and what the hub stored for it. The two
-   * differ where the hub trims, and that difference is not unsaved work. The
-   * fields keep the text as typed, so a line break at the caret survives.
+   * The draft that was sent to store `base`, when this editor did. The two differ
+   * where the hub trims, and that difference is not unsaved work. The fields keep
+   * the text as typed, so a line break at the caret survives.
    */
-  const [lastSave, setLastSave] = useState<{
-    readonly sent: EditableAgentProfile;
-    readonly stored: AgentProfile;
-  } | null>(null);
+  const [sentDraft, setSentDraft] = useState<EditableAgentProfile | null>(null);
+  /** Spans the save and the refetch after it, where `agent` is already the result of this save. */
+  const [isSaveInFlight, setSaveInFlight] = useState(false);
 
   // The fields cannot change while the raw view is open, so any difference between
   // the two is text typed there that the draft does not hold yet.
   const hasRawEdits = mode === 'raw' && rawMarkdown !== serializeAgentMarkdown(draft);
   const isDraftStored =
-    areAgentsEqual(draft, agent) ||
-    (lastSave !== null &&
-      areAgentsEqual(draft, lastSave.sent) &&
-      areAgentsEqual(agent, lastSave.stored));
+    areAgentsEqual(draft, base) || (sentDraft !== null && areAgentsEqual(draft, sentDraft));
   const dirty = hasRawEdits || !isDraftStored;
+  const isAgentNewer = !isNew && !isSaveInFlight && agent.revision !== base.revision;
   const isUserAgent = draft.kind === 'user';
   const title = isNew ? labels.createTitle : draft.name;
 
@@ -81,6 +78,28 @@ export function AgentEditor({
     onDirtyChange(dirty);
     return () => onDirtyChange(false);
   }, [dirty, onDirtyChange]);
+
+  const loadStored = useCallback(() => {
+    setBase(agent);
+    setDraft(agent);
+    setRawMarkdown(serializeAgentMarkdown(agent));
+    setSentDraft(null);
+  }, [agent]);
+
+  // Nothing typed is at stake, so the editor follows what another tab saved.
+  useEffect(() => {
+    if (isAgentNewer && !dirty) loadStored();
+  }, [dirty, isAgentNewer, loadStored]);
+
+  /** Puts the edited fields over the newer agent. Raw text is one piece, so it stays as typed. */
+  const keepDraft = () => {
+    setBase(agent);
+    setSentDraft(null);
+    if (hasRawEdits) return;
+    const rebased = rebaseDraft(sentDraft ?? base, draft, agent);
+    setDraft(rebased);
+    setRawMarkdown(serializeAgentMarkdown(rebased));
+  };
 
   /** Reads the raw text into the draft. Null when the server refused the text. */
   const applyRawMarkdown = useCallback(async (): Promise<EditableAgentProfile | null> => {
@@ -108,9 +127,14 @@ export function AgentEditor({
   const handleSave = useCallback(async () => {
     const current = hasRawEdits ? await applyRawMarkdown() : draft;
     if (!current) return;
-    const stored = await onSave(current, createUpsertBody(current));
-    if (stored) setLastSave({ sent: current, stored });
-  }, [applyRawMarkdown, draft, hasRawEdits, onSave]);
+    setSaveInFlight(true);
+    const stored = await onSave(current, createUpsertBody(current), base.revision);
+    if (stored) {
+      setBase(stored);
+      setSentDraft(current);
+    }
+    setSaveInFlight(false);
+  }, [applyRawMarkdown, base.revision, draft, hasRawEdits, onSave]);
 
   const handleReset = useCallback(() => {
     if (dirty) {
@@ -121,9 +145,8 @@ export function AgentEditor({
       onCancelNew();
       return;
     }
-    setDraft(agent);
-    setRawMarkdown(serializeAgentMarkdown(agent));
-  }, [dirty, isNew, agent, onCancelNew]);
+    loadStored();
+  }, [dirty, isNew, loadStored, onCancelNew]);
 
   const confirmReset = useCallback(() => {
     setShowResetConfirm(false);
@@ -131,9 +154,8 @@ export function AgentEditor({
       onCancelNew();
       return;
     }
-    setDraft(agent);
-    setRawMarkdown(serializeAgentMarkdown(agent));
-  }, [isNew, agent, onCancelNew]);
+    loadStored();
+  }, [isNew, loadStored, onCancelNew]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -163,6 +185,9 @@ export function AgentEditor({
       {/* Creating ends in the saved agent's own editor, so nothing typed here after
           Save would be kept. */}
       <div className="space-y-6 p-4 sm:p-6" inert={isNew && isSaving}>
+        {isAgentNewer && dirty && (
+          <EditConflictNotice onLoadSaved={loadStored} onKeepMine={keepDraft} />
+        )}
         {mode === 'raw' && isUserAgent ? (
           <AgentRawMarkdownSection
             labels={labels}

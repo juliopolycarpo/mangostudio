@@ -11,6 +11,10 @@ import {
   RespondMcpElicitationBodySchema,
   UpdateMcpServerBodySchema,
 } from '@mangostudio/shared/mcp';
+import {
+  REALTIME_WRITER_ID_HEADER,
+  RevisionedWriteHeadersSchema,
+} from '@mangostudio/shared/realtime';
 import { Elysia, status, t } from 'elysia';
 
 import { getDb } from '../../../db/database';
@@ -72,15 +76,24 @@ export const mcpServerRoutes = new Elysia()
     return listMcpServers(getDb(), user?.id ?? '');
   })
 
-  .post('/mcp/servers', { body: AddMcpServerBodySchema }, async ({ body, set, user }) => {
-    try {
-      const server = await createMcpServer(getDb(), user?.id ?? '', body);
-      set.status = 201;
-      return server;
-    } catch (error) {
-      return handleMcpServerError(error);
+  .post(
+    '/mcp/servers',
+    { body: AddMcpServerBodySchema, headers: RevisionedWriteHeadersSchema },
+    async ({ body, headers, set, user }) => {
+      try {
+        const server = await createMcpServer(
+          getDb(),
+          user?.id ?? '',
+          body,
+          headers[REALTIME_WRITER_ID_HEADER]
+        );
+        set.status = 201;
+        return server;
+      } catch (error) {
+        return handleMcpServerError(error);
+      }
     }
-  })
+  )
 
   .post(
     '/mcp/servers/import/preview',
@@ -94,13 +107,22 @@ export const mcpServerRoutes = new Elysia()
     }
   )
 
-  .post('/mcp/servers/import', { body: ImportMcpServersBodySchema }, async ({ body, user }) => {
-    try {
-      return await importMcpServers(getDb(), user?.id ?? '', body);
-    } catch (error) {
-      return handleMcpServerError(error);
+  .post(
+    '/mcp/servers/import',
+    { body: ImportMcpServersBodySchema, headers: RevisionedWriteHeadersSchema },
+    async ({ body, headers, user }) => {
+      try {
+        return await importMcpServers(
+          getDb(),
+          user?.id ?? '',
+          body,
+          headers[REALTIME_WRITER_ID_HEADER]
+        );
+      } catch (error) {
+        return handleMcpServerError(error);
+      }
     }
-  })
+  )
 
   .post(
     '/mcp/servers/portability/export',
@@ -128,10 +150,15 @@ export const mcpServerRoutes = new Elysia()
 
   .post(
     '/mcp/servers/portability/import/apply',
-    { body: ApplyMcpPortabilityImportBodySchema },
-    async ({ body, user }) => {
+    { body: ApplyMcpPortabilityImportBodySchema, headers: RevisionedWriteHeadersSchema },
+    async ({ body, headers, user }) => {
       try {
-        return await applyMcpPortabilityImport(getDb(), user?.id ?? '', body);
+        return await applyMcpPortabilityImport(
+          getDb(),
+          user?.id ?? '',
+          body,
+          headers[REALTIME_WRITER_ID_HEADER]
+        );
       } catch (error) {
         return handleMcpServerError(error);
       }
@@ -140,23 +167,35 @@ export const mcpServerRoutes = new Elysia()
 
   .put(
     '/mcp/servers/:id',
-    { params: idParams, body: UpdateMcpServerBodySchema },
-    async ({ body, params, user }) => {
+    { params: idParams, body: UpdateMcpServerBodySchema, headers: RevisionedWriteHeadersSchema },
+    async ({ body, headers, params, user }) => {
       try {
-        return await updateMcpServer(getDb(), user?.id ?? '', params.id, body);
+        return await updateMcpServer(getDb(), user?.id ?? '', params.id, body, {
+          expectedRevision: headers['if-match'],
+          writerId: headers[REALTIME_WRITER_ID_HEADER],
+        });
       } catch (error) {
         return handleMcpServerError(error);
       }
     }
   )
 
-  .delete('/mcp/servers/:id', { params: idParams }, async ({ params, user }) => {
-    try {
-      return await removeMcpServer(getDb(), user?.id ?? '', params.id);
-    } catch (error) {
-      return handleMcpServerError(error);
+  .delete(
+    '/mcp/servers/:id',
+    { params: idParams, headers: RevisionedWriteHeadersSchema },
+    async ({ headers, params, user }) => {
+      try {
+        return await removeMcpServer(
+          getDb(),
+          user?.id ?? '',
+          params.id,
+          headers[REALTIME_WRITER_ID_HEADER]
+        );
+      } catch (error) {
+        return handleMcpServerError(error);
+      }
     }
-  })
+  )
 
   .post('/mcp/servers/:id/test', { params: idParams }, async ({ params, user }) => {
     try {

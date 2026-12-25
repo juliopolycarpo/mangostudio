@@ -710,6 +710,14 @@ export const messages = {
       rulePathLabel: 'Caminho',
       rulePathPlaceholder: 'ex. ~/meus-projetos/regras.md',
     },
+    editConflict: {
+      title: 'Isto foi alterado em outro lugar',
+      description:
+        'Outra aba ou programa salvou uma versão mais nova depois que você começou. Suas edições continuam aqui e não foram salvas.',
+      keepMine: 'Manter minhas edições',
+      loadSaved: 'Carregar a versão salva',
+      refused: 'Não foi salvo: uma versão mais nova foi salva em outro lugar.',
+    },
     agents: {
       title: 'Agentes',
       description: 'Configure agentes integrados e agentes em Markdown para fluxos de trabalho.',
