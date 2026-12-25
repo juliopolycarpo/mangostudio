@@ -26,6 +26,7 @@ function areAgentsEqual(a: EditableAgentProfile, b: EditableAgentProfile): boole
     JSON.stringify(a.toolNames) === JSON.stringify(b.toolNames) &&
     JSON.stringify(a.subagentIds) === JSON.stringify(b.subagentIds) &&
     JSON.stringify(a.metadata) === JSON.stringify(b.metadata) &&
+    a.frontmatter === b.frontmatter &&
     a.slug === b.slug
   );
 }
@@ -252,5 +253,6 @@ function createUpsertBody(agent: EditableAgentProfile): AgentProfileUpsertBody {
     toolsEnabled: agent.toolsEnabled,
     subagentIds: agent.subagentIds,
     metadata: agent.metadata,
+    ...(agent.frontmatter !== undefined ? { frontmatter: agent.frontmatter } : {}),
   };
 }

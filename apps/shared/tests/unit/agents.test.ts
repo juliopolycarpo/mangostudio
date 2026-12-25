@@ -8,6 +8,7 @@ import {
   AgentProfileSchema,
   AgentProfileUpsertBodySchema,
   AgentProfileValidationError,
+  assertAgentProfile,
   BUILT_IN_DEFAULT_AGENT,
   BUILT_IN_EXPLORE_AGENT,
   DeleteAgentProfileResponseSchema,
@@ -72,6 +73,7 @@ Use the repository context before answering.
       toolsEnabled: true,
       subagentIds: ['user:reviewer'],
       metadata: {},
+      frontmatter: expect.stringMatching(/^name: Research Agent\n[^]*\n {2}- user:reviewer$/),
     });
     expect(Value.Check(AgentProfileSchema, profile)).toBe(true);
   });
@@ -184,9 +186,11 @@ Stay inside the allowed scope.
       metadata: { color: 'mango', tags: ['a', 'b'], temperature: 0.2 },
     };
 
-    expect(parseAgentMarkdown(serializeAgentMarkdown(profile), { id: 'user:writer' })).toEqual(
-      profile
-    );
+    const { frontmatter, ...fields } = parseAgentMarkdown(serializeAgentMarkdown(profile), {
+      id: 'user:writer',
+    });
+    expect(fields).toEqual(profile);
+    expect(frontmatter).toContain('color: "mango"');
   });
 
   it.each([
@@ -231,6 +235,95 @@ Stay inside the allowed scope.
       metadata: {},
     });
     expect(markdown.split('\n').filter((line) => line.startsWith('toolsEnabled'))).toEqual(lines);
+  });
+
+  describe('saving an agent another program wrote', () => {
+    const ID = { id: 'user:reviewer' } as const;
+    const FILE = `---
+# Used by CI as well.
+name: reviewer
+description: >-
+  Reviews
+  patches.
+tools: Read, Grep  # vendor spelling
+
+hooks:
+  Stop:
+    - command: echo hi
+      name: not the agent
+# A comment inside the entry.
+    - matcher: "*"
+mcpServers: {docs: {command: bunx, args: [a, b]}}
+permissions:
+- allow: x
+quoted: 'single'
+---
+
+Review.
+`;
+
+    it('changes nothing when no field changed', () => {
+      expect(serializeAgentMarkdown(parseAgentMarkdown(FILE, ID))).toBe(FILE);
+    });
+
+    it('changes only the entries of the edited fields', () => {
+      const profile = parseAgentMarkdown(FILE, ID);
+      const saved = serializeAgentMarkdown({
+        ...profile,
+        description: 'Reviews.',
+        model: 'opus',
+        systemPrompt: 'Review well.',
+      });
+
+      expect(saved).toBe(
+        FILE.replace('description: >-\n  Reviews\n  patches.', 'description: "Reviews."')
+          .replace("quoted: 'single'\n", 'quoted: \'single\'\nmodel: "opus"\n')
+          .replace('Review.\n', 'Review well.\n')
+      );
+    });
+
+    it('does not read a nested key as a field of the agent', () => {
+      const profile = parseAgentMarkdown(FILE, ID);
+
+      expect(profile.name).toBe('reviewer');
+      expect(Object.keys(profile.metadata)).toEqual([
+        'hooks',
+        'mcpServers',
+        'permissions',
+        'quoted',
+      ]);
+    });
+
+    it('keeps CRLF line endings', () => {
+      const file = FILE.replaceAll('\n', '\r\n');
+
+      expect(serializeAgentMarkdown(parseAgentMarkdown(file, ID))).toBe(file);
+    });
+
+    it('removes a cleared field, and replaces every spelling of the role', () => {
+      const profile = parseAgentMarkdown(
+        '---\nname: A\nmode: subagent\nmodel: opus\ntoolsEnabled: true\ntools:\n- a\n---\nPrompt',
+        ID
+      );
+      const { model: _model, ...rest } = profile;
+      const saved = serializeAgentMarkdown({
+        ...rest,
+        role: 'both',
+        toolNames: [],
+        toolsEnabled: false,
+      });
+
+      expect(saved).toBe('---\nname: A\nrole: both\n---\n\nPrompt\n');
+    });
+
+    it('refuses a frontmatter whose own text would end it', () => {
+      expect(() =>
+        assertAgentProfile({
+          ...parseAgentMarkdown(FILE, ID),
+          frontmatter: 'name: A\n---\nB',
+        })
+      ).toThrow('must not contain a --- line');
+    });
   });
 
   it('keeps the text of block scalars when a hand-written agent is saved', () => {

@@ -2,6 +2,7 @@ import type { AgentProfileListResponse } from '@mangostudio/shared/agents';
 import {
   AgentMarkdownPreviewBodySchema,
   AgentProfileUpsertBodySchema,
+  AgentProfileValidationError,
   CreateAgentProfileBodySchema,
 } from '@mangostudio/shared/agents';
 import {
@@ -24,6 +25,9 @@ import {
 import { AgentSettingsError } from '../domain/agent-profile';
 
 function handleAgentSettingsError(error: unknown) {
+  if (error instanceof AgentProfileValidationError) {
+    return apiErrorStatus(422, { error: error.message, code: 'VALIDATION' });
+  }
   if (error instanceof AgentSettingsError) {
     return apiErrorStatus(error.status, { error: error.message, code: error.code });
   }
