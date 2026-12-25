@@ -49,10 +49,13 @@ async function readEveryAgentsSkills(page: Page): Promise<void> {
 }
 
 for (const { label, width, height } of VIEWPORTS) {
-  test(`Undo and what it did are in view after a long copy (${label})`, async ({ page }) => {
+  test(`Undo and what it did are in view after a long copy (${label})`, async ({
+    page,
+  }, testInfo) => {
     // A cold scan of every location, like `library.spec.ts`.
     test.setTimeout(90_000);
-    const slugs = writeSkills(label);
+    // A failed attempt leaves its copies behind, and there is nothing left to copy.
+    const slugs = writeSkills(`${label}-${testInfo.retry}`);
     await readEveryAgentsSkills(page);
     await page.setViewportSize({ width, height });
     // The hub keeps a scan for a while, and one from before these skills has none of them.
@@ -73,6 +76,10 @@ for (const { label, width, height } of VIEWPORTS) {
       if (await place.isEnabled()) await place.check();
     }
     await wizard.getByTestId('continue-button').click();
+    // Read the review to its end: the result must open at its own top.
+    await expect(wizard.getByTestId('apply-button')).toBeEnabled({ timeout: 20_000 });
+    await page.mouse.move(width / 2, height / 2);
+    await page.mouse.wheel(0, 10_000);
     await wizard.getByTestId('apply-button').click();
 
     const undo = wizard.getByTestId('undo-button');

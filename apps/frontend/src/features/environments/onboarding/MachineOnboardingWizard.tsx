@@ -65,6 +65,7 @@ export function MachineOnboardingWizard({ onClose }: MachineOnboardingWizardProp
   return (
     <Dialog
       testId="machine-onboarding-wizard"
+      step={step}
       title={labels.title}
       description={formatMessage(labels.progress, {
         step: String(index + 1),

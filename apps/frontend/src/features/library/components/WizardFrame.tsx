@@ -45,6 +45,7 @@ export function WizardFrame({
   return (
     <Dialog
       size="lg"
+      step={stepIndex}
       testId={testId}
       title={title}
       truncateTitle

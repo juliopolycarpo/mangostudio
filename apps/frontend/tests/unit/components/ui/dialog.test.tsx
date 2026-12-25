@@ -247,4 +247,20 @@ describe('Dialog backdrop', () => {
     fireEvent.click(screen.getByTestId('dialog'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('starts each step at its top, and leaves a step that only re-renders where it was', () => {
+    const draw = (step: string, text: string) => (
+      <Dialog title="Copy" step={step} onClose={() => {}}>
+        <p>{text}</p>
+      </Dialog>
+    );
+    const { rerender } = render(draw('review', 'first'));
+    const bodyOf = (text: string) => screen.getByText(text).parentElement as HTMLElement;
+    bodyOf('first').scrollTop = 120;
+
+    rerender(draw('review', 'second'));
+    expect(bodyOf('second').scrollTop).toBe(120);
+    rerender(draw('result', 'third'));
+    expect(bodyOf('third').scrollTop).toBe(0);
+  });
 });
