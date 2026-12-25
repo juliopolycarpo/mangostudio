@@ -181,16 +181,22 @@ pub struct ConnectConfig {
     pub runtime_version: String,
 }
 
+/// Where a hub answers runtimes.
+const HUB_RUNTIME_PATH: &str = "/api/runtime";
+
 /// The WebSocket URL to dial for the hub address an operator gave.
 ///
 /// People copy the address from their browser, so `http` and `https` stand for
 /// the `ws` and `wss` they upgrade to. The WebSocket client itself refuses
 /// them. Encryption never changes: `http` is as plain as `ws`, and an `https`
-/// address is only ever dialled over TLS.
+/// address is only ever dialled over TLS. The browser shows no path for the
+/// hub's home page, so an address without one gets `/api/runtime`; any
+/// other path stays, since a proxy can serve the hub below one.
 ///
 /// # Errors
 ///
-/// Any other scheme, or none, which no redial can fix.
+/// Any other scheme, none, or an address with no host, such as `ws://http://…`.
+/// No redial can fix those.
 ///
 /// # Example
 ///
@@ -198,7 +204,7 @@ pub struct ConnectConfig {
 /// use mangostudio_runtime::transport::connect::hub_websocket_url;
 ///
 /// assert_eq!(
-///     hub_websocket_url("https://hub.example/api/runtime").as_deref(),
+///     hub_websocket_url("https://hub.example/").as_deref(),
 ///     Ok("wss://hub.example/api/runtime")
 /// );
 /// assert!(hub_websocket_url("hub.example/api/runtime").is_err());
@@ -211,14 +217,33 @@ pub fn hub_websocket_url(hub_url: &str) -> Result<String, String> {
             "https" | "wss" => "wss",
             _ => return None,
         };
-        Some(format!("{scheme}://{rest}"))
+        let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+        // `http:` is what a second scheme leaves here.
+        if host.is_empty() || host.ends_with(':') {
+            return None;
+        }
+        let path = if matches!(path, "" | "/") {
+            HUB_RUNTIME_PATH
+        } else {
+            path
+        };
+        Some(format!("{scheme}://{host}{path}"))
     });
     websocket.ok_or_else(|| {
         format!(
-            "expected a hub URL that starts with http://, https://, ws:// or wss://, received \
-             \"{hub_url}\"."
+            "expected a hub URL such as https://hub.example.com or ws://192.168.1.10:3001, \
+             received \"{hub_url}\"."
         )
     })
+}
+
+/// What to check when a dial failed and the address does not end as a hub's
+/// does, as after copying the address of a chat; empty when it does.
+fn path_hint(hub_url: &str) -> String {
+    if hub_url.trim_end_matches('/').ends_with(HUB_RUNTIME_PATH) {
+        return String::new();
+    }
+    format!(". The address of a hub ends in {HUB_RUNTIME_PATH}; this one is {hub_url}.")
 }
 
 /// Dials, serves, and redials until `cancel` fires or the hub refuses in a
@@ -314,7 +339,10 @@ async fn run_one_connection(
                 retry: true,
                 healthy: false,
                 close_code: None,
-                message: format!("Could not reach the hub: {error}"),
+                message: format!(
+                    "Could not reach the hub: {error}{}",
+                    path_hint(&config.hub_url)
+                ),
             };
         }
     };
@@ -487,7 +515,7 @@ mod tests {
 
     use super::{
         FixedJitter, Jitter, RandomJitter, backoff_delay, classify_closure, fatal_closure_message,
-        hub_websocket_url,
+        hub_websocket_url, path_hint,
     };
     use crate::transport::connect::{RECONNECT_BASE_DELAY, RECONNECT_MAX_DELAY};
 
@@ -507,7 +535,8 @@ mod tests {
                 "https://hub.example/x?y=http://z",
                 "wss://hub.example/x?y=http://z",
             ),
-            ("HTTPS://hub.example", "wss://hub.example"),
+            ("HTTPS://hub.example", "wss://hub.example/api/runtime"),
+            ("http://[::1]:4717/", "ws://[::1]:4717/api/runtime"),
             ("ws://192.168.1.10:3001/x", "ws://192.168.1.10:3001/x"),
             (" wss://hub.example/x\n", "wss://hub.example/x"),
         ] {
@@ -521,13 +550,28 @@ mod tests {
 
     #[test]
     fn a_hub_address_no_redial_can_fix_is_refused_by_name() {
-        for given in ["127.0.0.1:4717/api/runtime", "ftp://hub.example", ""] {
+        for given in [
+            "127.0.0.1:4717/api/runtime",
+            "ftp://hub.example",
+            "ws://http://127.0.0.1:4717/api/runtime",
+            "http:///api/runtime",
+            "",
+        ] {
             let error = hub_websocket_url(given).expect_err(given);
             assert!(
                 error.contains(&format!("\"{given}\"")) && error.contains("https://"),
                 "expected the refusal to name {given:?} and the usable schemes | received: {error}"
             );
         }
+    }
+
+    #[test]
+    fn a_failed_dial_names_the_path_only_when_the_address_lacks_it() {
+        assert_eq!(path_hint("wss://hub.example/mango/api/runtime"), "");
+        assert_eq!(
+            path_hint("ws://127.0.0.1:4717/chat/abc"),
+            ". The address of a hub ends in /api/runtime; this one is ws://127.0.0.1:4717/chat/abc."
+        );
     }
 
     #[test]
