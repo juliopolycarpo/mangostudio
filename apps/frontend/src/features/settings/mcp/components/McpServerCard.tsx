@@ -267,7 +267,7 @@ export function McpServerCard({ server, onEdit, onDelete }: McpServerCardProps) 
               </Button>
             }
           >
-            <p>{s.testFailedHint}</p>
+            <p>{server.transport === 'stdio' ? s.testFailedCommandHint : s.testFailedHint}</p>
             <p className="mt-1 break-all font-mono text-xs text-fg-muted">{note.message}</p>
           </Callout>
         )

@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
+import { en, ptBR } from '@mangostudio/shared/i18n';
 import type { McpServer } from '@mangostudio/shared/mcp';
 import userEvent from '@testing-library/user-event';
 
@@ -352,6 +353,41 @@ describe('McpSettingsPage', () => {
     expect(await screen.findByText('Handshake timed out')).toBeInTheDocument();
     expect(screen.queryByText('connect ECONNREFUSED')).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Handshake timed out');
+  });
+
+  it('blames the command, not the address, when a stdio server does not start', async () => {
+    fetchScenario
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [STDIO_SERVER] } })
+      .respondWithJson('POST', '/api/mcp/servers/srv-stdio/test', {
+        body: { ok: false, status: 'error', error: 'No such file or directory (os error 2)' },
+      });
+    render(<McpSettingsPage />);
+
+    await userEvent.click(await screen.findByRole('button', { name: /^test$/i }));
+
+    const note = await screen.findByRole('status');
+    expect(note).toHaveTextContent(en.settings.mcp.testFailedCommandHint);
+    expect(note).not.toHaveTextContent(en.settings.mcp.testFailedHint);
+  });
+
+  // The whole text is one program name, so an example with an argument cannot start.
+  it.each([en, ptBR])(
+    'suggests a command with no arguments, and says where they go',
+    ({ settings }) => {
+      const [, ...command] = settings.mcp.commandPlaceholder.split(' ');
+      expect(command).toEqual(['bunx']);
+      expect(settings.mcp.argPlaceholder).toContain('@modelcontextprotocol/server-everything');
+    }
+  );
+
+  it('describes the command field to a screen reader', async () => {
+    fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
+    render(<McpSettingsPage />);
+    await userEvent.click(await screen.findByRole('button', { name: en.settings.mcp.addServer }));
+
+    expect(
+      screen.getByRole('textbox', { name: en.settings.mcp.commandLabel })
+    ).toHaveAccessibleDescription(en.settings.mcp.commandHint);
   });
 
   it('deletes a server after confirmation', async () => {

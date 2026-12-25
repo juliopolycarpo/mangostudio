@@ -60,7 +60,7 @@ Servers are stored in the database and managed through the API
 | `slug`          | both       | Per-user unique id, `^[a-z0-9]+(?:-[a-z0-9]+)*$` (≤ 64 chars). Becomes the tool namespace. |
 | `transport`     | both       | `stdio` or `http`.                                                                         |
 | `environmentId` | both       | Environment whose runtime hosts the session; defaults to `local`.                          |
-| `command`       | stdio      | Executable to spawn.                                                                       |
+| `command`       | stdio      | Executable to spawn: the program alone, never split into arguments.                        |
 | `args`          | stdio      | Argument vector.                                                                           |
 | `env`           | stdio      | **Non-secret** child environment variables.                                                |
 | `secretEnv`     | stdio      | Secret child environment values — write-only, stored in the secret store.                  |

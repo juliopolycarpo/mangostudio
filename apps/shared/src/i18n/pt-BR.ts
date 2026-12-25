@@ -1231,9 +1231,10 @@ export const messages = {
       slugHint:
         'Letras minúsculas, números e hífens. Prefixa os nomes das ferramentas deste servidor.',
       commandLabel: 'Comando',
-      commandPlaceholder: 'ex. bunx @modelcontextprotocol/server-everything',
+      commandPlaceholder: 'ex. bunx',
+      commandHint: 'Só o programa. Adicione cada argumento dele abaixo, um por campo.',
       argsLabel: 'Argumentos',
-      argPlaceholder: 'ex. --verbose',
+      argPlaceholder: 'ex. @modelcontextprotocol/server-everything',
       envLabel: 'Variáveis de ambiente',
       envHint: 'Os valores são armazenados como texto simples. Não coloque segredos aqui.',
       secretEnvLabel: 'Variáveis de ambiente secretas',
@@ -1279,6 +1280,8 @@ export const messages = {
       testFailed: 'Falha na conexão',
       testFailedTitle: 'Não foi possível conectar a “{name}”',
       testFailedHint: 'Confira o endereço e as credenciais e teste de novo.',
+      testFailedCommandHint:
+        'Confira o comando, os argumentos e as variáveis e teste de novo. O comando é só o programa: cada argumento tem o seu campo.',
       moreActions: 'Mais ações para {name}',
       showTools: 'Mostrar ferramentas',
       hideTools: 'Ocultar ferramentas',
