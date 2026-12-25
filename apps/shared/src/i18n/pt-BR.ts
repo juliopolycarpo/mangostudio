@@ -943,7 +943,7 @@ export const messages = {
         configFile: 'config.toml',
         configFileDesc: '~/.mango/config.toml',
         envFile: 'Arquivo .env',
-        envFileDesc: '.env na raiz do app',
+        envFileDesc: '~/.mango/.env',
         none: 'Sem chave salva',
       },
       cancelButton: 'Cancelar',
@@ -3479,9 +3479,9 @@ export const messages = {
             'O próprio MangoStudio roda em Bun. Opcional aqui, a menos que um dos seus agentes também precise dele.',
         },
         agent: {
-          label: 'Uma CLI de agente, autenticada',
+          label: 'Um modelo ou uma CLI de agente',
           explanation:
-            'Pelo menos uma CLI de agente precisa estar instalada e autenticada antes de você conversar.',
+            'Um dos dois basta para conversar: uma chave de modelo, adicionada em Configurações → Conectores, ou uma CLI de agente instalada e autenticada.',
         },
         hubService: {
           label: 'MangoStudio rodando como serviço',
@@ -4841,7 +4841,7 @@ export const messages = {
       probeFailed:
         'N\u00e3o foi poss\u00edvel perguntar a esta m\u00e1quina quais CLIs de agente ela tem. Isso n\u00e3o \u00e9 o mesmo que n\u00e3o ter nenhuma \u2014 tente de novo, ou pule este passo e escolha depois.',
       noModels:
-        'Nenhum provider de modelo está configurado, então o MangoStudio não consegue responder sozinho. Adicione uma chave em Configura\u00e7\u00f5es \u2192 Providers depois da configura\u00e7\u00e3o, ou escolha uma CLI de agente abaixo.',
+        'Nenhum provider de modelo está configurado, então o MangoStudio não consegue responder sozinho. Adicione uma chave em Configura\u00e7\u00f5es \u2192 Conectores depois da configura\u00e7\u00e3o, ou escolha uma CLI de agente abaixo.',
       signedIn: 'Conectado',
       signedOut: 'Não conectado',
       signInUnknown: 'Estado de login desconhecido',

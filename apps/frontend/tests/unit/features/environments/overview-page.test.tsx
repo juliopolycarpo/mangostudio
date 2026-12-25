@@ -26,7 +26,7 @@ import {
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { fullCoverage, instance, resource, TARGETS } from '../library/fixtures';
-import { agentCliStatus, installation, runtimeStatus } from './fixtures';
+import { agentCliStatus, installation, mangostudioStatus, runtimeStatus } from './fixtures';
 
 const scenario = installFetchScenario();
 
@@ -206,6 +206,27 @@ describe('OverviewPage', () => {
     expect(
       checklist.compareDocumentPosition(environments) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
+  });
+
+  it.each([
+    ['done', ['gpt-6'], 'a model key and no agent CLI'],
+    ['todo', [], 'neither a model nor an agent CLI'],
+  ] as const)('reads the "who answers" row as %s with %j (%s)', async (status, models, _name) => {
+    installOverviewScenario();
+    scenario
+      .respondWithJson('GET', '/api/environments/agents', { body: [mangostudioStatus()] })
+      .respondWithJson('GET', '/api/settings/models', {
+        body: { textModels: models.map((modelId) => ({ modelId })) },
+      });
+
+    await renderWithRouter(<OverviewPage />);
+
+    await waitFor(() => {
+      const row = screen
+        .getAllByTestId('setup-row')
+        .find((candidate) => candidate.getAttribute('data-setup-row') === 'agent');
+      expect(row).toHaveAttribute('data-setup-status', status);
+    });
   });
 
   it('surfaces execution targets alongside the diagnostic summaries', async () => {

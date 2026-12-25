@@ -19,6 +19,7 @@ import {
   installation,
   installRecipe,
   machineStatus,
+  mangostudioStatus,
   runtimeStatus,
 } from './fixtures';
 
@@ -46,9 +47,10 @@ function rowFor(
   runtimes: RuntimeStatus[] = [],
   agents: AgentCliStatus[] = [],
   recipes: InstallRecipePreview[] = [],
-  machine: MachineStatus | undefined = undefined
+  machine: MachineStatus | undefined = undefined,
+  hasModel: boolean | undefined = false
 ) {
-  const row = buildSetupRows(en, runtimes, agents, recipes, machine).find(
+  const row = buildSetupRows(en, runtimes, agents, recipes, machine, hasModel).find(
     (entry) => entry.id === id
   );
   if (!row) throw new Error(`expected a "${id}" row`);
@@ -290,6 +292,36 @@ describe('buildSetupRows — agent', () => {
   });
 });
 
+describe('buildSetupRows — agent, answered by a model', () => {
+  const agentStatus = (agents: AgentCliStatus[] | undefined, hasModel: boolean | undefined) =>
+    buildSetupRows(en, [], agents, [], undefined, hasModel).find((row) => row.id === 'agent')
+      ?.status;
+
+  it('does not count MangoStudio itself as an agent CLI', () => {
+    const row = rowFor('agent', [], [mangostudioStatus()]);
+
+    expect(
+      row.status,
+      `(setup checklist agent row, only MangoStudio listed, no model): expected status: todo | received: ${row.status}`
+    ).toBe('todo');
+  });
+
+  it('is done with a model and no agent CLI, because a key is enough to chat', () => {
+    expect(agentStatus([mangostudioStatus()], true)).toBe('done');
+  });
+
+  it('is done as soon as one source says so, and unknown until both say no', () => {
+    const signedIn = agentCliStatus({
+      effective: installation({ path: '/usr/local/bin/claude', version: '2.1.220' }),
+      authenticated: true,
+    });
+    expect(agentStatus(undefined, true)).toBe('done');
+    expect(agentStatus([signedIn], undefined)).toBe('done');
+    expect(agentStatus(undefined, false)).toBe('unknown');
+    expect(agentStatus([mangostudioStatus()], undefined)).toBe('unknown');
+  });
+});
+
 describe('buildSetupRows — hub-service', () => {
   it('is done when the service is installed and running', () => {
     const machine = machineStatus({
@@ -326,9 +358,14 @@ describe('buildSetupRows — a check without an answer', () => {
   for (const id of ['git', 'node', 'bun', 'agent', 'hub-service'] as const) {
     // "To do" here would offer to install a tool the machine may already have.
     it(`reports ${id} as unknown and offers no remedy`, () => {
-      const row = buildSetupRows(en, undefined, undefined, [NVM_NODE_INSTALL], undefined).find(
-        (candidate) => candidate.id === id
-      );
+      const row = buildSetupRows(
+        en,
+        undefined,
+        undefined,
+        [NVM_NODE_INSTALL],
+        undefined,
+        undefined
+      ).find((candidate) => candidate.id === id);
       expect(row).toMatchObject({ status: 'unknown', remedy: { kind: 'none' } });
     });
   }

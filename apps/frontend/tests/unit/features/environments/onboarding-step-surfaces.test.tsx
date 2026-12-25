@@ -17,6 +17,7 @@ import { PermissionsStep } from '../../../../src/features/environments/onboardin
 import { ToolsStep } from '../../../../src/features/environments/onboarding/ToolsStep';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { mangostudioStatus } from './fixtures';
 
 const scenario = installFetchScenario();
 const labels = en.environments.onboarding;
@@ -161,6 +162,15 @@ describe('ToolsStep', () => {
   });
 
   it('says nothing was found rather than implying nothing is there', async () => {
+    render(<ToolsStep environment={PAIRED} onContinue={() => undefined} />);
+
+    expect(await screen.findByText(labels.toolsNone)).toBeInTheDocument();
+  });
+
+  it('does not count MangoStudio itself as something found there', async () => {
+    scenario.respondWithJson('GET', '/api/environments/agents?environmentId=vps', {
+      body: [mangostudioStatus()],
+    });
     render(<ToolsStep environment={PAIRED} onContinue={() => undefined} />);
 
     expect(await screen.findByText(labels.toolsNone)).toBeInTheDocument();

@@ -72,6 +72,7 @@ function setupChecklist(installed: boolean): ReactElement {
       ]}
       recipes={RECIPES}
       machine={undefined}
+      hasModel={false}
     />
   );
 }
