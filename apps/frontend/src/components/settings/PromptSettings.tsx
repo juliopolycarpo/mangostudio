@@ -61,6 +61,7 @@ export function PromptSettings({
   const ruleLabels = {
     enabledLabel: s.enabledLabel,
     injectionRoleLabel: s.injectionRoleLabel,
+    injectionRoleHint: s.injectionRoleHint,
     injectionRoleSystem: s.injectionRoleSystem,
     injectionRoleUser: s.injectionRoleUser,
     frequencyLabel: s.frequencyLabel,

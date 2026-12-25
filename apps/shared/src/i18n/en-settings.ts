@@ -113,6 +113,7 @@ export const messages: FeatureMessages<'settings'> = {
         'e.g. Always generate images in a cinematic style with dramatic lighting…',
       enabledLabel: 'Enabled',
       injectionRoleLabel: 'Injection role',
+      injectionRoleHint: 'A system prompt rule is sent with every message.',
       injectionRoleSystem: 'Send as system prompt',
       injectionRoleUser: 'Send as user prompt',
       frequencyLabel: 'Frequency',

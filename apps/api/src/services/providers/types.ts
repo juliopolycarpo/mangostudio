@@ -98,7 +98,7 @@ export interface AgentTurnRequest {
   systemPrompt?: string;
   /**
    * Stable subset of `systemPrompt` used for the continuation-envelope hash.
-   * Excludes the sections that differ between turns (first-turn rule files and
+   * Excludes the sections that differ between turns (the Create images hint and
    * the chat todo list), which would otherwise degrade stateful continuation to
    * replay.
    */

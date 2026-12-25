@@ -127,13 +127,14 @@ describe('rule files on text turns', () => {
     expect(request.prompt).toBe('One');
   });
 
-  it('sends a first-turn system rule once and keeps the cursor on the second turn', async () => {
+  // The setting keeps `first-turn`: a system prompt is not in the history.
+  it('sends a first-turn system rule on both turns and keeps the cursor', async () => {
     const settings = settingsWith({ sendFrequency: 'first-turn' });
     const first = await runTurn('One', settings);
     const second = await runTurn('Two', settings);
 
     expect(first.request.systemPrompt).toContain(RULE_TEXT);
-    expect(second.request.systemPrompt ?? '').not.toContain(RULE_TEXT);
+    expect(second.request.systemPrompt).toContain(RULE_TEXT);
     expect(cursorOf(second.request)).toBe('resp_1');
     expect(second.events.filter((event) => event.type === 'fallback_notice')).toEqual([]);
   });
@@ -181,6 +182,28 @@ describe('rule files on text turns', () => {
     expect(second.request.prompt?.endsWith('\n\nTwo')).toBe(true);
     expect(second.request.history[0]?.text).toBe('One');
     expect(cursorOf(second.request)).toBe('resp_1');
+  });
+
+  it('sends a first-turn user rule again once a compaction dropped it from the history', async () => {
+    const settings = settingsWith({ injectionRole: 'user', sendFrequency: 'first-turn' });
+    await runTurn('One', settings);
+    await getDb()
+      .insertInto('messages')
+      .values({
+        id: `summary-${chatId}`,
+        chatId,
+        role: 'ai',
+        text: 'Summary',
+        timestamp: Date.now(),
+        isGenerating: 0,
+        interactionMode: 'chat',
+        parts: JSON.stringify([{ type: 'system_event', event: 'chat_compacted' }]),
+      })
+      .execute();
+    await Bun.sleep(2);
+    const second = await runTurn('Two', settings);
+
+    expect(second.request.prompt).toContain(RULE_TEXT);
   });
 
   it('keeps showing only what the user typed', async () => {
