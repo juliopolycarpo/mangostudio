@@ -215,14 +215,22 @@ export function McpServerForm({
         <>
           <Callout tone="warning">{s.stdioTrustWarning}</Callout>
 
-          <Input
-            id="mcp-server-command"
+          {/* Not split into arguments here: whether a text with a space is a command
+              line or the path of one program is known only on the server's machine. */}
+          <SettingsField
             label={s.commandLabel}
-            value={state.command}
-            onChange={(e) => patch({ command: e.target.value })}
-            placeholder={s.commandPlaceholder}
-            error={errors.command}
-          />
+            htmlFor="mcp-server-command"
+            hint={<span id="mcp-server-command-hint">{s.commandHint}</span>}
+          >
+            <Input
+              id="mcp-server-command"
+              value={state.command}
+              onChange={(e) => patch({ command: e.target.value })}
+              placeholder={s.commandPlaceholder}
+              aria-describedby="mcp-server-command-hint"
+              error={errors.command}
+            />
+          </SettingsField>
 
           <EntryList
             label={s.argsLabel}
