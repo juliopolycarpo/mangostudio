@@ -190,12 +190,20 @@ export type RuntimeGlobParams = Static<typeof RuntimeGlobParamsSchema>;
  */
 const RuntimeSkippedNodeModulesSchema = Type.Optional(Type.Number());
 
+/**
+ * How many entries a search left out for another reason: hidden files and folders the pattern would
+ * match (`.git` is not counted), and, in a grep, files that are too large, binary or unreadable.
+ * Absent when there were none, and from a runtime older than the counts.
+ */
+const RuntimeSkippedCountSchema = Type.Optional(Type.Number());
+
 export const RuntimeGlobResultSchema = Type.Object({
   pattern: Type.String(),
   cwd: Type.String(),
   matches: ReadonlyArraySchema(Type.String()),
   truncated: Type.Boolean(),
   skippedNodeModules: RuntimeSkippedNodeModulesSchema,
+  skippedHidden: RuntimeSkippedCountSchema,
 });
 export type RuntimeGlobResult = Static<typeof RuntimeGlobResultSchema>;
 
@@ -225,6 +233,10 @@ export const RuntimeGrepResultSchema = Type.Object({
   filesScanned: Type.Number(),
   truncated: Type.Boolean(),
   skippedNodeModules: RuntimeSkippedNodeModulesSchema,
+  skippedHidden: RuntimeSkippedCountSchema,
+  skippedLargeFiles: RuntimeSkippedCountSchema,
+  skippedBinaryFiles: RuntimeSkippedCountSchema,
+  skippedUnreadableFiles: RuntimeSkippedCountSchema,
 });
 export type RuntimeGrepResult = Static<typeof RuntimeGrepResultSchema>;
 

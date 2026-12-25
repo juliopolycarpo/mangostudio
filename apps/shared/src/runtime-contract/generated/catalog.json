@@ -1349,6 +1349,9 @@
           },
           "skippedNodeModules": {
             "type": "number"
+          },
+          "skippedHidden": {
+            "type": "number"
           }
         }
       },
@@ -1472,6 +1475,18 @@
             "type": "boolean"
           },
           "skippedNodeModules": {
+            "type": "number"
+          },
+          "skippedHidden": {
+            "type": "number"
+          },
+          "skippedLargeFiles": {
+            "type": "number"
+          },
+          "skippedBinaryFiles": {
+            "type": "number"
+          },
+          "skippedUnreadableFiles": {
             "type": "number"
           }
         }

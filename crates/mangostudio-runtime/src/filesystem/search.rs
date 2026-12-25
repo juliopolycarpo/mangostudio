@@ -23,6 +23,7 @@ use super::capability::{
 use super::grep_prefilter::LinePrefilter;
 use super::io::{check_cancel, detail_flag, io_error, path_error, read};
 use super::policy::{CompiledPolicy, PathPolicy, absolute};
+use super::text::clip_line;
 use crate::result_value::object;
 use crate::workspace::lexically_normalize;
 
@@ -33,6 +34,13 @@ const GREP_FILE_BUDGET: Duration = Duration::from_secs(2);
 /// The folder JavaScript package managers install into. It usually holds far more
 /// files than the project itself, and they would use up the result limit.
 const DEPENDENCY_DIRECTORY: &str = "node_modules";
+/// The size up to which a file named directly in `path` is searched when
+/// `max_file_size_bytes` is lower. That limit keeps a walk over many files short;
+/// one file is bounded by [`GREP_FILE_BUDGET`].
+const NAMED_FILE_MAX_BYTES: usize = 10_000_000;
+/// Git's own data. Nearly every project has it, so a count of hidden entries that
+/// includes it would say nothing.
+const GIT_DIRECTORY: &str = ".git";
 const QUICKJS_RUNTIME_BYTES: usize = 4 * 1024 * 1024;
 const QUICKJS_INPUT_MULTIPLIER: usize = 8;
 
@@ -93,6 +101,7 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
     let mut matches = Vec::with_capacity(params.max_results.min(5_000));
     let mut truncated = false;
     let mut candidates = 0;
+    let mut hidden = 0usize;
 
     let incomplete = walk(
         &search.root,
@@ -128,14 +137,18 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
             } else {
                 WalkControl::Continue
             };
-            if !matcher.is_match(&relative_text)
-                || (!params.include_dotfiles && !dots().path)
-                || (params.pattern.ends_with('/') && !is_directory)
-                || (is_directory
+            let matched = matcher.is_match(&relative_text)
+                && !(params.pattern.ends_with('/') && !is_directory)
+                && !(is_directory
                     && params.pattern.ends_with("/**")
-                    && relative_text == params.pattern.trim_end_matches("/**"))
-                || !allowed
+                    && relative_text == params.pattern.trim_end_matches("/**"));
+            if allowed
+                && !params.include_dotfiles
+                && dot_rule.hides(&relative_text, is_directory, matched)
             {
+                hidden += 1;
+            }
+            if !matched || (!params.include_dotfiles && !dots().path) || !allowed {
                 return Ok(next);
             }
             if matches.len() >= params.max_results {
@@ -171,12 +184,19 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
         ),
         ("truncated", Value::Bool(truncated || incomplete)),
     ]);
-    report_skipped_dependencies(&mut result, dependencies.skipped);
+    report_count(&mut result, "skippedNodeModules", dependencies.skipped);
+    report_count(&mut result, "skippedHidden", hidden);
     Ok(result)
 }
 
 /// Searches regular, non-binary files with an interruptible ECMAScript RegExp.
-pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Value, RemoteError> {
+///
+/// A folder search counts the files it leaves out by reason. A file named
+/// directly that cannot be searched is an error with the reason.
+pub(super) fn grep(
+    mut params: GrepParams,
+    cancel: &CancellationToken,
+) -> Result<Value, RemoteError> {
     check_cancel(cancel)?;
     let policy = params.path_policy.compile()?;
     policy.check(&params.resolved_path)?;
@@ -207,31 +227,36 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
         }
     };
     let mut matches = Vec::with_capacity(params.max_results.min(5_000));
-    let mut files_scanned = 0usize;
+    let mut files = FileCounts::default();
+    let mut hidden = 0usize;
     let mut skipped_dependencies = 0usize;
     let mut truncated = false;
 
-    if let Some(file) = restricted_file {
-        files_scanned = 1;
-        truncated = scan_opened_file(
-            file,
-            &params.resolved_path.to_string_lossy(),
-            &params,
-            &mut matcher,
-            cancel,
-            &mut matches,
-        )?;
-    } else if metadata.as_ref().is_some_and(fs::Metadata::is_file) {
-        files_scanned = 1;
-        truncated = scan_file(
-            &params.resolved_path,
-            &params.resolved_path.to_string_lossy(),
-            &params,
-            &policy,
-            &mut matcher,
-            cancel,
-            &mut matches,
-        )?;
+    if restricted_file.is_some() || metadata.as_ref().is_some_and(fs::Metadata::is_file) {
+        params.max_file_size_bytes = params.max_file_size_bytes.max(NAMED_FILE_MAX_BYTES);
+        let display = params.resolved_path.to_string_lossy();
+        let scan = match restricted_file {
+            Some(file) => {
+                scan_opened_file(file, &display, &params, &mut matcher, cancel, &mut matches)?
+            }
+            None => scan_file(
+                &params.resolved_path,
+                &display,
+                &params,
+                &policy,
+                &mut matcher,
+                cancel,
+                &mut matches,
+            )?,
+        };
+        if let Scan::Skipped(reason) = &scan {
+            return Err(path_error(format!(
+                "Cannot search \"{}\": {}.",
+                params.input_path,
+                reason.describe(params.max_file_size_bytes)
+            )));
+        }
+        truncated = files.count(&scan);
     } else if restricted_directory.is_some() || metadata.as_ref().is_some_and(fs::Metadata::is_dir)
     {
         let filter = params
@@ -243,7 +268,15 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
         let search = search_root(filter, &params.resolved_path);
         policy.check(&search.root)?;
         let file_matcher = compile_glob(filter, &params.resolved_path)?;
-        let dot_rule = DotRule::new(filter);
+        // `*.ts` filters names, as in other search tools. Matched as a path, it
+        // would find the files directly in the folder only.
+        let positive = filter.trim_start_matches('!');
+        let by_name = !positive.contains(std::path::is_separator);
+        let dot_rule = if by_name {
+            DotRule::new(&format!("**/{positive}"))
+        } else {
+            DotRule::new(filter)
+        };
         let mut dependencies = DependencyRule::new(filter, &search.root);
         let mut candidates = 0usize;
         let opened_root = (search.root == params.resolved_path)
@@ -275,6 +308,18 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
                 };
                 let relative_text = slash_path(&match_path);
                 let dots = || dot_rule.check(&relative_text);
+                let matched = !is_directory
+                    && file_matcher.is_match(if by_name {
+                        relative_text.rsplit('/').next().unwrap_or(&relative_text)
+                    } else {
+                        &relative_text
+                    });
+                if allowed
+                    && !params.include_dotfiles
+                    && dot_rule.hides(&relative_text, is_directory, matched)
+                {
+                    hidden += 1;
+                }
                 if is_directory {
                     let skip = (!params.include_dotfiles && !dots().below)
                         || (allowed && dependencies.skips(relative));
@@ -284,25 +329,21 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
                         WalkControl::Continue
                     });
                 }
-                if !file_matcher.is_match(&relative_text)
-                    || (!params.include_dotfiles && !dots().path)
-                    || !allowed
-                {
+                if !matched || (!params.include_dotfiles && !dots().path) || !allowed {
                     return Ok(WalkControl::Continue);
                 }
-                files_scanned += 1;
-                let incomplete = if let Some(entry) = entry {
-                    let Some(file) = open_candidate_file(&policy, absolute, entry)? else {
-                        return Ok(WalkControl::Continue);
-                    };
-                    scan_opened_file(
-                        file,
-                        &search.display_path(&match_path),
-                        &params,
-                        &mut matcher,
-                        cancel,
-                        &mut matches,
-                    )?
+                let scan = if let Some(entry) = entry {
+                    match open_candidate_file(&policy, absolute, entry)? {
+                        Ok(file) => scan_opened_file(
+                            file,
+                            &search.display_path(&match_path),
+                            &params,
+                            &mut matcher,
+                            cancel,
+                            &mut matches,
+                        )?,
+                        Err(error) => Scan::failed(&error),
+                    }
                 } else {
                     scan_file(
                         absolute,
@@ -314,9 +355,7 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
                         &mut matches,
                     )?
                 };
-                if incomplete {
-                    truncated = true;
-                }
+                truncated |= files.count(&scan);
                 if matches.len() >= params.max_results {
                     truncated = true;
                     return Ok(WalkControl::Stop);
@@ -346,10 +385,14 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
         ("pattern", Value::from(params.pattern)),
         ("path", Value::from(params.input_path)),
         ("matches", Value::Array(matches)),
-        ("filesScanned", json!(files_scanned)),
+        ("filesScanned", json!(files.scanned)),
         ("truncated", Value::Bool(truncated)),
     ]);
-    report_skipped_dependencies(&mut result, skipped_dependencies);
+    report_count(&mut result, "skippedNodeModules", skipped_dependencies);
+    report_count(&mut result, "skippedHidden", hidden);
+    report_count(&mut result, "skippedLargeFiles", files.large);
+    report_count(&mut result, "skippedBinaryFiles", files.binary);
+    report_count(&mut result, "skippedUnreadableFiles", files.unreadable);
     Ok(result)
 }
 
@@ -542,33 +585,101 @@ fn match_allowance(params: &GrepParams, collected: usize) -> usize {
         .min(params.max_results.saturating_sub(collected))
 }
 
-/// Shared prologue of a file scan: the byte length worth reading, or `None`
-/// when the file is skipped.
+/// What became of one file of a search.
+#[derive(Debug, PartialEq)]
+enum Scan {
+    Complete,
+    /// Matches were left out, or the file used up [`GREP_FILE_BUDGET`].
+    Incomplete,
+    /// There was no file to search: it is gone, it is not a regular file, or no
+    /// match allowance is left.
+    Nothing,
+    Skipped(SkipReason),
+}
+
+impl Scan {
+    /// The outcome of a file that could not be opened or read.
+    fn failed(error: &std::io::Error) -> Self {
+        match error.kind() {
+            std::io::ErrorKind::NotFound => Self::Nothing,
+            _ => Self::Skipped(SkipReason::Unreadable(error.to_string())),
+        }
+    }
+}
+
+/// Why a file was not searched.
+#[derive(Debug, PartialEq)]
+enum SkipReason {
+    Large(u64),
+    Binary,
+    Unreadable(String),
+}
+
+impl SkipReason {
+    fn describe(&self, limit: usize) -> String {
+        match self {
+            Self::Large(size) => format!("it has {size} bytes and the limit is {limit} bytes"),
+            Self::Binary => "it is a binary file".to_owned(),
+            Self::Unreadable(error) => error.clone(),
+        }
+    }
+}
+
+/// The files of one grep: those searched, and those left out by reason.
+#[derive(Default)]
+struct FileCounts {
+    scanned: usize,
+    large: usize,
+    binary: usize,
+    unreadable: usize,
+}
+
+impl FileCounts {
+    /// Adds one file. Returns whether it makes the answer incomplete.
+    fn count(&mut self, scan: &Scan) -> bool {
+        match scan {
+            Scan::Complete | Scan::Incomplete => self.scanned += 1,
+            Scan::Nothing => {}
+            Scan::Skipped(SkipReason::Large(_)) => self.large += 1,
+            Scan::Skipped(SkipReason::Binary) => self.binary += 1,
+            Scan::Skipped(SkipReason::Unreadable(_)) => self.unreadable += 1,
+        }
+        *scan == Scan::Incomplete
+    }
+}
+
+/// Shared prologue of a file scan: the byte length worth reading, or the outcome
+/// of a file that is not read.
 ///
-/// A file is skipped when no match allowance is left, when its metadata cannot
-/// be read, or when it is not a regular, non-empty file within
-/// `max_file_size_bytes`. The metadata is taken lazily so an exhausted
-/// allowance costs no syscall.
+/// The metadata is taken lazily so an exhausted allowance costs no syscall.
 ///
 /// # Example
 ///
 /// ```ignore
-/// let Some(len) = scannable_len(params, matches.len(), || fs::metadata(path)) else {
-///     return Ok(false);
+/// let len = match scannable_len(params, matches.len(), || fs::metadata(path)) {
+///     Ok(len) => len,
+///     Err(scan) => return Ok(scan),
 /// };
 /// ```
 fn scannable_len(
     params: &GrepParams,
     collected: usize,
     metadata: impl FnOnce() -> std::io::Result<fs::Metadata>,
-) -> Option<usize> {
+) -> Result<usize, Scan> {
     if match_allowance(params, collected) == 0 {
-        return None;
+        return Err(Scan::Nothing);
     }
-    let metadata = metadata().ok()?;
-    let len = metadata.len();
-    (metadata.is_file() && len > 0 && len <= params.max_file_size_bytes as u64)
-        .then_some(len as usize)
+    let metadata = metadata().map_err(|error| Scan::failed(&error))?;
+    if !metadata.is_file() {
+        return Err(Scan::Nothing);
+    }
+    match metadata.len() {
+        0 => Err(Scan::Complete),
+        len if len > params.max_file_size_bytes as u64 => {
+            Err(Scan::Skipped(SkipReason::Large(len)))
+        }
+        len => Ok(len as usize),
+    }
 }
 
 fn scan_file(
@@ -579,20 +690,21 @@ fn scan_file(
     matcher: &mut GrepMatcher,
     cancel: &CancellationToken,
     matches: &mut Vec<Value>,
-) -> Result<bool, RemoteError> {
-    let Some(len) = scannable_len(params, matches.len(), || fs::metadata(absolute)) else {
-        return Ok(false);
+) -> Result<Scan, RemoteError> {
+    let len = match scannable_len(params, matches.len(), || fs::metadata(absolute)) {
+        Ok(len) => len,
+        Err(scan) => return Ok(scan),
     };
     let observed = match read(policy, absolute, len, cancel) {
         Ok(observed) => observed,
         // The file may disappear or become unreadable after metadata checked it.
-        // Bun's scanner treats that as an empty completed scan, not a failed grep.
-        Err(_) => {
+        // One file must not fail a search over many.
+        Err(error) => {
             check_cancel(cancel)?;
-            return Ok(false);
+            return Ok(Scan::Skipped(SkipReason::Unreadable(error.message)));
         }
     };
-    scan_bytes(observed.bytes, display, params, matcher, cancel, matches)
+    scan_text(observed.bytes, display, params, matcher, cancel, matches)
 }
 
 /// Scans a file that was opened relative to a verified directory capability.
@@ -606,9 +718,10 @@ fn scan_opened_file(
     matcher: &mut GrepMatcher,
     cancel: &CancellationToken,
     matches: &mut Vec<Value>,
-) -> Result<bool, RemoteError> {
-    let Some(len) = scannable_len(params, matches.len(), || file.metadata()) else {
-        return Ok(false);
+) -> Result<Scan, RemoteError> {
+    let len = match scannable_len(params, matches.len(), || file.metadata()) {
+        Ok(len) => len,
+        Err(scan) => return Ok(scan),
     };
     let mut bytes = Vec::with_capacity(len);
     let mut chunk = [0; 64 * 1024];
@@ -621,9 +734,7 @@ fn scan_opened_file(
         }
         let count = match file.read(&mut chunk[..remaining]) {
             Ok(count) => count,
-            // A candidate can be removed or become unreadable after it was
-            // enumerated. Bun treats that as an empty completed scan.
-            Err(_) => return Ok(false),
+            Err(error) => return Ok(Scan::failed(&error)),
         };
         if count == 0 {
             break;
@@ -631,11 +742,32 @@ fn scan_opened_file(
         bytes.extend_from_slice(&chunk[..count]);
     }
     if bytes.len() > params.max_file_size_bytes {
-        return Ok(false);
+        return Ok(Scan::Skipped(SkipReason::Large(bytes.len() as u64)));
     }
-    scan_bytes(bytes, display, params, matcher, cancel, matches)
+    scan_text(bytes, display, params, matcher, cancel, matches)
 }
 
+/// Scans the content of a file unless it is binary.
+fn scan_text(
+    bytes: Vec<u8>,
+    display: &str,
+    params: &GrepParams,
+    matcher: &mut GrepMatcher,
+    cancel: &CancellationToken,
+    matches: &mut Vec<Value>,
+) -> Result<Scan, RemoteError> {
+    if super::text::looks_binary(&bytes) {
+        return Ok(Scan::Skipped(SkipReason::Binary));
+    }
+    let incomplete = scan_bytes(bytes, display, params, matcher, cancel, matches)?;
+    Ok(if incomplete {
+        Scan::Incomplete
+    } else {
+        Scan::Complete
+    })
+}
+
+/// Adds the matching lines of a text. Returns whether some were left out.
 fn scan_bytes(
     bytes: Vec<u8>,
     display: &str,
@@ -644,9 +776,6 @@ fn scan_bytes(
     cancel: &CancellationToken,
     matches: &mut Vec<Value>,
 ) -> Result<bool, RemoteError> {
-    if super::text::looks_binary(&bytes) {
-        return Ok(false);
-    }
     let content = String::from_utf8_lossy(&bytes);
     let prefilter = matcher.prefilter.clone();
     let regex = matcher.for_file(bytes.len())?;
@@ -667,7 +796,8 @@ fn scan_bytes(
         check_cancel(cancel)?;
         match regex.is_match(line)? {
             JsMatch::Matched if matches.len() < params.max_results && file_matches < allowance => {
-                matches.push(json!({ "file": display, "line": index + 1, "text": line }));
+                matches
+                    .push(json!({ "file": display, "line": index + 1, "text": clip_line(line) }));
                 file_matches += 1;
             }
             JsMatch::Matched => {
@@ -1238,7 +1368,7 @@ fn open_candidate_file(
     policy: &CompiledPolicy,
     path: &Path,
     entry: &cap_std::fs::DirEntry,
-) -> Result<Option<fs::File>, RemoteError> {
+) -> Result<std::io::Result<fs::File>, RemoteError> {
     let mut options = cap_std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -1249,11 +1379,10 @@ fn open_candidate_file(
     }
     let file = match entry.open_with(&options) {
         Ok(file) => file,
-        // The file may disappear or become unreadable after it was
-        // enumerated. Bun treats that as an empty completed scan.
-        Err(_) => return Ok(None),
+        // One file must not fail a search over many.
+        Err(error) => return Ok(Err(error)),
     };
-    verify_opened_file(policy, path, file).map(Some)
+    verify_opened_file(policy, path, file).map(Ok)
 }
 
 fn slash_path(path: &Path) -> String {
@@ -1296,9 +1425,9 @@ impl DependencyRule {
 }
 
 /// Adds the count only when there is one, so other answers cost the model nothing.
-fn report_skipped_dependencies(result: &mut Value, skipped: usize) {
-    if skipped > 0 {
-        result["skippedNodeModules"] = json!(skipped);
+fn report_count(result: &mut Value, name: &str, count: usize) {
+    if count > 0 {
+        result[name] = json!(count);
     }
 }
 
@@ -1350,6 +1479,21 @@ impl DotRule {
             }
         }
         Self { alternatives }
+    }
+
+    /// Whether the entry at `path` is left out only because its own name is
+    /// hidden. `matched` says whether the pattern matches the entry itself; a
+    /// directory also counts when the pattern could match below it.
+    fn hides(&self, path: &str, is_directory: bool, matched: bool) -> bool {
+        let name_start = path.rfind('/').map_or(0, |slash| slash + 1);
+        let (parent, name) = path.split_at(name_start);
+        if !name.starts_with('.') || name == GIT_DIRECTORY {
+            return false;
+        }
+        let hidden = self.check(path);
+        let visible = self.check(&format!("{parent}{}", name.replacen('.', "_", 1)));
+        (matched && visible.path && !hidden.path)
+            || (is_directory && visible.below && !hidden.below)
     }
 
     fn check(&self, path: &str) -> Allowed {
@@ -1521,11 +1665,15 @@ mod tests {
         let mut params = grep_params(&root, "x");
         params.max_file_size_bytes = 4;
         let len = |name: &str| scannable_len(&params, 0, || fs::metadata(root.join(name)));
-        assert_eq!(len("small.txt"), Some(3), "small regular file");
-        assert_eq!(len("empty.txt"), None, "empty file");
-        assert_eq!(len("large.txt"), None, "file past max_file_size_bytes");
-        assert_eq!(len("."), None, "directory");
-        assert_eq!(len("missing.txt"), None, "missing file");
+        assert_eq!(len("small.txt"), Ok(3), "small regular file");
+        assert_eq!(len("empty.txt"), Err(Scan::Complete), "empty file");
+        assert_eq!(
+            len("large.txt"),
+            Err(Scan::Skipped(SkipReason::Large(6))),
+            "file past max_file_size_bytes"
+        );
+        assert_eq!(len("."), Err(Scan::Nothing), "directory");
+        assert_eq!(len("missing.txt"), Err(Scan::Nothing), "missing file");
     }
 
     #[test]
@@ -1536,9 +1684,9 @@ mod tests {
         let unread = || -> std::io::Result<fs::Metadata> {
             panic!("metadata read although the result allowance is exhausted")
         };
-        assert_eq!(scannable_len(&params, 2, unread), None);
+        assert_eq!(scannable_len(&params, 2, unread), Err(Scan::Nothing));
         params.max_matches_per_file = 0;
-        assert_eq!(scannable_len(&params, 0, unread), None);
+        assert_eq!(scannable_len(&params, 0, unread), Err(Scan::Nothing));
     }
 
     #[test]
@@ -1848,7 +1996,7 @@ mod tests {
         params.max_matches_per_file = 1;
         let result = grep(params, &token()).unwrap();
         assert_eq!(result["matches"].as_array().unwrap().len(), 1);
-        assert_eq!(result["filesScanned"], 2);
+        assert_eq!(result["filesScanned"], 1);
         assert_eq!(result["truncated"], true);
         let cancelled = token();
         cancelled.cancel();
@@ -2171,7 +2319,7 @@ mod tests {
             ("!node_modules/**/*.js", "", &["src/app.js"], json!(2)),
             ("src/**/*.js", "", &["src/app.js"], Value::Null),
             // Nothing below a folder can match, so none was left out.
-            ("*.js", "", &[], Value::Null),
+            ("./*.js", "", &[], Value::Null),
             (
                 "**/node_modules/**/*.js",
                 "",
@@ -2224,6 +2372,207 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A search without a policy, and one confined to `root`. They walk and open
+    /// files in different ways.
+    fn open_and_confined(root: &Path) -> [(&'static str, PathPolicy); 2] {
+        let confined = PathPolicy {
+            allowed_roots: vec![root.to_path_buf()],
+            ..PathPolicy::default()
+        };
+        [("open", PathPolicy::default()), ("confined", confined)]
+    }
+
+    #[test]
+    fn a_grep_filter_without_a_slash_matches_file_names_at_any_depth() {
+        let root = scratch_dir("filesystem-grep-name-filter");
+        for file in ["top.ts", "src/a.ts", "src/deep/b.ts", "src/deep/c.js"] {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "needle\n").unwrap();
+        }
+        let cases: [(&str, &[&str]); 8] = [
+            ("*.ts", &["src/a.ts", "src/deep/b.ts", "top.ts"]),
+            ("*.{js,jsx}", &["src/deep/c.js"]),
+            ("b.ts", &["src/deep/b.ts"]),
+            ("!*.ts", &["src/deep/c.js"]),
+            ("./*.ts", &["./top.ts"]),
+            ("src/*.ts", &["src/a.ts"]),
+            ("**/*.js", &["src/deep/c.js"]),
+            ("{src/a,b}.ts", &["src/a.ts"]),
+        ];
+        for (filter, files) in cases {
+            for (policy, path_policy) in open_and_confined(&root) {
+                let mut parameters = grep_params(&root, "needle");
+                parameters.glob = Some(filter.to_owned());
+                parameters.path_policy = path_policy;
+                let result = grep(parameters, &token()).unwrap();
+                let found = result["matches"].as_array().unwrap().iter();
+                let mut found: Vec<_> = found
+                    .map(|hit| hit["file"].as_str().unwrap().replace('\\', "/"))
+                    .collect();
+                found.sort();
+                assert_eq!(
+                    found, files,
+                    "expected {policy} grep in \"{filter}\" to search these files"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_search_counts_the_files_it_left_out_by_reason() {
+        let root = scratch_dir("filesystem-search-skipped");
+        for directory in ["src", ".git", ".github/workflows", ".cache"] {
+            fs::create_dir_all(root.join(directory)).unwrap();
+        }
+        fs::write(root.join("src/app.yml"), "needle\n").unwrap();
+        fs::write(root.join(".git/config.yml"), "needle\n").unwrap();
+        fs::write(root.join(".github/workflows/ci.yml"), "needle\n").unwrap();
+        fs::write(root.join(".hidden.yml"), "needle\n").unwrap();
+        fs::write(root.join("large.yml"), "needle\n".repeat(200)).unwrap();
+        fs::write(root.join("binary.yml"), b"needle\0").unwrap();
+        let counts = |result: &Value| {
+            let fields = result.as_object().unwrap().iter();
+            let fields = fields.filter(|(name, _)| name.starts_with("skipped"));
+            Value::Object(
+                fields
+                    .map(|(name, count)| (name.clone(), count.clone()))
+                    .collect(),
+            )
+        };
+        // Two hidden folders and one hidden file; `.git` is not worth a count.
+        let everything =
+            json!({ "skippedBinaryFiles": 1, "skippedHidden": 3, "skippedLargeFiles": 1 });
+        let cases: [(&str, Value, u64); 5] = [
+            ("*.yml", everything, 1),
+            (
+                "./*.yml",
+                json!({ "skippedBinaryFiles": 1, "skippedHidden": 1, "skippedLargeFiles": 1 }),
+                0,
+            ),
+            (".github/**", json!({}), 1),
+            ("src/**", json!({}), 1),
+            ("src/*.ts", json!({}), 0),
+        ];
+        for (filter, skipped, scanned) in cases {
+            for (policy, path_policy) in open_and_confined(&root) {
+                let mut parameters = grep_params(&root, "needle");
+                parameters.glob = Some(filter.to_owned());
+                parameters.max_file_size_bytes = 1_000;
+                parameters.path_policy = path_policy;
+                let result = grep(parameters, &token()).unwrap();
+                assert_eq!(
+                    (counts(&result), result["filesScanned"].clone()),
+                    (skipped.clone(), json!(scanned)),
+                    "expected {policy} grep in \"{filter}\" to answer (skipped, filesScanned)"
+                );
+            }
+        }
+        for (pattern, skipped) in [
+            ("**/*.yml", json!({ "skippedHidden": 3 })),
+            ("*.yml", json!({ "skippedHidden": 1 })),
+            (".github/**", json!({})),
+        ] {
+            for (policy, path_policy) in open_and_confined(&root) {
+                let mut parameters = glob_params(&root, pattern);
+                parameters.path_policy = path_policy;
+                assert_eq!(
+                    counts(&glob(parameters, &token()).unwrap()),
+                    skipped,
+                    "expected {policy} glob \"{pattern}\" to answer (skipped)"
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_grep_counts_the_files_it_may_not_read() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if nix::unistd::geteuid().is_root() {
+            eprintln!("skipping permission assertion while running as root");
+            return;
+        }
+        let root = scratch_dir("filesystem-grep-unreadable-file");
+        let locked = root.join("locked.txt");
+        fs::write(&locked, "needle\n").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        for (policy, path_policy) in open_and_confined(&root) {
+            let mut parameters = grep_params(&root, "needle");
+            parameters.path_policy = path_policy.clone();
+            let result = grep(parameters, &token()).unwrap();
+            assert_eq!(
+                (&result["filesScanned"], &result["skippedUnreadableFiles"]),
+                (&json!(0), &json!(1)),
+                "expected {policy} grep to answer (filesScanned, skippedUnreadableFiles)"
+            );
+            let mut parameters = grep_params(&locked, "needle");
+            parameters.path_policy = path_policy;
+            let error = grep(parameters, &token()).expect_err("a named file has to be readable");
+            assert!(
+                error.message.contains("Permission denied"),
+                "expected {policy} grep of the file to say why | received: {}",
+                error.message
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_named_directly_is_searched_past_the_folder_limit_or_refused_with_the_reason() {
+        let root = scratch_dir("filesystem-grep-named-file");
+        let log = root.join("build.log");
+        fs::write(&log, format!("{}needle\n", "hay\n".repeat(1_000))).unwrap();
+        let huge = root.join("huge.log");
+        fs::File::create(&huge)
+            .unwrap()
+            .set_len(NAMED_FILE_MAX_BYTES as u64 + 1)
+            .unwrap();
+        let binary = root.join("image.bin");
+        fs::write(&binary, b"needle\0").unwrap();
+        for (policy, path_policy) in open_and_confined(&root) {
+            let search = |path: &Path| {
+                let mut parameters = grep_params(path, "needle");
+                parameters.input_path = path.file_name().unwrap().to_string_lossy().into_owned();
+                parameters.max_file_size_bytes = 1_000;
+                parameters.path_policy = path_policy.clone();
+                grep(parameters, &token())
+                    .map(|result| result["matches"][0]["line"].clone())
+                    .map_err(|error| error.message)
+            };
+            assert_eq!(search(&log), Ok(json!(1_001)), "{policy} grep of a log");
+            assert_eq!(
+                search(&huge),
+                Err(
+                    "Cannot search \"huge.log\": it has 10000001 bytes and the limit is 10000000 bytes."
+                        .to_owned()
+                ),
+                "{policy} grep of a file past every limit"
+            );
+            assert_eq!(
+                search(&binary),
+                Err("Cannot search \"image.bin\": it is a binary file.".to_owned()),
+                "{policy} grep of a binary file"
+            );
+        }
+    }
+
+    #[test]
+    fn a_grep_cuts_a_long_line_as_a_file_read_does() {
+        let root = scratch_dir("filesystem-grep-long-line");
+        fs::write(
+            root.join("bundle.js"),
+            format!("needle{}\n", "x".repeat(5_000)),
+        )
+        .unwrap();
+        let result = grep(grep_params(&root, "needle"), &token()).unwrap();
+        assert_eq!(
+            result["matches"][0]["text"],
+            json!(format!("needle{}…[truncated]", "x".repeat(1_994))),
+            "expected 2000 characters of the line and the mark"
+        );
     }
 
     #[test]
@@ -2303,7 +2652,7 @@ mod tests {
         }
         fs::set_permissions(root.join("src"), fs::Permissions::from_mode(0o000)).unwrap();
         fs::write(root.join("b.txt"), "needle\n").unwrap();
-        assert_finds(&root, "*.txt", &["b.txt"], false);
+        assert_finds(&root, "./*.txt", &["./b.txt"], false);
         fs::set_permissions(root.join("src"), fs::Permissions::from_mode(0o700)).unwrap();
         fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
     }
@@ -2959,18 +3308,16 @@ mod tests {
         let previous = json!({"file":"earlier.txt","line":1,"text":"a"});
         let mut matches = vec![previous.clone()];
         let mut matcher = GrepMatcher::new(&params.pattern, false, token()).unwrap();
-        assert!(
-            scan_file(
-                &path,
-                "slow.txt",
-                &params,
-                &params.path_policy.compile().unwrap(),
-                &mut matcher,
-                &token(),
-                &mut matches
-            )
-            .unwrap()
+        let scan = scan_file(
+            &path,
+            "slow.txt",
+            &params,
+            &params.path_policy.compile().unwrap(),
+            &mut matcher,
+            &token(),
+            &mut matches,
         );
+        assert_eq!(scan.unwrap(), Scan::Incomplete);
         assert_eq!(matches, vec![previous]);
     }
 
@@ -3050,7 +3397,11 @@ mod tests {
         let result = grep(grep_params(&root, "needle"), &token()).unwrap();
         let compiled = compilations() - before;
 
-        assert_eq!(result["filesScanned"], 7, "fixture must offer 7 candidates");
+        assert_eq!(
+            (&result["filesScanned"], &result["skippedBinaryFiles"]),
+            (&json!(6), &json!(1)),
+            "fixture must offer 7 candidates"
+        );
         assert_eq!(
             result["matches"].as_array().unwrap().len(),
             6,
@@ -3162,14 +3513,14 @@ mod tests {
             )
             .unwrap()
         };
-        let slow_incomplete = scan_one(&slow, "slow.txt");
-        let fast_incomplete = scan_one(&fast, "fast.txt");
+        let slow_scan = scan_one(&slow, "slow.txt");
+        let fast_scan = scan_one(&fast, "fast.txt");
 
-        assert!(
-            slow_incomplete,
-            "expected the catastrophic file to time out"
+        assert_eq!(
+            (slow_scan, fast_scan),
+            (Scan::Incomplete, Scan::Complete),
+            "expected only the catastrophic file to time out"
         );
-        assert!(!fast_incomplete);
         assert_eq!(
             matches,
             vec![json!({ "file": "fast.txt", "line": 1, "text": "aaa" })],
@@ -3419,7 +3770,8 @@ mod tests {
 
         let result = grep(grep_params(&root, "needle"), &token()).unwrap();
 
-        assert_eq!(result["filesScanned"], 2);
+        assert_eq!(result["filesScanned"], 1);
+        assert_eq!(result["skippedBinaryFiles"], 1);
         assert_eq!(
             result["matches"],
             json!([{ "file": "late.txt", "line": 2, "text": "needle\0tail" }])
@@ -3505,7 +3857,8 @@ mod tests {
             one_by_one.push(first);
         }
 
-        assert_eq!(together["filesScanned"], 5);
+        assert_eq!(together["filesScanned"], 4);
+        assert_eq!(together["skippedBinaryFiles"], 1);
         assert_eq!(together["matches"].as_array().unwrap().len(), 3);
         assert_eq!(
             together["matches"].as_array().unwrap(),

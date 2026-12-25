@@ -3,6 +3,8 @@
  * Returns filesystem paths matching a glob pattern through the selected runtime.
  */
 
+import type { RuntimeGlobResult } from '@mangostudio/shared/runtime-contract';
+
 import { clampIntegerSetting, getOptionalString, getRequiredString } from '../arg-parsing';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
@@ -29,14 +31,7 @@ export interface GlobToolArgs {
   cwd?: string;
 }
 
-export interface GlobToolResult {
-  pattern: string;
-  cwd: string;
-  matches: string[];
-  truncated: boolean;
-  /** `node_modules` directories left out of the search; absent when there were none. */
-  skippedNodeModules?: number;
-}
+export type GlobToolResult = RuntimeGlobResult;
 
 export interface GlobToolSettings extends PathValidationSettings {
   maxResults: number;
@@ -52,7 +47,9 @@ const definition = {
     'Each match is relative to the chat working directory rather than to cwd — absolute when it lies outside, ' +
     'when no working directory is bound, or when absolute is true — so it can be passed straight to another tool. ' +
     'Directories named node_modules are not searched unless pattern or cwd names node_modules; ' +
-    'skippedNodeModules in the result counts the ones left out.',
+    'skippedNodeModules in the result counts the ones left out. ' +
+    'Hidden files and folders are left out unless pattern or cwd names them (".github/**"); ' +
+    'skippedHidden in the result counts them.',
   parameters: {
     type: 'object',
     properties: {
@@ -60,7 +57,7 @@ const definition = {
         type: 'string',
         minLength: 1,
         description:
-          'Glob pattern. Supports *, **, ?, [], {a,b} and ! for negation. Evaluated against paths relative to cwd.',
+          'Glob pattern. Supports *, **, ?, [], {a,b} and ! for negation. Evaluated against paths relative to cwd, so "*.ts" matches only directly in cwd and "**/*.ts" at any depth.',
       },
       cwd: {
         type: 'string',
