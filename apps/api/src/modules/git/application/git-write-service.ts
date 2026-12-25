@@ -9,6 +9,7 @@ import type {
   DiscardPathsBody,
   GitBranchesResponse,
   GitPushBody,
+  GitPushResponse,
   GitRepoState,
   GitStatus,
   InitRepoResponse,
@@ -43,6 +44,7 @@ import {
   type RunGitOptions,
 } from '../infrastructure/git-cli';
 import { withMutationLock, withRepoMutationLock } from './git-mutation-lock';
+import { planPush, type PushPlan } from './git-push-target';
 import { type GitInvalidationTarget, publishGitWriteInvalidation } from './git-realtime-service';
 import { getRepoRoot, getWorktreeStatus } from './git-status-service';
 
@@ -255,7 +257,7 @@ interface LockedRepo {
     options?: Pick<RunGitOptions, 'timeoutMs' | 'acceptedExitCodes'>
   ) => Promise<GitCommandResult>;
   readonly status: () => Promise<GitStatus>;
-  readonly state: () => Promise<GitRepoState>;
+  readonly state: () => Promise<Extract<GitRepoState, { state: 'repo' }>>;
   readonly branches: () => Promise<GitBranchesResponse>;
   readonly stashes: () => Promise<StashListResponse>;
 }
@@ -1097,7 +1099,7 @@ export function pushBranch(
   input: Pick<GitPushBody, 'force'>,
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
-): Promise<GitRepoState> {
+): Promise<GitPushResponse> {
   return runRepoMutation(
     workdir,
     invalidationTarget,
@@ -1112,44 +1114,39 @@ export function pushBranch(
           ERROR_CODES.CONFLICT
         );
       }
-      // A lease names a remote branch, and without an upstream there is none yet.
-      if (input.force && !status.branch.upstream) {
-        throw new GitWriteError(
-          'Publish the branch before forcing a push.',
-          422,
-          ERROR_CODES.VALIDATION
-        );
-      }
-      // Named before the args are built so both paths agree on which remote the
-      // activity row reports, and so the upstream path still costs no `git remote`.
-      const remote = status.branch.upstream
-        ? upstreamRemote(status.branch.upstream)
-        : await defaultPushRemote(repo);
-      // Read before the push, so a fetch that lands while it runs cannot make the
-      // refusal report a commit the user has not seen.
-      const target = status.branch.upstream
-        ? await readPushTarget(repo, status.branch.name)
-        : undefined;
-      if (input.force && !target) {
+      const { name } = status.branch;
+      const plan = await planPush(repo.git, name, () => {
+        // A lease names a remote branch, and a branch without a remote has none yet.
+        if (input.force) {
+          throw new GitWriteError(
+            'Publish the branch before forcing a push.',
+            422,
+            ERROR_CODES.VALIDATION
+          );
+        }
+        return defaultPushRemote(repo);
+      });
+      if (input.force && !plan.ref) {
         throw new GitWriteError(
           'Git has no push destination for this branch. Check its upstream and push.default.',
           422,
           ERROR_CODES.VALIDATION
         );
       }
-      const lease = input.force && target && `--force-with-lease=${target.ref}:${input.force}`;
-      const args = status.branch.upstream
-        ? ['push', ...(lease ? [lease] : [])]
-        : ['push', '--set-upstream', remote, `refs/heads/${status.branch.name}`];
+      // Read before the push, so a fetch that lands while it runs cannot make the
+      // refusal report a commit the user has not seen.
+      const seenTip = plan.trackingRef && (await readRefHash(repo, plan.trackingRef));
+      const lease = input.force ? [`--force-with-lease=${plan.ref}:${input.force}`] : [];
       try {
-        await repo.git(args, { timeoutMs: REMOTE_TIMEOUT_MS });
+        await repo.git(['push', ...lease, ...plan.args], { timeoutMs: REMOTE_TIMEOUT_MS });
       } catch (error) {
-        if (target?.tip && isDivergedRefusal(error)) {
-          throw historyDiverged({ tip: target.tip });
+        if (plan.configured && isDivergedRefusal(error)) {
+          const tip = seenTip ?? (await readKnownRemoteTip(repo, plan));
+          if (tip) throw historyDiverged({ tip });
         }
         throw error;
       }
-      if (!status.branch.upstream) await ensureTrackingRef(repo, remote, status.branch.name);
+      if (!status.branch.upstream) await ensureTrackingRef(repo, plan, name);
 
       void recordActivity({
         userId: invalidationTarget.userId,
@@ -1157,34 +1154,34 @@ export function pushBranch(
         chatId: invalidationTarget.chatId,
         workdir,
         environmentId: invalidationTarget.environmentId,
-        payload: { branch: status.branch.name, remote },
+        payload: { branch: name, remote: plan.pushedTo ?? plan.remote },
       });
-      return await repo.state();
+      return { ...(await repo.state()), ...(plan.pushedTo && { pushedTo: plan.pushedTo }) };
     }
   );
 }
 
 /**
- * Where a plain `git push` sends the branch: the ref on the remote, and the
- * commit this clone last saw there. Undefined when Git's push settings give the
- * branch no destination.
+ * The commit a remote without a tracking ref has, only when this clone has that commit too: a
+ * forced push may replace what somebody here has seen, never what a peer has just pushed.
  */
-async function readPushTarget(
+async function readKnownRemoteTip(
   repo: LockedRepo,
-  name: string
-): Promise<{ ref: string; tip: string | undefined } | undefined> {
-  const branchRef = `refs/heads/${name}`;
-  const fields = ['push', 'push:remoteref', 'upstream', 'upstream:remoteref'];
-  const format = fields.map((field) => `%(${field})`).join('%1f');
-  const result = await repo.git(['for-each-ref', `--format=${format}`, branchRef]);
-  const [push, pushRef, upstream, upstreamRef] = result.stdout.trimEnd().split('\x1f');
-  if (!push) return undefined;
-  return {
-    // Git fills `push:remoteref` only from a `remote.<name>.push` refspec. Without
-    // one, a push goes to the upstream or to the branch of the same name.
-    ref: pushRef || (push === upstream && upstreamRef) || branchRef,
-    tip: await readRefHash(repo, push),
-  };
+  { remote, ref }: PushPlan
+): Promise<string | undefined> {
+  if (!ref) return undefined;
+  try {
+    const listed = await repo.git(['ls-remote', remote, ref], { timeoutMs: REMOTE_TIMEOUT_MS });
+    const line = listed.stdout.split('\n').find((entry) => entry.endsWith(`\t${ref}`));
+    const tip = line?.split('\t')[0];
+    if (!tip) return undefined;
+    await repo.git(['cat-file', '-e', `${tip}^{commit}`]);
+    return tip;
+  } catch (error) {
+    // The refused push is what the caller has to hear about.
+    if (error instanceof GitCliError) return undefined;
+    throw error;
+  }
 }
 
 /**
@@ -1196,24 +1193,23 @@ async function readPushTarget(
  * clone's fetch settings stay as they are: a refspec added for this branch would
  * make every later `git fetch` fail once the branch is deleted on the remote.
  */
-async function ensureTrackingRef(repo: LockedRepo, remote: string, name: string): Promise<void> {
-  const branchRef = `refs/heads/${name}`;
+async function ensureTrackingRef(
+  repo: LockedRepo,
+  { remote, ref, trackingRef }: PushPlan,
+  name: string
+): Promise<void> {
+  // A URL has no tracking refs.
+  if (!ref || !trackingRef) return;
   try {
     // Empty when no fetch refspec covers the branch.
-    const upstream = await repo.git(['for-each-ref', '--format=%(upstream)', branchRef]);
+    const upstream = await repo.git(['for-each-ref', '--format=%(upstream)', `refs/heads/${name}`]);
     if (upstream.stdout.trim()) return;
-    await repo.git(['fetch', '--no-tags', remote, `+${branchRef}:refs/remotes/${remote}/${name}`], {
+    await repo.git(['fetch', '--no-tags', remote, `+${ref}:${trackingRef}`], {
       timeoutMs: REMOTE_TIMEOUT_MS,
     });
   } catch {
     // The push itself landed, and that is what the caller asked for.
   }
-}
-
-/** `origin/feat/x` names the remote `origin`; a remote name cannot contain a slash. */
-function upstreamRemote(upstream: string): string {
-  const separator = upstream.indexOf('/');
-  return separator === -1 ? upstream : upstream.slice(0, separator);
 }
 
 /**

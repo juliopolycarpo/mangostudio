@@ -21,6 +21,8 @@ interface MutableBranchInfo {
   ahead: number;
   behind: number;
   oid?: string;
+  /** Git printed a `branch.ab` line, which it leaves out when the upstream is gone. */
+  compared?: boolean;
 }
 
 /** Parses the exact output of `git status --porcelain=v2 --branch -z`. */
@@ -96,6 +98,7 @@ function parseBranchHeader(record: string, branch: MutableBranchInfo): void {
   } else if (key === 'branch.upstream') {
     branch.upstream = value;
   } else if (key === 'branch.ab') {
+    branch.compared = true;
     const match = /^\+(\d+) -(\d+)$/.exec(value);
     if (match) {
       branch.ahead = Number(match[1]);
@@ -105,11 +108,13 @@ function parseBranchHeader(record: string, branch: MutableBranchInfo): void {
 }
 
 function finalizeBranch(branch: MutableBranchInfo): GitBranchInfo {
-  const { oid: _oid, ...branchInfo } = branch;
-  if (branchInfo.name === null && branch.oid && branch.oid !== '(initial)') {
-    branchInfo.detachedAt = branch.oid;
-  }
-  return branchInfo;
+  const { oid, compared, ...branchInfo } = branch;
+  const hasCommits = oid !== undefined && oid !== '(initial)';
+  if (branchInfo.name === null && hasCommits) branchInfo.detachedAt = oid;
+  // Without commits there is nothing to compare, whether the upstream exists or not.
+  return branchInfo.upstream && hasCommits && !compared
+    ? { ...branchInfo, upstreamGone: true }
+    : branchInfo;
 }
 
 function appendTrackedChanges(

@@ -25,6 +25,7 @@ import {
   GitHistoryQuerySchema,
   GitHistoryResponseSchema,
   GitPushBodySchema,
+  GitPushResponseSchema,
   GitRemoteBodySchema,
   GitRepoStateSchema,
   GitStateQuerySchema,
@@ -698,7 +699,7 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
       '/push',
       {
         body: GitPushBodySchema,
-        response: { 200: GitRepoStateSchema, ...CHAT_GIT_ERRORS },
+        response: { 200: GitPushResponseSchema, ...CHAT_GIT_ERRORS },
       },
       async ({ body, request, set, user }) =>
         await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>

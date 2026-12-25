@@ -189,6 +189,17 @@ export const messages: FeatureMessages<'git'> = {
       pushed: 'Committed and pushed {hash}',
       synced: 'Committed and synced {hash}',
     },
+    pushTarget: {
+      destination: 'Pushes to {remote}',
+      push: 'Push branch to {remote}',
+      pushCount: 'Push {count} commits to {remote}',
+      pushed: 'Branch pushed to {remote}.',
+      forcePushed: 'Branch pushed to {remote} with force-with-lease.',
+      committedAndPushed: 'Committed {hash} and pushed to {remote}',
+      committedAndSynced: 'Committed {hash}, pulled, and pushed to {remote}',
+      upstreamGone: '{upstream} no longer exists on the remote',
+      publishAgain: 'Publish branch again',
+    },
     headMessage: {
       loading: 'Reading the latest commit…',
       loadError: 'The latest commit message could not be read.',

@@ -6,6 +6,7 @@ import type {
   GitDiffResponse,
   GitHeadMessageResponse,
   GitHistoryResponse,
+  GitPushResponse,
   GitRepoState,
   GitWorktreeListResponse,
 } from '@mangostudio/shared/git';
@@ -63,6 +64,21 @@ export const gitPanelHooks = {
   worktreesRefetch: jest.fn(),
   worktreeAdd: jest.fn(),
   worktreeRemove: jest.fn(),
+};
+
+/** What an ordinary push answers; add `pushedTo` for one that names its remote. */
+export const PUSHED: GitPushResponse = {
+  state: 'repo',
+  workdir: '/srv/projects/mangostudio',
+  root: '/srv/projects/mangostudio',
+  status: {
+    branch: { name: 'main', upstream: 'origin/main', ahead: 0, behind: 0 },
+    staged: [],
+    unstaged: [],
+    untracked: [],
+    conflicted: [],
+    clean: true,
+  },
 };
 
 const hooks = gitPanelHooks;
@@ -164,7 +180,7 @@ export function resetGitPanelHooks(): void {
   hooks.checkoutRemote.mockReset();
   hooks.gitFetch.mockReset();
   hooks.gitPull.mockReset();
-  hooks.gitPush.mockReset();
+  hooks.gitPush.mockReset().mockResolvedValue(PUSHED);
   hooks.headMessage = undefined;
   hooks.headMessageError = null;
   hooks.historyPages = [];

@@ -340,7 +340,9 @@ function RepositoryStatus({
         commit: status.branch.detachedAt ? shortHash(status.branch.detachedAt) : 'HEAD',
       });
   const upstream = status.branch.upstream;
-  const [trackingBefore, trackingAfter = ''] = labels.branch.tracking.split('{upstream}');
+  const { upstreamGone, pushTarget } = status.branch;
+  const trackingText = upstreamGone ? labels.pushTarget.upstreamGone : labels.branch.tracking;
+  const [trackingBefore, trackingAfter = ''] = trackingText.split('{upstream}');
 
   // Amend entered from the panel menu while History is showing brings the form
   // it fills into view. Adjusted during render, on the change itself, so a
@@ -430,8 +432,18 @@ function RepositoryStatus({
         {upstream ? (
           <p className="w-full min-w-0 truncate pl-8 text-micro text-fg-subtle" title={upstream}>
             {trackingBefore}
-            <span className="font-mono">{upstreamLabel(upstream, status.branch.name)}</span>
+            <span className="font-mono">
+              {upstreamGone ? upstream : upstreamLabel(upstream, status.branch.name)}
+            </span>
             {trackingAfter}
+          </p>
+        ) : null}
+        {pushTarget ? (
+          <p
+            className="w-full min-w-0 truncate pl-8 text-micro text-fg-subtle"
+            title={pushTarget.remote}
+          >
+            {formatMessage(labels.pushTarget.destination, { remote: pushTarget.remote })}
           </p>
         ) : null}
       </section>
