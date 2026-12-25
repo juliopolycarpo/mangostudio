@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 
 import { DEFAULT_WORKSPACE_SETTINGS } from '@mangostudio/shared/app-settings';
+import { en } from '@mangostudio/shared/i18n';
 import { screen } from '@testing-library/react';
 
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
@@ -115,6 +116,45 @@ describe('ChatPage folder picker', () => {
       'expected the folder picker dialog to appear after the lazy chunk loads'
     ).toBeDefined();
   });
+
+  it.each([
+    ['local', ['/srv/projects'], true],
+    ['ubuntu-box', [null], false],
+  ])(
+    'opens for a chat on %s at the folders of that machine',
+    async (environmentId, listedPaths, offersLocalFolders) => {
+      await act(async () => {
+        renderChatPage({
+          isWorkdirPickerOpen: true,
+          environmentId,
+          workdir: null,
+          workspaceSettings: {
+            ...DEFAULT_WORKSPACE_SETTINGS,
+            defaultWorkdir: '/srv/projects',
+            recentWorkdirs: ['/srv/local-recent'],
+          },
+        });
+        await import('../../../src/features/workspace/WorkdirPickerDialog');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+
+      const requestedPaths = fetchScenario.fetchMock.mock.calls
+        // eslint-disable-next-line @typescript-eslint/no-base-to-string -- The mock records the request target using JavaScript string conversion.
+        .map(([input]) => new URL(String(input), 'http://localhost'))
+        .filter((url) => url.pathname === '/api/workspace/fs')
+        .map((url) => url.searchParams.get('path'));
+      expect(requestedPaths, `(${environmentId}): folders the picker listed first`).toEqual(
+        listedPaths
+      );
+      expect(
+        {
+          recent: screen.queryByText('local-recent') !== null,
+          useDefault: screen.queryByRole('button', { name: en.workspace.useDefault }) !== null,
+        },
+        `(${environmentId}): Local folders the picker offers`
+      ).toEqual({ recent: offersLocalFolders, useDefault: offersLocalFolders });
+    }
+  );
 
   it('asks for the picker chunk at once for a chat with no folder, which opens it on its own', () => {
     const preload = spyOn(lazyWorkdirPickerDialog, 'preload');

@@ -1,6 +1,7 @@
 import type { AgentProfile } from '@mangostudio/shared/agents';
 import { DEFAULT_WORKSPACE_SETTINGS } from '@mangostudio/shared/app-settings';
 import type { ContextSettings } from '@mangostudio/shared/chat';
+import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import type {
   ExternalAgentTargetId,
   ExternalThreadUsage,
@@ -220,6 +221,11 @@ export function ChatPage({
   // re-render when the slot mounts.
   const [railTriggerSlot, setRailTriggerSlot] = useState<HTMLElement | null>(null);
 
+  // The default and the recent folders are paths on Local. The picker of a chat on
+  // another machine gets neither, and starts at that machine's home.
+  const localFolders =
+    (environmentId ?? LOCAL_ENVIRONMENT_ID) === LOCAL_ENVIRONMENT_ID ? workspaceSettings : null;
+
   return (
     <>
       <div className="flex h-full min-h-0">
@@ -340,9 +346,9 @@ export function ChatPage({
         <lazyWorkdirPickerDialog.Overlay
           open
           chatId={chatId ?? undefined}
-          initialPath={workdir || workspaceSettings.defaultWorkdir}
-          defaultWorkdir={workspaceSettings.defaultWorkdir}
-          recentWorkdirs={workspaceSettings.recentWorkdirs}
+          initialPath={workdir || localFolders?.defaultWorkdir}
+          defaultWorkdir={localFolders?.defaultWorkdir}
+          recentWorkdirs={localFolders?.recentWorkdirs}
           showRestrictToolsOverride={Boolean(chatId && onRestrictToolsToWorkdirOverrideChange)}
           globalRestrictToolsToWorkdir={workspaceSettings.restrictToolsToWorkdir}
           restrictToolsToWorkdirOverride={restrictToolsToWorkdirOverride}
