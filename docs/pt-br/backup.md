@@ -109,6 +109,9 @@ terminar. Um sinal repetido em até 5 segundos não muda nada. Se a limpeza trav
 um compartilhamento de rede que parou de responder, Ctrl+C ou SIGTERM depois desses 5 segundos
 encerra o processo na hora e pode deixar as pastas de staging.
 
+Um backup cuja saída vai para um arquivo continua quando o terminal fecha. Para um hub grande por SSH,
+use `nohup mangostudio backup <arquivo> > backup.log 2>&1 &` e leia o log para ver o resultado.
+
 O arquivo é sincronizado e publicado por hard link atômico exclusivo. Em um sistema de arquivos
 sem hard links, como exFAT e alguns compartilhamentos de rede, a captura cria um arquivo vazio com
 o nome final e depois renomeia o arquivo completo sobre ele. Nenhuma das duas formas substitui um

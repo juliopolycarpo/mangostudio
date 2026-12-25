@@ -1,4 +1,5 @@
 import { writeSync } from 'node:fs';
+import { isatty } from 'node:tty';
 
 /** Ctrl+C, a supervisor or `timeout`, and a terminal that closes. */
 const CANCEL_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
@@ -18,6 +19,8 @@ export interface SignalHost {
   /** Ends the process by `signal`; called once no listener is left to catch it. */
   endBy(signal: CancelSignal): void;
   now(): number;
+  /** Whether the command writes to a terminal, so that somebody watches it. */
+  readonly onTerminal: boolean;
   /** Shows a line to the person at the terminal, which may be gone. */
   notify(line: string): void;
 }
@@ -27,6 +30,7 @@ const processSignalHost: SignalHost = {
   off: (signal, listener) => void process.off(signal, listener),
   endBy: (signal) => void process.kill(process.pid, signal),
   now: () => performance.now(),
+  onTerminal: isatty(process.stdout.fd) || isatty(process.stderr.fd),
   notify(line) {
     try {
       writeSync(process.stderr.fd, `${line}\n`);
@@ -44,6 +48,10 @@ const processSignalHost: SignalHost = {
  * SIGINT or SIGTERM ends the process at once when it comes `REPEATED_SIGNAL_GRACE_MS` or more
  * after the first signal: that is a person whose clean-up hangs. A closed terminal never does.
  *
+ * With its output in a file, as `nohup` leaves it, the command outlives the terminal. It still
+ * listens for SIGHUP: a listener undoes the `nohup` that ignored it, but having none would end
+ * a command that was only redirected halfway.
+ *
  * @example
  * const stopListening = cancelOnSignal(() => controller.abort());
  * try { await work(controller.signal); } finally { stopListening(); }
@@ -56,6 +64,7 @@ export function cancelOnSignal(
   const listeners = CANCEL_SIGNALS.map((signal) => ({
     signal,
     listener() {
+      if (signal === 'SIGHUP' && !host.onTerminal) return;
       if (cancelledAt === undefined) {
         cancelledAt = host.now();
         cancel();

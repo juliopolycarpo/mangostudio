@@ -15,6 +15,8 @@ class FakeSignalHost implements SignalHost {
   endedBy: Signal | undefined;
   private time = 0;
 
+  constructor(readonly onTerminal: boolean) {}
+
   on(signal: Signal, listener: () => void) {
     this.listeners.set(signal, listener);
   }
@@ -39,8 +41,8 @@ class FakeSignalHost implements SignalHost {
   }
 }
 
-function listening() {
-  const host = new FakeSignalHost();
+function listening({ onTerminal = true } = {}) {
+  const host = new FakeSignalHost(onTerminal);
   const cancellations: number[] = [];
   const stopListening = cancelOnSignal(() => cancellations.push(host.now()), host);
   return { host, cancellations, stopListening };
@@ -85,6 +87,17 @@ describe('cancelOnSignal', () => {
     const terminated = listening().host;
     terminated.receive('SIGTERM');
     expect(terminated.lines).toEqual([]);
+  });
+
+  it('goes on when the terminal closes and nobody watches the output, as under nohup', () => {
+    const { host, cancellations } = listening({ onTerminal: false });
+    host.receive('SIGHUP');
+    expect({ cancellations, endedBy: host.endedBy }).toEqual({
+      cancellations: [],
+      endedBy: undefined,
+    });
+    host.receive('SIGTERM');
+    expect(cancellations, 'expected SIGTERM to cancel without a terminal').toHaveLength(1);
   });
 
   it('gives the signals back when the work is over', () => {

@@ -53,7 +53,7 @@ describe.skipIf(process.platform === 'win32')('canceling a backup', () => {
     return archive !== null && archive.size > 0;
   }
 
-  it.each(['SIGTERM', 'SIGINT', 'SIGHUP'] as const)(
+  it.each(['SIGTERM', 'SIGINT'] as const)(
     'leaves nothing behind when %s keeps coming while the archive is written',
     async (signal) => {
       const backup = Bun.spawn({
@@ -72,6 +72,13 @@ describe.skipIf(process.platform === 'win32')('canceling a backup', () => {
       const stderr = new Response(backup.stderr).text();
       try {
         await waitUntil(archiveIsBeingWritten, 'a partial archive in the staging folder', 30_000);
+        // The output is no terminal, as under `nohup`: the archive outlives a closed one.
+        backup.kill('SIGHUP');
+        await Bun.sleep(300);
+        expect(
+          { exitCode: backup.exitCode, writing: await archiveIsBeingWritten() },
+          'expected the backup to go on after SIGHUP'
+        ).toEqual({ exitCode: null, writing: true });
         // More than two, so that one of them lands inside the short clean-up.
         while (backup.exitCode === null && backup.signalCode === null) {
           backup.kill(signal);
