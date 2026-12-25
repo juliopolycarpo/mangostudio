@@ -295,17 +295,21 @@ build):
   107, 100 and 105, but folded the small ones into the entry (+1.8, +2.0 and +6.3 KB Brotli
   eager), removed no round from any first use, and took the first code block from 22
   requests to 21, 21 and 20.
-- **TypeBox `Value.Check` stays in the entry.** TypeBox is 108 KB of the entry (builders 43 KB,
-  the schema engine 27 KB, format 15 KB, `value` 14 KB, locale and system 7 KB). Stubbing
-  `typebox/value` out of its five importers in a throwaway build took the eager Brotli total
-  from 430,023 to 415,189 B (-14.8 KB, -63 KB raw), so the engine is worth about 15 KB. It
-  cannot leave without a replacement: the four eager importers (onboarding defaults, tool
-  subject keys, turn checkpoints, and the terminal wire parser through its barrel) validate
-  synchronously, the named import `{ Check }` does not tree-shake (430,241 B, the package has
-  no `sideEffects` field), and a lazy load would make a first `isTurnCheckpointPart` answer
-  wrongly. The options are validators generated at build time or a hand-written subset
-  checker proven equal to `Value.Check` by differential tests; both are larger than the
-  saving justifies today.
+- **TypeBox's check engine stays in the entry; the rest of TypeBox does not.** TypeBox's
+  `package.json` has no `sideEffects` field, so Bun kept every module its barrels re-export, and
+  `Value.Check` brought the convert, clean, codec, repair and diff code along. The build's
+  `createTypeBoxTreeShakingPlugin` answers for it: a TypeBox module nothing uses is dropped. That
+  took TypeBox from 107 KB to 80 KB of the entry and the eager total from 367,750 to 361,785 B
+  Brotli (-6.0 KB). The format table is filled by the one statement TypeBox runs at load, in a
+  module that stays because the engine reads it.
+  `scripts/tests/typebox-side-effects.unit.test.ts` fails when a release adds another, and when
+  TypeBox declares the field itself and the plugin can go. The engine cannot leave without a
+  replacement: the eager importers (onboarding defaults, tool subject keys and turn checkpoints)
+  validate synchronously, and a lazy load would make a first
+  `isTurnCheckpointPart` answer wrongly. The options are validators generated at build time or a
+  hand-written subset checker proven equal to `Value.Check` by differential tests. Stubbing
+  `typebox/value` out in a throwaway build, before the plugin, put the most either could save at
+  about 15 KB.
 - **`@mangostudio/shared` declares `sideEffects`, and Bun honours it.** A frontend import of one
   name from a shared barrel used to keep every module the barrel re-exports, along with the
   TypeBox objects each one builds at load. The package now lists the one module that runs code at

@@ -231,6 +231,33 @@ export function resolveApiUrlOverride(
   return '';
 }
 
+/** An import of TypeBox by name, or one of its modules importing a sibling. */
+const TYPEBOX_IMPORT = /^typebox(?:\/|$)|^\.{1,2}\/.*\.mjs$/;
+const TYPEBOX_MODULE = /[\\/]node_modules[\\/]typebox[\\/]/;
+
+/**
+ * Tells the bundler that a TypeBox module nobody uses can be left out.
+ *
+ * TypeBox's `package.json` has no `sideEffects` field, so Bun keeps every module
+ * a TypeBox barrel re-exports: `Value.Check` alone brought the convert, clean,
+ * codec, repair and diff code into the entry, about 6 KB of Brotli. The one
+ * module that runs a statement at load fills its own format table, and it stays
+ * whenever something reads that table.
+ * `scripts/tests/typebox-side-effects.unit.test.ts` fails when a TypeBox release
+ * adds another. Drop this plugin when TypeBox declares `sideEffects` itself.
+ */
+export function createTypeBoxTreeShakingPlugin(): Bun.BunPlugin {
+  return {
+    name: 'typebox-tree-shaking',
+    setup(build) {
+      build.onResolve({ filter: TYPEBOX_IMPORT }, ({ path, importer, resolveDir }) => {
+        if (path.startsWith('.') && !TYPEBOX_MODULE.test(importer)) return undefined;
+        return { path: Bun.resolveSync(path, resolveDir), sideEffects: false };
+      });
+    },
+  };
+}
+
 /**
  * Build the app and write `dist/`.
  *
@@ -305,7 +332,7 @@ async function buildFrontend(options: BuildFrontendOptions = {}): Promise<void> 
       // behavior change rather than parity, and nothing in the test suite covers
       // the transform. Off in dev so the loop stays fast.
       reactCompiler: production,
-      plugins: [tailwind],
+      plugins: [tailwind, createTypeBoxTreeShakingPlugin()],
       naming: {
         // `entry` and `chunk` must not share a pattern. Bun names a dynamic-import
         // chunk after the entry that reaches it, so one pattern for both yields
