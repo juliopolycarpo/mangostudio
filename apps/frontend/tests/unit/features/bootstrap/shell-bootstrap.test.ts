@@ -21,11 +21,13 @@ import {
   settleShellQuery,
 } from '../../../../src/features/bootstrap/shell-bootstrap';
 import { flattenChatPages } from '../../../../src/features/chat/chat-list-pages';
+import { storeOpenChat } from '../../../../src/features/chat/lib/open-chat-store';
 import { chatListQueryOptions } from '../../../../src/features/chat/queries';
 import { agentSettingsListQueryOptions } from '../../../../src/features/settings/agents/queries';
 import { catalogQueryOptions } from '../../../../src/hooks/use-model-catalog';
 import { ApiError } from '../../../../src/lib/utils';
 import {
+  chatMessagesPath,
   createShellBootstrapHub,
   FIRST_CHAT_MESSAGES_PATH,
   type ShellBootstrapHub,
@@ -204,6 +206,25 @@ describe('loadShellBootstrap', () => {
         isAuthFailure(queryClient.getQueryState(agentSettingsListQueryOptions().queryKey)?.error)
       ).toBe(true)
     );
+  });
+
+  it('asks for the transcript of the chat this tab had open, not of the first one', async () => {
+    hub = createShellBootstrapHub().install();
+    storeOpenChat('chat-older');
+
+    await loadShellBootstrap(newQueryClient());
+
+    // Not on the first page, so the loader did not wait for it.
+    await waitFor(() => {
+      const asked = {
+        first: hub?.requestCount(FIRST_CHAT_MESSAGES_PATH),
+        open: hub?.requestCount(chatMessagesPath('chat-older')),
+      };
+      expect(
+        asked,
+        `expected one transcript request, for chat-older | received: ${JSON.stringify(asked)}`
+      ).toEqual({ first: 0, open: 1 });
+    });
   });
 
   it('asks for no transcript when there is no chat to open', async () => {
