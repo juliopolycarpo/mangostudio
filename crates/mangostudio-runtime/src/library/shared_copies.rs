@@ -154,7 +154,7 @@ impl Step {
 
 /// What one location holds.
 struct LocationCopies {
-    /// Where its folder, or its single file, really is; `None` for a link loop.
+    /// Where its folder, or its single file, really is, or would be created.
     resolved: Option<String>,
     /// That folder or file, once it exists.
     root: Option<Step>,
@@ -315,13 +315,18 @@ fn is_absent(error: &io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
-/// A location that is not there holds nothing, which is not a failure.
+/// A location that is not there holds nothing, which is not a failure. A link
+/// that is there and cannot be followed is one. The links are walked here, so
+/// that does not depend on which error the system gives.
 fn read_location(
     platform: &str,
     location: &'static LocationDefinition,
     root: &str,
 ) -> io::Result<LocationCopies> {
     let resolved = follow(platform, root).map(|(_, resolved)| resolved);
+    if resolved.is_none() && Path::new(root).is_symlink() {
+        return Err(io::Error::other("the link cannot be followed"));
+    }
     let folder = resolved.as_deref().map(|path| Step::at(platform, path));
     let copies = match copies_in(platform, location, root) {
         Err(error) if is_absent(&error) => Vec::new(),

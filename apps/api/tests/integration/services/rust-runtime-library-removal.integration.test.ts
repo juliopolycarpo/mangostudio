@@ -531,7 +531,8 @@ describe('Rust runtime removal of copies that are one file', () => {
       loop('.cursor', 'commands');
       expect((await rowOf())?.operation, 'commands say nothing about skills').toBe('remove');
 
-      const skills = loop('.codex', 'skills');
+      // Not Codex's folder, which the registry has on Linux only.
+      const skills = loop('.cursor', 'skills');
       expect(await rowOf()).toMatchObject({
         blockedReason: 'location-unreadable',
         reasonPaths: [skills],

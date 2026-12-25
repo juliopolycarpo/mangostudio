@@ -123,6 +123,28 @@ fn a_linked_folder_gives_both_locations_one_entry_and_the_next_copy_too() {
     );
 }
 
+/// A loop, and a path through a file. Systems differ in the error they give,
+/// and one of them means "not there" elsewhere. Every location here exists on
+/// Linux and macOS.
+#[cfg(unix)]
+#[test]
+fn a_location_that_is_a_link_nobody_can_follow_is_unreadable() {
+    let home = scratch_dir("shared-copies-unfollowable");
+    write(&home.join("file"));
+    link("skills", &home.join(".cursor/skills"));
+    link("../file/commands", &home.join(".cursor/commands"));
+    link("CLAUDE.md", &home.join(".claude/CLAUDE.md"));
+    // These two hold nothing, and that is known.
+    link("../nowhere", &home.join(".agents/skills"));
+    write(&home.join(".claude/skills"));
+    let mut unreadable = read(&home).report().unreadable;
+    unreadable.sort_unstable();
+    assert_eq!(
+        unreadable,
+        ["claude-instructions", "cursor-commands", "cursor-skills"]
+    );
+}
+
 /// `~/.codex/AGENTS.md` is no copy yet, and becomes one with Claude's file.
 #[cfg(unix)]
 #[test]
