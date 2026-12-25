@@ -763,6 +763,89 @@ describe('RuntimeConnectionManager', () => {
     expect(manager.getStatus('user-1', 'devbox').errorCode).toBe('PROTOCOL_MISMATCH');
   });
 
+  describe('asking for a machine that is not there', () => {
+    /** One manager over a transport that always refuses, with every published event counted. */
+    function unreachable(transportKind: EnvironmentTransportKind, config: unknown = {}) {
+      const published: string[] = [];
+      const states: EnvironmentConnectionState[] = [];
+      const manager = new RuntimeConnectionManager({
+        resolveEnvironment: () => Promise.resolve(definition(transportKind, config)),
+        connectors: { [transportKind]: () => Promise.reject(new Error('nobody answered')) },
+        publish: (userId) => {
+          published.push(userId);
+          states.push(manager.getStatus('user-1', 'devbox').state);
+        },
+      });
+      return { manager, published, states };
+    }
+
+    // Every open tab answers an event by asking for the machine again, and nothing
+    // holds a dial-in machine back between attempts. One event per refusal is a loop.
+    it('publishes nothing for a dial-in machine, however often it is asked for', async () => {
+      const { manager, published } = unreachable('websocket');
+
+      for (let ask = 0; ask < 5; ask += 1) {
+        const refusal = await manager.getClient('user-1', 'devbox').catch((error) => error);
+        expect(refusal.code).toBe(RESERVED_ERROR_CODES.UNAVAILABLE);
+      }
+
+      expect(
+        published.length,
+        `(dial-in): expected published events: 0 | received: ${published.length}`
+      ).toBe(0);
+      expect(manager.getStatus('user-1', 'devbox')).toEqual({ state: 'disconnected' });
+    });
+
+    it('stays quiet after a dial-in machine drops, and announces its return', async () => {
+      const { manager, published } = unreachable('websocket');
+      let drop = (): void => undefined;
+      const dialIn = () =>
+        manager.adopt('user-1', 'devbox', (onUnavailable) => {
+          drop = onUnavailable;
+          return Promise.resolve(fakeConnection(() => undefined));
+        });
+      await dialIn();
+      drop();
+      const dropped = manager.getStatus('user-1', 'devbox');
+      expect(dropped.state).toBe('disconnected');
+      const afterDrop = published.length;
+
+      await manager.getClient('user-1', 'devbox').catch(() => undefined);
+      await manager.connect('user-1', 'devbox', { force: true }).catch(() => undefined);
+
+      expect(
+        published.length - afterDrop,
+        `(dropped dial-in): expected published events: 0 | received: ${published.length - afterDrop}`
+      ).toBe(0);
+      expect(manager.getStatus('user-1', 'devbox')).toEqual(dropped);
+
+      await dialIn();
+      expect(manager.getStatus('user-1', 'devbox').state).toBe('connected');
+      expect(published.length).toBeGreaterThan(afterDrop);
+    });
+
+    it.each([
+      ['ssh', { host: 'devbox' }],
+      ['container', { engine: 'docker', image: 'debian:13' }],
+      ['wsl', { distro: 'Ubuntu' }],
+    ] as const)(
+      'shows a failed %s machine, and publishes once per real attempt',
+      async (kind, config) => {
+        const { manager, states } = unreachable(kind, config);
+
+        for (let ask = 0; ask < 5; ask += 1) {
+          await manager.getClient('user-1', 'devbox').catch(() => undefined);
+        }
+
+        expect(states).toEqual(['connecting', 'error']);
+        expect(manager.getStatus('user-1', 'devbox')).toEqual({
+          state: 'error',
+          errorCode: 'UNAVAILABLE',
+        });
+      }
+    );
+  });
+
   describe('a runtime already bound to another environment record', () => {
     /** Refuses every dial the way `openHubSession` does when `serve` closes 4423. */
     function boundElsewhereConnector(counter: { attempts: number }): RuntimeEnvironmentConnector {
