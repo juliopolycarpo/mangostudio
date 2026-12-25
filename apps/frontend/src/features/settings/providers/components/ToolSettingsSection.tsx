@@ -21,6 +21,7 @@ interface ToolSettingsSectionProps {
   /** Null hides the field: the provider takes no output limit. */
   maxOutputTokensLimit: number | null;
   toolUseSupported: boolean;
+  parallelToolCallsSupported: boolean;
   form: UpdateProviderRuntimeSettingsBody;
   onChange: (form: UpdateProviderRuntimeSettingsBody) => void;
 }
@@ -28,6 +29,7 @@ interface ToolSettingsSectionProps {
 export function ToolSettingsSection({
   maxOutputTokensLimit,
   toolUseSupported,
+  parallelToolCallsSupported,
   form,
   onChange,
 }: ToolSettingsSectionProps) {
@@ -80,11 +82,12 @@ export function ToolSettingsSection({
         </SettingsRow>
       )}
 
-      {toolUseSupported && (
+      {parallelToolCallsSupported && (
         <SettingToggle
           label={s.parallelToolCalls}
           description={s.parallelToolCallsHint}
-          checked={form.parallelToolCallsEnabled ?? false}
+          // Unset sends nothing, and the Responses API then allows parallel calls.
+          checked={form.parallelToolCallsEnabled ?? true}
           onChange={(parallelToolCallsEnabled) => onChange({ ...form, parallelToolCallsEnabled })}
         />
       )}

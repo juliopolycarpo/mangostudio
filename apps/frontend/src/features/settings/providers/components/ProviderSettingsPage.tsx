@@ -245,16 +245,23 @@ function ProviderSettingsEditor({
           ) : null
         }
       >
-        <ReasoningSettingsSection policy={descriptor.reasoning} form={form} onChange={changeForm} />
+        <ReasoningSettingsSection
+          policy={descriptor.reasoning}
+          effortSupported={descriptor.reasoningEffortSupported}
+          form={form}
+          onChange={changeForm}
+        />
         <ToolSettingsSection
           maxOutputTokensLimit={descriptor.maxOutputTokensLimit}
           toolUseSupported={descriptor.toolUseSupported}
+          parallelToolCallsSupported={descriptor.parallelToolCallsSupported}
           form={form}
           onChange={changeForm}
         />
         <CacheSettingsSection
           preferences={descriptor.promptCachePreferences}
           alwaysOnForSomeModels={descriptor.promptCacheAlwaysOnForSomeModels}
+          compactionSupported={descriptor.providerCompactionSupported}
           form={form}
           onChange={changeForm}
         />

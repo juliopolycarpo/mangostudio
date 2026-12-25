@@ -504,6 +504,7 @@ export const messages: FeatureMessages<'settings'> = {
       sectionReasoning: 'Reasoning and thinking',
       sectionTools: 'Tool configuration',
       sectionCache: 'Caching and compaction',
+      sectionCacheOnly: 'Caching',
       sectionCompaction: 'Compaction',
       saving: 'Saving…',
       saveError: 'Failed to save provider settings',

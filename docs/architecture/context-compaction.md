@@ -95,7 +95,7 @@ Stateful providers (OpenAI, Gemini) support server-side compaction:
 - **OpenAI** — `context_management` parameter with `compact_threshold`. Automatically compacts the conversation server-side when the threshold is reached.
 - **Gemini** — Built-in interaction compaction handled transparently by the API.
 
-Provider-side compaction is enabled by default and can be turned off per provider in Settings → Providers (`providerCompactionEnabled`). Subagents follow the same setting. A request that still sends `contextSettings.providerCompactionEnabled` is accepted and the field is ignored.
+Only OpenAI's requests read `providerCompactionEnabled`: it is on by default and can be turned off in Settings → Providers → OpenAI. The other providers show no switch. Subagents follow the same setting. A request that still sends `contextSettings.providerCompactionEnabled` is accepted and the field is ignored.
 
 ## Context Policy Functions
 

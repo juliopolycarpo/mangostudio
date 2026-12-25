@@ -26,6 +26,12 @@ interface ProviderSettingsPolicy {
   promptCachePreferences: ReadonlyArray<PromptCachePreference>;
   promptCacheAlwaysOnForSomeModels?: boolean;
   toolUseSupported: boolean;
+  // The next three say what the provider's requests really carry, so the settings page
+  // offers no switch that changes nothing. A request builder that starts or stops sending
+  // one of these fields changes its flag here.
+  reasoningEffortSupported: boolean;
+  parallelToolCallsSupported: boolean;
+  providerCompactionSupported: boolean;
   structuredOutputSupported: boolean;
   /** Highest limit a user may set, or null when the provider takes none. */
   maxOutputTokensLimit: number | null;
@@ -38,6 +44,9 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     promptCachingSupported: true,
     promptCachePreferences: [],
     toolUseSupported: true,
+    reasoningEffortSupported: true,
+    parallelToolCallsSupported: false,
+    providerCompactionSupported: false,
     structuredOutputSupported: true,
     maxOutputTokensLimit: 65_536,
   },
@@ -48,6 +57,9 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     promptCachePreferences: ['auto', 'off'],
     promptCacheAlwaysOnForSomeModels: true,
     toolUseSupported: true,
+    reasoningEffortSupported: true,
+    parallelToolCallsSupported: true,
+    providerCompactionSupported: true,
     structuredOutputSupported: true,
     maxOutputTokensLimit: 128_000,
   },
@@ -57,6 +69,9 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     promptCachingSupported: false,
     promptCachePreferences: [],
     toolUseSupported: true,
+    reasoningEffortSupported: false,
+    parallelToolCallsSupported: false,
+    providerCompactionSupported: false,
     structuredOutputSupported: true,
     maxOutputTokensLimit: 65_536,
   },
@@ -69,6 +84,9 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     promptCachingSupported: true,
     promptCachePreferences: ['auto', 'stable-prefix', 'off'],
     toolUseSupported: true,
+    reasoningEffortSupported: true,
+    parallelToolCallsSupported: false,
+    providerCompactionSupported: false,
     structuredOutputSupported: false,
     maxOutputTokensLimit: 64_000,
   },
@@ -79,6 +97,9 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     promptCachingSupported: true,
     promptCachePreferences: [],
     toolUseSupported: true,
+    reasoningEffortSupported: true,
+    parallelToolCallsSupported: false,
+    providerCompactionSupported: false,
     structuredOutputSupported: false,
     maxOutputTokensLimit: 64_000,
   },
@@ -90,6 +111,9 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     promptCachingSupported: false,
     promptCachePreferences: [],
     toolUseSupported: true,
+    reasoningEffortSupported: false,
+    parallelToolCallsSupported: false,
+    providerCompactionSupported: false,
     structuredOutputSupported: false,
     maxOutputTokensLimit: 128_000,
   },
@@ -100,6 +124,9 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     promptCachingSupported: false,
     promptCachePreferences: [],
     toolUseSupported: true,
+    reasoningEffortSupported: true,
+    parallelToolCallsSupported: true,
+    providerCompactionSupported: false,
     structuredOutputSupported: false,
     // The backend takes no max_output_tokens, so the adapter never sends one.
     maxOutputTokensLimit: null,
@@ -143,6 +170,9 @@ export function buildProviderSettingsDescriptor(
     promptCachePreferences: policy.promptCachePreferences,
     ...(policy.promptCacheAlwaysOnForSomeModels ? { promptCacheAlwaysOnForSomeModels: true } : {}),
     toolUseSupported: policy.toolUseSupported,
+    reasoningEffortSupported: policy.reasoningEffortSupported,
+    parallelToolCallsSupported: policy.parallelToolCallsSupported,
+    providerCompactionSupported: policy.providerCompactionSupported,
     structuredOutputSupported: policy.structuredOutputSupported,
     maxOutputTokensLimit: policy.maxOutputTokensLimit,
     settings: normalizeProviderRuntimeSettings(provider, savedSettings),

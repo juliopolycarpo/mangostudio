@@ -57,6 +57,9 @@ function descriptor(
     promptCachingSupported: false,
     promptCachePreferences: [],
     toolUseSupported: true,
+    reasoningEffortSupported: true,
+    parallelToolCallsSupported: true,
+    providerCompactionSupported: true,
     structuredOutputSupported: false,
     maxOutputTokensLimit: 64_000,
     settings: {

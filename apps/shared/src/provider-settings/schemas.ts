@@ -119,6 +119,12 @@ export const ProviderSettingsDescriptorSchema = Type.Object({
   /** Some models cache whatever the request says, so "off" does not reach them. */
   promptCacheAlwaysOnForSomeModels: Type.Optional(Type.Boolean()),
   toolUseSupported: Type.Boolean(),
+  /** False when no request this provider gets carries the reasoning effort. */
+  reasoningEffortSupported: Type.Boolean(),
+  /** False when no request carries the parallel tool calls choice. */
+  parallelToolCallsSupported: Type.Boolean(),
+  /** False when the hub cannot turn the vendor's own context compaction on or off. */
+  providerCompactionSupported: Type.Boolean(),
   structuredOutputSupported: Type.Boolean(),
   /** Null when the provider takes no output limit; `maxOutputTokens` is then ignored. */
   maxOutputTokensLimit: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),

@@ -41,6 +41,9 @@ const DEEPSEEK_DESCRIPTOR = {
   promptCachingSupported: false,
   promptCachePreferences: [],
   toolUseSupported: true,
+  reasoningEffortSupported: true,
+  parallelToolCallsSupported: true,
+  providerCompactionSupported: true,
   structuredOutputSupported: false,
   maxOutputTokensLimit: 64000,
   settings: {
@@ -98,6 +101,38 @@ describe('ProviderSettingsPage', () => {
 
     await screen.findByText('DeepSeek');
     expect(screen.getByText(/back to providers/i)).toBeInTheDocument();
+  });
+
+  it('shows no switch for a field the provider requests do not carry', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: {
+        ...DEEPSEEK_DESCRIPTOR,
+        reasoning: { ...DEEPSEEK_DESCRIPTOR.reasoning, thinkingToggleSupported: false },
+        reasoningEffortSupported: false,
+        parallelToolCallsSupported: false,
+        providerCompactionSupported: false,
+      },
+    });
+
+    render(<ProviderSettingsPage />);
+
+    await screen.findByRole('spinbutton', { name: /max tool iterations/i });
+    for (const text of ['Reasoning effort', 'Parallel tool calls', 'Provider-side compaction']) {
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+    }
+    // A section with nothing left in it has no heading either.
+    expect(screen.queryByText('Reasoning and thinking')).not.toBeInTheDocument();
+    expect(screen.queryByText('Compaction')).not.toBeInTheDocument();
+  });
+
+  it('shows parallel tool calls as on while nothing was chosen', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: DEEPSEEK_DESCRIPTOR,
+    });
+
+    render(<ProviderSettingsPage />);
+
+    expect(await screen.findByRole('switch', { name: /parallel tool calls/i })).toBeChecked();
   });
 
   it('offers no cache preference when the provider leaves no choice', async () => {

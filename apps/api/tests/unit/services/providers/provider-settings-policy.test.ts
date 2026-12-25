@@ -187,3 +187,24 @@ describe('provider settings policy', () => {
     }
   });
 });
+
+describe('the settings each provider offers', () => {
+  // [effort, parallel tool calls, compaction]: what the provider's requests carry.
+  it.each([
+    ['gemini', true, false, false],
+    ['openai', true, true, true],
+    ['openai-compatible', false, false, false],
+    ['anthropic', true, false, false],
+    ['deepseek', true, false, false],
+    ['chatgpt', true, true, false],
+  ] as const)(
+    'offers %s only what its requests carry',
+    (provider, effort, parallel, compaction) => {
+      expect(buildProviderSettingsDescriptor(provider)).toMatchObject({
+        reasoningEffortSupported: effort,
+        parallelToolCallsSupported: parallel,
+        providerCompactionSupported: compaction,
+      });
+    }
+  );
+});
