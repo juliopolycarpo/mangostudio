@@ -1,8 +1,10 @@
+import { isRefusedRow } from '@/features/chat/lib/refused-sends';
 import { useMessagesQuery } from '@/features/chat/queries';
 import type { MessagesCache } from '@/features/chat/transcript-pages';
 
 /**
  * True when every loaded page of the transcript is empty (also for no pages).
+ * A send the hub refused leaves it empty: its rows are only on screen.
  *
  * It is the query's `select`, not a read after the fact: the observer then
  * holds a boolean, and a streamed reply patching the cache once per chunk
@@ -11,7 +13,7 @@ import type { MessagesCache } from '@/features/chat/transcript-pages';
  * registry) re-render once per chunk, and the layout carries the whole shell.
  */
 export function selectTranscriptIsEmpty(data: MessagesCache): boolean {
-  return data.pages.every((page) => page.messages.length === 0);
+  return data.pages.every((page) => page.messages.every(isRefusedRow));
 }
 
 /**
