@@ -209,6 +209,98 @@
       "frontmatter": {
         "d": "x y\nz\n"
       }
+    },
+    {
+      "name": "nested: a key under another key does not replace the top-level one",
+      "document": "---\nname: demo\ndescription: The skill\nmetadata:\n  description: Internal note\n  name: other\nlicense: MIT\n---\nbody\n",
+      "frontmatter": {
+        "name": "demo",
+        "description": "The skill",
+        "metadata": [],
+        "license": "MIT"
+      }
+    },
+    {
+      "name": "nested: a key under another key is not read when it comes first",
+      "document": "---\nmetadata:\n  short:\n    description: Deep\n  description: Internal\nname: demo\n---\n",
+      "frontmatter": {
+        "metadata": [],
+        "name": "demo"
+      }
+    },
+    {
+      "name": "nested: a list under a nested key does not join the parent",
+      "document": "---\nmetadata:\n  tags:\n    - a\n    - b\ntools:\n  - read\n---\n",
+      "frontmatter": {
+        "metadata": [],
+        "tools": [
+          "read"
+        ]
+      }
+    },
+    {
+      "name": "nested: keys and lists inside list items stay inside them",
+      "document": "---\nhooks:\n  - matcher: x\n    description: inner\n    steps:\n      - one\n  - second\nname: demo\n---\n",
+      "frontmatter": {
+        "hooks": [
+          "matcher: x",
+          "second"
+        ],
+        "name": "demo"
+      }
+    },
+    {
+      "name": "nested: a block scalar under a nested key",
+      "document": "---\nmetadata:\n  note: |\n    description: inner\n\n    - item\nname: demo\n---\n",
+      "frontmatter": {
+        "metadata": [],
+        "name": "demo"
+      }
+    },
+    {
+      "name": "nested: a tab counts as indentation",
+      "document": "---\ndescription: outer\nmetadata:\n\tdescription: inner\n---\n",
+      "frontmatter": {
+        "metadata": [],
+        "description": "outer"
+      }
+    },
+    {
+      "name": "nested: a list at the indentation of its key",
+      "document": "---\ntools:\n- read\n- write\nname: demo\n---\n",
+      "frontmatter": {
+        "tools": [
+          "read",
+          "write"
+        ],
+        "name": "demo"
+      }
+    },
+    {
+      "name": "nested: an indented line after a plain scalar is not a key",
+      "document": "---\ndescription: Use when\n  asked: often\nname: demo\n---\n",
+      "frontmatter": {
+        "description": "Use when",
+        "name": "demo"
+      }
+    },
+    {
+      "name": "nested: an indented block nests relative to its own first key",
+      "document": "---\n  name: demo\n  metadata:\n    name: inner\n  license: MIT\n---\n",
+      "frontmatter": {
+        "name": "demo",
+        "metadata": [],
+        "license": "MIT"
+      }
+    },
+    {
+      "name": "nested: a first key indented by mistake",
+      "document": "---\n  name: demo\ndescription: The skill\nmetadata:\n  description: inner\n---\n",
+      "frontmatter": {
+        "name": "demo",
+        "description": "The skill",
+        "metadata": []
+      }
     }
   ]
 }

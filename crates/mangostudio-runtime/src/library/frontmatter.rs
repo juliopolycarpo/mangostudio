@@ -5,7 +5,8 @@
 //! The parser is a deliberately tiny YAML subset — scalars, block scalars,
 //! inline arrays, block arrays — and its quirks are part of the wire: a scalar
 //! that `Number()` accepts becomes a number, so `name: 1e3` titles a resource
-//! `1000`. Every rule below mirrors a line of the TypeScript original, and
+//! `1000`. Only top-level keys are read; a mapping under a key reads as an empty
+//! array. Every rule below mirrors a line of the TypeScript original, and
 //! `tests/fixtures/library-markdown/frontmatter-cases.json` is the case table
 //! both hosts replay.
 
@@ -74,6 +75,10 @@ pub(crate) fn parse_frontmatter(markdown: &str) -> HashMap<String, FrontmatterVa
 fn parse_lines(lines: &[&str]) -> HashMap<String, FrontmatterValue> {
     let mut frontmatter = HashMap::new();
     let mut array_key: Option<String> = None;
+    let mut array_item_width: Option<usize> = None;
+    // The least indented key so far: a whole block may be indented, and a line
+    // indented further than its keys belongs to the value above it.
+    let mut key_width = usize::MAX;
     let mut index = 0;
     while let Some(line) = lines.get(index) {
         index += 1;
@@ -81,9 +86,14 @@ fn parse_lines(lines: &[&str]) -> HashMap<String, FrontmatterValue> {
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
+        let width = indentation_width(line);
         if let Some(key) = array_key.as_ref()
             && let Some(item) = trimmed.strip_prefix(ARRAY_ITEM_PREFIX)
         {
+            // A list inside an item is not part of this one.
+            if width > *array_item_width.get_or_insert(width) {
+                continue;
+            }
             let mut items = match frontmatter.remove(key) {
                 Some(FrontmatterValue::Array(items)) => items,
                 _ => Vec::new(),
@@ -92,7 +102,16 @@ fn parse_lines(lines: &[&str]) -> HashMap<String, FrontmatterValue> {
             frontmatter.insert(key.clone(), FrontmatterValue::Array(items));
             continue;
         }
+        if width > key_width {
+            // Before any item this is a mapping, whose own lists are not the
+            // parent's.
+            if array_item_width.is_none() {
+                array_key = None;
+            }
+            continue;
+        }
         array_key = None;
+        array_item_width = None;
         let Some(separator) = trimmed.find(':') else {
             continue;
         };
@@ -101,6 +120,7 @@ fn parse_lines(lines: &[&str]) -> HashMap<String, FrontmatterValue> {
         if key.is_empty() {
             continue;
         }
+        key_width = width;
         if raw.is_empty() {
             frontmatter.insert(key.to_string(), FrontmatterValue::Array(Vec::new()));
             array_key = Some(key.to_string());
@@ -210,6 +230,12 @@ impl BlockScalarHeader {
         text.push_str(&"\n".repeat(final_breaks));
         text
     }
+}
+
+/// YAML forbids tabs here, but a line that starts with one is still not a
+/// top-level key.
+fn indentation_width(line: &str) -> usize {
+    line.len() - line.trim_start_matches(['\t', ' ']).len()
 }
 
 fn leading_spaces(line: &str) -> usize {
