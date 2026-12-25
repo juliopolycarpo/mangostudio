@@ -957,7 +957,28 @@ describe('GitPanel', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Stage all and commit' }));
 
     expect(hooks.stage).toHaveBeenCalledWith({ all: true });
-    await waitFor(() => expect(hooks.commit).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('Committed abcdef1')).toBeInTheDocument();
+    expect(hooks.gitPush, 'expected no push after "Stage all and commit"').not.toHaveBeenCalled();
+  });
+
+  it('does not offer to stage everything while a file is conflicted', async () => {
+    const user = userEvent.setup();
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [],
+        unstaged: [{ path: 'src/other.ts', status: 'modified' }],
+        untracked: [],
+        conflicted: [{ path: 'src/panel.tsx', status: 'conflicted' }],
+        clean: false,
+      },
+    });
+
+    render(<Panel />);
+    await user.type(screen.getByRole('textbox', { name: 'Summary' }), 'Ship');
+    expect(screen.queryByText(/^Nothing is staged/)).not.toBeInTheDocument();
+    await openCommitMenu(user);
+    expect(screen.getByRole('menuitem', { name: 'Stage all and commit' })).toBeDisabled();
   });
 
   it('says why Commit changes is unavailable when only unstaged work exists', async () => {

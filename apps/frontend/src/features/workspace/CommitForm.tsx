@@ -27,7 +27,7 @@ export function CommitForm({
   branch,
   hasChanges,
   hasStagedChanges,
-  hasUnstagedWork,
+  canStageAll,
   amend,
   onEnterAmend,
   onExitAmend,
@@ -37,7 +37,7 @@ export function CommitForm({
   readonly branch: GitBranchInfo;
   readonly hasChanges: boolean;
   readonly hasStagedChanges: boolean;
-  readonly hasUnstagedWork: boolean;
+  readonly canStageAll: boolean;
   /** Amend mode is the panel's (`useAmendMode`): its menu can enter it on a clean tree, where this form is not drawn. */
   readonly amend: boolean;
   readonly onEnterAmend: () => void;
@@ -217,7 +217,7 @@ export function CommitForm({
         amend={amend}
         hasTitle={title.trim().length > 0}
         hasStagedChanges={hasStagedChanges}
-        hasUnstagedWork={hasUnstagedWork}
+        canStageAll={canStageAll}
         generating={generateMutation.isPending}
         canGenerate={hasChanges}
         onGenerate={() => void handleGenerate()}

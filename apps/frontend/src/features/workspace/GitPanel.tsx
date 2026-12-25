@@ -380,7 +380,8 @@ function RepositoryStatus({
   };
 
   const changes = [...status.unstaged, ...status.untracked];
-  const hasUnstagedWork = changes.length > 0 || status.conflicted.length > 0;
+  // Staging a conflicted file marks it as resolved, so nothing offers that for all at once.
+  const canStageAll = changes.length > 0 && status.conflicted.length === 0;
   const anyPending =
     stageMutation.isPending || unstageMutation.isPending || discardMutation.isPending;
   const discardText = discardRequest ? discardCopy(discardRequest, labels.discard) : null;
@@ -454,7 +455,7 @@ function RepositoryStatus({
               branch={status.branch}
               hasChanges={!status.clean}
               hasStagedChanges={status.staged.length > 0}
-              hasUnstagedWork={hasUnstagedWork}
+              canStageAll={canStageAll}
               amend={amend.active}
               onEnterAmend={amend.request}
               onExitAmend={amend.exit}
