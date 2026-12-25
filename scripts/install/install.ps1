@@ -4,7 +4,7 @@
 # https://github.com/juliopolycarpo/mangostudio/releases/latest/download/install.ps1.
 # The hub binary also embeds this file verbatim (see
 # apps/api/src/modules/updates/infrastructure/embedded-installers.ts) and runs
-# it locally for -Use, -Prune, and -Uninstall.
+# it locally for an upgrade, -Use, -Prune, and -Uninstall.
 #
 # This script is the only thing that writes the install layout under
 # MANGOSTUDIO_INSTALL_DIR. Forward-compatibility rule: an older binary's
@@ -53,7 +53,7 @@ function Show-Usage {
   Write-Host '  -Local <archive>  Install from a local archive (.zip release archive or .tgz npm tarball)'
   Write-Host '  -Use <version>    Point at an already installed version without downloading'
   Write-Host '  -Rollback         Point at the version that was current before the last switch'
-  Write-Host '  -Prune            Remove installed versions other than current and previous'
+  Write-Host '  -Prune            Remove installed versions other than current, previous and running ones'
   Write-Host '  -Uninstall        Remove the installed versions, the installer''s own files, the .cmd shim and'
   Write-Host '                    the user PATH entry; an install root or bin directory with other files'
   Write-Host '                    in it stays, and so does the PATH entry of that bin directory'
@@ -543,6 +543,45 @@ function Test-PrunePending([string]$Dir) {
   return -not (Test-ReparsePoint (Get-Item -LiteralPath $Dir -Force))
 }
 
+# Whether a program runs from this version directory. Windows refuses to open a
+# running executable for writing, however it was started; Get-Process would name
+# the `current` junction for a hub started through it. A hub whose version was
+# installed again runs from the copy Install-VersionTree set aside, and still
+# starts its runtime from $Dir. An executable that cannot be opened for another
+# reason counts as running: keeping a version is the side to err on.
+function Test-VersionRunning([string]$Dir) {
+  $replaced = Join-Path (Split-Path $Dir -Parent) ".rollback-$(Split-Path $Dir -Leaf)-*"
+  $copies = @($Dir) + @(Get-ChildItem -Path $replaced -Directory -Force | ForEach-Object { $_.FullName })
+  $executables = foreach ($copy in $copies) {
+    foreach ($name in @('mangostudio.exe', 'mangostudio-runtime.exe')) { Join-Path $copy $name }
+  }
+  foreach ($exePath in $executables) {
+    if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) { continue }
+    try {
+      [System.IO.File]::Open($exePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None).Dispose()
+    } catch {
+      return $true
+    }
+  }
+  return $false
+}
+
+# Whether $Version is what the install points at now or rolls back to.
+function Test-CurrentOrPrevious([string]$InstallRoot, [string]$BinDir, [string]$Version) {
+  $current = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
+  if ($Version -eq $current) { return $true }
+  $record = Read-OriginRecord (Join-Path $InstallRoot 'install-origin.json')
+  return $Version -eq (Get-RollbackVersion $record $current)
+}
+
+# Whether the process that made a scratch directory still runs. Its id is the
+# last part of the name: .install-<version>-<pid>, .staging-<version>-<pid>. A
+# copy Install-VersionTree set aside ends in a guid and has no owner to wait for.
+function Test-ScratchInUse([string]$Name) {
+  if ($Name -notmatch '[-.]([1-9]\d{0,8})$') { return $false }
+  return $null -ne (Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue)
+}
+
 function Test-ReparsePoint($Item) {
   return ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
 }
@@ -649,8 +688,8 @@ function Test-LockViolation($Failure) {
 # stream that holds it ($null when this host cannot lock: warned about and let
 # through, which is how installs ran before this lock existed). Throws only when
 # the holder outlasts MANGOSTUDIO_INSTALL_LOCK_TIMEOUT. Release it with
-# Exit-VersionLock.
-function Enter-VersionLock([string]$InstallRoot, [string]$Version) {
+# Exit-VersionLock. $TimeoutSeconds replaces that variable's value when given.
+function Enter-VersionLock([string]$InstallRoot, [string]$Version, [Nullable[double]]$TimeoutSeconds) {
   $lockPath = Join-Path $InstallRoot ".launcher-$Version.lock"
   New-Item -ItemType Directory -Force $InstallRoot | Out-Null
 
@@ -662,7 +701,7 @@ function Enter-VersionLock([string]$InstallRoot, [string]$Version) {
     return $null
   }
 
-  $timeout = Get-InstallLockTimeoutSeconds
+  $timeout = if ($null -ne $TimeoutSeconds) { $TimeoutSeconds } else { Get-InstallLockTimeoutSeconds }
   $waited = [System.Diagnostics.Stopwatch]::StartNew()
   $nextNotice = 0
   while ($true) {
@@ -944,8 +983,10 @@ function Test-SmokeOrFail([string]$Dir, [string]$Expected, [bool]$RemoveOnFailur
 # on Windows 11), but refuses while a process has it as its working directory
 # or holds another file in it open; that fails here with nothing changed.
 #
-# The smoke check ran on the scratch copy, so the version lock is held only for
-# this swap. The finally block also covers Ctrl-C, which skips a catch: during
+# The smoke check ran on the scratch copy, so the version lock is held only from
+# this swap until the caller has recorded the version: the prune of another
+# upgrade would remove one that nothing points at yet. Returns the lock for the
+# caller to release. The finally block also covers Ctrl-C, which skips a catch: during
 # the lock wait (up to an hour) or between the two renames.
 function Install-VersionTree([string]$InstallRoot, [string]$Version, [string]$TempInstall) {
   $installDir = Join-Path $InstallRoot $Version
@@ -973,8 +1014,8 @@ function Install-VersionTree([string]$InstallRoot, [string]$Version, [string]$Te
         Rename-Item -LiteralPath $replacedDir -NewName $Version -ErrorAction Continue
       }
       Remove-Item -LiteralPath $TempInstall -Recurse -Force -ErrorAction SilentlyContinue
+      Exit-VersionLock $versionLock
     }
-    Exit-VersionLock $versionLock
   }
 
   if (Test-Path -LiteralPath $replacedDir) {
@@ -983,28 +1024,33 @@ function Install-VersionTree([string]$InstallRoot, [string]$Version, [string]$Te
       Write-Host "The replaced copy is still in use and stays in $replacedDir; -Prune removes it after MangoStudio restarts."
     }
   }
+  return $versionLock
 }
 
 function Complete-Install([string]$InstallRoot, [string]$BinDir, [string]$OriginKind, [string]$ArchivePath, [string]$InstallVersion, [string]$SourceKind, [string]$SourceSha) {
   $installDir = Join-Path $InstallRoot $InstallVersion
   $tempInstall = Expand-InstallArchive $ArchivePath $InstallVersion $InstallRoot
   Test-SmokeOrFail $tempInstall $InstallVersion $true
-  Install-VersionTree $InstallRoot $InstallVersion $tempInstall
+  $versionLock = Install-VersionTree $InstallRoot $InstallVersion $tempInstall
+  try {
+    $oldVersion = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
 
-  $oldVersion = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
-
-  # Junction first: it is the pointer a restart resolves through, so a failure
-  # there has to stop the install while the shim and the origin record still
-  # name the previous version.
-  Set-CurrentJunction $InstallRoot $InstallVersion
-  $shimPath = Write-Shim $InstallRoot $InstallVersion $BinDir
-  Save-OriginRecord -InstallRoot $InstallRoot -OriginKind $OriginKind -NewVersion $InstallVersion `
-    -OldVersion $oldVersion -SourceKind $SourceKind -SourceSha $SourceSha -BinDir $BinDir
+    # Junction first: it is the pointer a restart resolves through, so a failure
+    # there has to stop the install while the shim and the origin record still
+    # name the previous version.
+    Set-CurrentJunction $InstallRoot $InstallVersion
+    $shimPath = Write-Shim $InstallRoot $InstallVersion $BinDir
+    Save-OriginRecord -InstallRoot $InstallRoot -OriginKind $OriginKind -NewVersion $InstallVersion `
+      -OldVersion $oldVersion -SourceKind $SourceKind -SourceSha $SourceSha -BinDir $BinDir
+  } finally {
+    Exit-VersionLock $versionLock
+  }
 
   $pathChanged = Add-UserPath $BinDir
 
   Write-Host "Installed MangoStudio $InstallVersion to $installDir"
   Write-Host "Created $shimPath"
+  if ($OriginKind -eq 'upgrade') { Invoke-PruneAfterUpgrade $InstallRoot $BinDir }
   if ($pathChanged) {
     Write-Host "Added $BinDir to your user PATH. Restart open shells before running mangostudio there."
   } else {
@@ -1130,12 +1176,20 @@ function Invoke-Rollback([string]$InstallRoot, [string]$BinDir, [string]$OriginK
   Invoke-Use $InstallRoot $BinDir $OriginKind $previous
 }
 
-function Invoke-Prune([string]$InstallRoot, [string]$BinDir) {
+# The last step of an upgrade the hub runs. The new version is in place by now, so
+# nothing that goes wrong here may fail the upgrade, and no other installer's lock
+# is worth more than a few seconds of it: what stays is removed next time.
+function Invoke-PruneAfterUpgrade([string]$InstallRoot, [string]$BinDir) {
+  try {
+    Invoke-Prune $InstallRoot $BinDir 5
+  } catch {
+    Write-Host "Old versions were not all removed; the next upgrade tries again. $($_.Exception.Message)"
+  }
+}
+
+function Invoke-Prune([string]$InstallRoot, [string]$BinDir, [Nullable[double]]$LockTimeoutSeconds) {
   $current = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
   if ([string]::IsNullOrWhiteSpace($current)) { Fail 'no current version recorded; nothing to prune against' }
-
-  $originFile = Join-Path $InstallRoot 'install-origin.json'
-  $previous = Get-RollbackVersion (Read-OriginRecord $originFile) $current
 
   # ForEach-Object runs its script block in a child scope, so a name this loop
   # could not remove is emitted to the pipeline rather than accumulated into an
@@ -1144,19 +1198,27 @@ function Invoke-Prune([string]$InstallRoot, [string]$BinDir) {
   $remaining = @(Get-ChildItem -Path $InstallRoot -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object {
       $name = $_.Name
       if (-not ((Test-InstalledVersion $_.FullName) -or (Test-PrunePending $_.FullName))) { return }
-      if ($name -eq $current) { return }
-      if ($previous -and $name -eq $previous) { return }
+      if (Test-CurrentOrPrevious $InstallRoot $BinDir $name) { return }
+
+      # Remove-Item would delete the runtime next to a running hub, which starts
+      # it on demand, before it stopped at the locked mangostudio.exe.
+      if (Test-VersionRunning $_.FullName) {
+        Write-Host "Kept $name, which is in use"
+        return $name
+      }
 
       # A launcher installing this version holds its lock while it moves a
       # tree in; a prune that outwaits it leaves the version for the next run.
       $versionLock = $null
       try {
-        $versionLock = Enter-VersionLock $InstallRoot $name
+        $versionLock = Enter-VersionLock $InstallRoot $name $LockTimeoutSeconds
       } catch {
         Write-Host "Could not remove $name (another installer holds its lock; run again once it finishes)"
         return $name
       }
       try {
+        # The installer that held the lock may have made this version the current one.
+        if (Test-CurrentOrPrevious $InstallRoot $BinDir $name) { return }
         Remove-Item -Path $_.FullName -Recurse -Force -ErrorAction Stop
         Write-Host "Removed $name"
       } catch {
@@ -1170,15 +1232,18 @@ function Invoke-Prune([string]$InstallRoot, [string]$BinDir) {
   # Leftover scratch directories from an install/upgrade that failed before
   # the swap (Expand-InstallArchive) or was interrupted mid-flight. They
   # never match the version-directory pattern above, so a plain prune leaves
-  # them to accumulate forever; sweep them explicitly.
+  # them to accumulate forever; sweep them explicitly. The one of a live process
+  # is not left over: an upgrade runs this script from its own.
   Get-ChildItem -Path $InstallRoot -Directory -Force -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match '^\.(install|staging|rollback)-\d+\.\d+\.\d+' } |
+    Where-Object { $_.Name -match '^\.(install|staging|rollback)-\d+\.\d+\.\d+' -and -not (Test-ScratchInUse $_.Name) } |
     ForEach-Object {
+      # In the catch, $_ is the error.
+      $name = $_.Name
       try {
         Remove-Item -Path $_.FullName -Recurse -Force -ErrorAction Stop
-        Write-Host "Removed $($_.Name)"
+        Write-Host "Removed $name"
       } catch {
-        Write-Host "Could not remove $($_.Name) (close editors or stop the process, then run again)"
+        Write-Host "Could not remove $name (close editors or stop the process, then run again)"
       }
     }
 

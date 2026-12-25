@@ -636,7 +636,7 @@ async function runInstallScript(
     // value, so an upgrade that installed, moved the pointer and scheduled a
     // restart would report `failed` because Windows still held a handle on the
     // script or the archive. The install scripts sweep leftover `.staging-*` /
-    // `.rollback-*` directories on the next `--prune`/`-Prune`, which is what
+    // `.rollback-*` directories at the end of the next upgrade, which is what
     // makes a failed cleanup recoverable rather than fatal.
     await d.removeDir(stagingDir).catch(() => undefined);
   }

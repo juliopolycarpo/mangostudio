@@ -82,7 +82,9 @@ do executável) e só então age. Numa instalação feita pelos scripts, o hub
 resolve o alvo, baixa e verifica o arquivo (`SHA256SUMS`, ou o `dist.integrity`
 do npm para um commit canary), e executa o script de instalação embutido no seu
 próprio binário com `--local`; o script move o ponteiro `current`, grava
-`install-origin.json` com `origin: upgrade` e limpa versões antigas. Depois um
+`install-origin.json` com `origin: upgrade` e limpa versões antigas. Ficam a
+versão atual, a anterior e qualquer versão que ainda esteja em execução, como a do
+hub depois de `--no-restart`; uma limpeza que falha não faz o upgrade falhar. Depois um
 hub em execução é reiniciado pelo ponteiro `current`. Numa instalação por
 gerenciador de pacotes (npm/bun/pnpm, Homebrew, Scoop, Cargo) o comando do
 gerenciador é impresso, ou executado com `--yes` no macOS e Linux; no Windows

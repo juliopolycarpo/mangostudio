@@ -315,7 +315,13 @@ Windows). The script extracts, smokes `mangostudio --version`, replaces the
 version directory while holding the per-version lock the Cargo launcher takes
 (`.launcher-<version>.lock` in the dist root), so a script and a launcher
 installing one version take turns, moves the `current` pointer, rewrites
-`install-origin.json` with `origin: upgrade`, and prunes. A prune takes the same
+`install-origin.json` with `origin: upgrade`, and prunes. The prune keeps the
+current version, the previous one, and any version a process still runs from: with
+`--no-restart` that is the running hub, which starts its runtime from its own version
+directory. Such a version goes with a later upgrade, or on Windows when the hub
+next starts. The prune waits at most 5 seconds for a lock, and one that fails is
+reported without failing the upgrade. An install you run yourself, `--use` and
+`--rollback` do not prune. A prune takes the same
 lock before it removes a version, which creates that version's lock file if it
 was missing and leaves it behind: the empty `.launcher-<version>.lock` files of
 pruned versions stay in the dist root. They are harmless and are not deleted,
