@@ -219,6 +219,8 @@ describe('ProviderSettingsPage', () => {
 
     await screen.findByText('DeepSeek');
     expect(screen.getByLabelText(/max output tokens/i)).toBeInTheDocument();
+    expect(screen.getByText('Reasoning and thinking')).toBeInTheDocument();
+    expect(screen.getByText('Tool configuration')).toBeInTheDocument();
   });
 
   it('does not render explicit save actions', async () => {

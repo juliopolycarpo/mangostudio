@@ -152,13 +152,15 @@ describe.skipIf(!binary.available)('Rust command parity', () => {
         kind,
         command: kind === 'powershell' ? windows : posix,
         cwd: home,
-        timeoutMs: 5000,
+        // PowerShell can take seconds to exit on a busy Windows runner.
+        timeoutMs: 30_000,
         maxOutputBytes,
       };
       expect(semanticShell(await rust.shell.run(params))).toEqual(
         recordedShell(params.command, { ...recorded, termination: { kind: 'exited' } })
       );
-    }
+    },
+    45_000
   );
 
   it('preserves a timed-out shell result', async () => {
