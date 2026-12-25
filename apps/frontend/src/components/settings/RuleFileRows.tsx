@@ -7,7 +7,9 @@ import type {
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Toggle, ToggleSwitch } from '@/components/ui/Toggle';
+import { useRuleFileProblem } from '@/hooks/use-rule-file-problem';
 import { useSavedTextDraft } from '@/hooks/use-saved-text-draft';
+import { formatMessage } from '@/lib/i18n-format';
 
 import { SettingsRow } from './SettingsRow';
 import { SettingsSegmented } from './SettingsSegmented';
@@ -32,6 +34,8 @@ interface RuleFileRowsProps {
     removeRule: string;
     rulePathLabel: string;
     rulePathPlaceholder: string;
+    /** Carries `{reason}`, the hub's own words. */
+    rulePathProblem: string;
   };
 }
 
@@ -61,6 +65,11 @@ export function RuleFileRows({
   labels,
 }: RuleFileRowsProps) {
   const path = useSavedTextDraft(setting.path, (next) => onSavePath?.(next));
+  // Asked about the saved path only, and never while it is being typed. A built-in
+  // file has no path field, and its path is the hub's to resolve.
+  const checked = !isFixed && !path.focused && path.props.value === setting.path;
+  const reason = useRuleFileProblem(checked ? setting.path : '');
+  const problem = reason ? formatMessage(labels.rulePathProblem, { reason }) : undefined;
 
   const roleOptions: { value: PromptInjectionRole; label: string }[] = [
     { value: 'system', label: labels.injectionRoleSystem },
@@ -98,7 +107,10 @@ export function RuleFileRows({
               label={labels.rulePathLabel}
               placeholder={labels.rulePathPlaceholder}
               {...path.props}
+              error={problem}
             />
+            {/* The field's description is not read out when it appears; this is. */}
+            <output className="sr-only">{problem}</output>
             <UnsavedTextNote shown={path.failed} />
           </div>
           <div className="flex h-8 items-center gap-3">
