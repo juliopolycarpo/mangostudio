@@ -51,13 +51,21 @@ const READY_BYTES: usize = STATUS_BYTES + 1;
 /// on each target instead of naming that alias.
 pub(super) const TERMINAL_SESSION_CLEANUP_SECONDS: i32 = 10;
 
+/// What the runtime keeps to steer a terminal besides its byte streams.
+struct PtyControl {
+    master: OwnedFd,
+    /// Path of the side the shell uses. An open descriptor to it would keep the terminal from
+    /// reporting its end, so it is opened only for the moment it is needed.
+    replica: Option<CString>,
+}
+
 pub struct GuardianChild {
     pid: libc::pid_t,
     target_pid: Option<libc::pid_t>,
     stdin: Option<Box<dyn AsyncWrite + Send + Unpin>>,
     stdout: Option<Box<dyn AsyncRead + Send + Unpin>>,
     stderr: Option<Receiver>,
-    pty_control: Option<OwnedFd>,
+    pty_control: Option<PtyControl>,
     ready: Receiver,
     status: Receiver,
     exec_error: Receiver,
@@ -82,6 +90,7 @@ impl GuardianChild {
             .ok_or_else(|| {
                 io::Error::new(io::ErrorKind::Unsupported, "process has no pseudo-terminal")
             })?
+            .master
             .try_clone()?;
         Ok(async move {
             run_blocking(move || {
@@ -100,6 +109,16 @@ impl GuardianChild {
             })
             .await
         })
+    }
+
+    /// See [`super::PtyChild::input_discarder`].
+    pub(super) fn input_discarder(&self) -> Option<super::InputDiscarder> {
+        let control = self.pty_control.as_ref()?;
+        let replica = control.replica.clone()?;
+        let master = control.master.try_clone().ok()?;
+        Some(std::sync::Arc::new(move || {
+            discard_interrupted_input(&master, &replica)
+        }))
     }
 
     pub(super) fn id(&self) -> Option<u32> {
@@ -404,25 +423,26 @@ impl AsyncWrite for PtyWriter {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         loop {
-            let mut guard = match self.0.poll_write_ready(cx) {
-                Poll::Ready(Ok(guard)) => guard,
+            // Tried before asking whether there is room: macOS does not report the room that
+            // `discard_interrupted_input` makes, and the Ctrl+C written next would wait for good.
+            // SAFETY: `buf` is readable for its full length and the owned fd is nonblocking.
+            let written = unsafe {
+                libc::write(self.0.get_ref().as_raw_fd(), buf.as_ptr().cast(), buf.len())
+            };
+            if written >= 0 {
+                return Poll::Ready(Ok(written as usize));
+            }
+            let error = io::Error::last_os_error();
+            match error.kind() {
+                io::ErrorKind::Interrupted => continue,
+                io::ErrorKind::WouldBlock => {}
+                _ => return Poll::Ready(Err(error)),
+            }
+            // The next round writes again after clearing, so room that appeared meanwhile is used.
+            match self.0.poll_write_ready(cx) {
+                Poll::Ready(Ok(mut guard)) => guard.clear_ready(),
                 Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
                 Poll::Pending => return Poll::Pending,
-            };
-            let result = guard.try_io(|inner| {
-                // SAFETY: `buf` is readable for its full length and the owned fd is nonblocking.
-                let written = unsafe {
-                    libc::write(inner.get_ref().as_raw_fd(), buf.as_ptr().cast(), buf.len())
-                };
-                if written < 0 {
-                    Err(io::Error::last_os_error())
-                } else {
-                    Ok(written as usize)
-                }
-            });
-            match result {
-                Ok(result) => return Poll::Ready(result),
-                Err(_) => continue,
             }
         }
     }
@@ -440,7 +460,7 @@ struct RawGuardianChild {
     stdin: Option<OwnedFd>,
     stdout: OwnedFd,
     stderr: OwnedFd,
-    pty_control: Option<OwnedFd>,
+    pty_control: Option<PtyControl>,
     ready: OwnedFd,
     status: OwnedFd,
     exec_error: OwnedFd,
@@ -679,14 +699,17 @@ fn spawn_raw(request: &ProcessRequest, pty: Option<(u16, u16)>) -> io::Result<Ra
         if let Some((cols, rows)) = pty {
             let (master, slave) = open_pty(cols, rows)?;
             let input = master.try_clone()?;
-            let resize = master.try_clone()?;
+            let control = PtyControl {
+                master: master.try_clone()?,
+                replica: replica_path(&slave),
+            };
             (
                 slave.try_clone()?,
                 Some(input),
                 master,
                 slave.try_clone()?,
                 slave,
-                Some(resize),
+                Some(control),
             )
         } else {
             let (stdout_read, stdout_write) = pipe_cloexec()?;
@@ -790,6 +813,58 @@ fn open_pty(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
     set_cloexec(&master)?;
     set_cloexec(&slave)?;
     Ok((master, slave))
+}
+
+/// The byte Ctrl+C sends.
+const INTERRUPT_BYTE: libc::cc_t = 0x03;
+
+/// Path of a terminal's replica side, or `None` when the system cannot name it.
+fn replica_path(replica: &OwnedFd) -> Option<CString> {
+    let mut name = [0_u8; 256];
+    // SAFETY: `name` is writable for the length passed and `replica` is an open terminal.
+    let failed =
+        unsafe { libc::ttyname_r(replica.as_raw_fd(), name.as_mut_ptr().cast(), name.len()) };
+    if failed != 0 {
+        return None;
+    }
+    std::ffi::CStr::from_bytes_until_nul(&name)
+        .ok()
+        .map(CString::from)
+}
+
+/// Throws away input the terminal's program has not read, if Ctrl+C means "interrupt" there.
+///
+/// The kernel does the same when it processes Ctrl+C, but once its input queue is full the
+/// Ctrl+C itself cannot get in. Flushing the master side leaves the line discipline's part of
+/// the queue in place, so this flushes the replica.
+fn discard_interrupted_input(master: &OwnedFd, replica: &CString) -> io::Result<bool> {
+    // SAFETY: `termios` is a plain C structure that `tcgetattr` fills before it is read.
+    let mut attributes: libc::termios = unsafe { std::mem::zeroed() };
+    // SAFETY: `master` is an open terminal and `attributes` is valid storage.
+    if unsafe { libc::tcgetattr(master.as_raw_fd(), &raw mut attributes) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if attributes.c_lflag & libc::ISIG == 0 || attributes.c_cc[libc::VINTR] != INTERRUPT_BYTE {
+        return Ok(false);
+    }
+    // SAFETY: `replica` is NUL-terminated; `O_NOCTTY` keeps it from becoming the runtime's own
+    // controlling terminal.
+    let descriptor = unsafe {
+        libc::open(
+            replica.as_ptr(),
+            libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if descriptor < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `open` returned an owned descriptor exactly once.
+    let replica = unsafe { OwnedFd::from_raw_fd(descriptor) };
+    // SAFETY: `replica` is an open terminal.
+    if unsafe { libc::tcflush(replica.as_raw_fd(), libc::TCIFLUSH) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(true)
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]

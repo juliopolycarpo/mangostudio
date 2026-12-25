@@ -17,6 +17,7 @@ import {
   TERMINAL_CHUNK_MAX_BYTES,
   TERMINAL_SOCKET_CLOSE_CODES,
   TERMINAL_SOCKET_MAX_PENDING_MESSAGES,
+  type TerminalClientMessage,
   type TerminalExit,
 } from '@mangostudio/shared/terminal';
 import { Elysia, t } from 'elysia';
@@ -45,6 +46,16 @@ const logger = createDiagnosticLogger('terminals-ws');
 /** Standard "malformed frame" WS close code. */
 const PROTOCOL_ERROR_CLOSE_CODE = 1003;
 
+type TerminalInputMessage = Extract<TerminalClientMessage, { type: 'data' | 'resize' }>;
+
+/** An input frame in `inputChain`. */
+interface QueuedInput {
+  readonly message: TerminalInputMessage;
+  readonly generation: number;
+  /** False once its turn has come. */
+  waiting: boolean;
+}
+
 interface TerminalSocketState {
   session: BrowserSession | null;
   releaseSession: (() => void) | null;
@@ -57,10 +68,17 @@ interface TerminalSocketState {
   loginReplayRemaining: number | null;
   unsubscribeOutput: (() => void) | null;
   socketClosed: boolean;
-  /** Serializes async message handlers so client writes cannot reorder. */
-  messageChain: Promise<void>;
-  /** Frames appended to `messageChain` and not yet run, bounded by the shared cap. */
-  pendingMessageCount: number;
+  /** Serializes `data` and `resize` so what the user typed cannot reorder. */
+  inputChain: Promise<void>;
+  /** Input frames whose handler has not finished, bounded by the shared cap. */
+  pendingInputCount: number;
+  /** When the input frame now at the runtime was sent there; null while none is. */
+  inputSentAt: number | null;
+  /** Raised to drop the `data` frames still waiting in `inputChain`. */
+  inputGeneration: number;
+  /** Acknowledged bytes not yet passed on; frames that arrive during a request add up here. */
+  unsentAckBytes: number;
+  ackInFlight: boolean;
 }
 
 interface TerminalSocket {
@@ -85,10 +103,25 @@ export interface TerminalSocketRouteDependencies {
   readonly allowedOrigins?: readonly string[];
   /** Pause before the one retry of a transiently refused write; tests shorten it. */
   readonly writeRetryDelayMs?: number;
+  /** How long a write goes unanswered before Ctrl+C may overtake it; tests shorten it. */
+  readonly blockedInputMs?: number;
 }
 
 /** Long enough for a stalled consent read to clear, short enough to stay under typing latency. */
 const DEFAULT_WRITE_RETRY_DELAY_MS = 250;
+
+/**
+ * A program that reads its input answers a write in milliseconds, a slow remote link in some
+ * hundred. Past this, the write waits for a program that is not reading.
+ */
+const DEFAULT_BLOCKED_INPUT_MS = 1_000;
+
+/** What Ctrl+C sends. */
+const INTERRUPT_BYTE = 0x03;
+
+function isInterrupt(message: TerminalInputMessage): boolean {
+  return message.type === 'data' && message.data.length === 1 && message.data[0] === INTERRUPT_BYTE;
+}
 
 function toClientBytes(message: string | Buffer): Uint8Array | null {
   // The client never sends a text frame; one arriving is a protocol error.
@@ -99,6 +132,7 @@ function toClientBytes(message: string | Buffer): Uint8Array | null {
 export function createTerminalSocketRoutes(dependencies: TerminalSocketRouteDependencies = {}) {
   const service = dependencies.service ?? terminalSessionService;
   const writeRetryDelayMs = dependencies.writeRetryDelayMs ?? DEFAULT_WRITE_RETRY_DELAY_MS;
+  const blockedInputMs = dependencies.blockedInputMs ?? DEFAULT_BLOCKED_INPUT_MS;
   const resolveHandshake = createBrowserSocketHandshake({
     resolveSession: dependencies.resolveSession,
     allowedOrigins: dependencies.allowedOrigins,
@@ -320,11 +354,11 @@ export function createTerminalSocketRoutes(dependencies: TerminalSocketRouteDepe
 
   /**
    * Delivers one `data` frame, then tells the browser when the runtime refused
-   * it. Runs inside the socket's serialized message chain, so the single retry
+   * it. Runs inside the socket's serialized input chain, so the single retry
    * of a transient refusal holds every later frame behind it and input cannot
-   * reorder. The failure is reported rather than rethrown: the generic handler
-   * below only logs, and keystrokes that vanish with no feedback look like a
-   * live shell that ignores the user.
+   * reorder. The failure is reported to the browser, not only logged:
+   * keystrokes that vanish with no feedback look like a live shell that ignores
+   * the user.
    */
   async function writeInput(
     state: TerminalSocketState,
@@ -360,63 +394,147 @@ export function createTerminalSocketRoutes(dependencies: TerminalSocketRouteDepe
     }
   }
 
-  async function handleClientMessage(socket: TerminalSocket, bytes: Uint8Array): Promise<void> {
+  /**
+   * Handles one frame. Only input waits its turn: a program that does not read its input holds a
+   * write open for as long as it likes, and the output it prints meanwhile still has to be
+   * acknowledged and the browser's heartbeat answered.
+   */
+  function handleClientMessage(
+    socket: TerminalSocket,
+    client: TerminalRuntimeClient,
+    message: TerminalClientMessage
+  ): void {
     const state = socket.terminalSocket;
-    const client = state.client;
-    // A message already queued in `messageChain` when a takeover closes this
-    // socket must not reach the runtime after the fact: `state.client` is
-    // never cleared, so only `socketClosed` catches a dequeued handler that
-    // starts running after the close.
-    if (!client || state.socketClosed) return;
+    switch (message.type) {
+      case 'ping':
+        state.relay?.push(encodeTerminalServerMessage({ type: 'pong' }));
+        return;
+      case 'ack':
+        acknowledge(state, client, message.bytes);
+        return;
+      case 'data':
+      case 'resize':
+        break;
+    }
 
-    let decoded: ReturnType<typeof decodeTerminalClientMessage>;
-    try {
-      decoded = decodeTerminalClientMessage(bytes);
-    } catch (error) {
-      logger.warn('malformed_client_frame', {
-        sessionId: state.sessionId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      socket.close(PROTOCOL_ERROR_CLOSE_CODE, 'Malformed frame');
+    // Admitted before it is enqueued: each frame costs a round trip to the runtime, so a client
+    // that sends faster than the runtime answers would otherwise grow this chain, and retain its
+    // bytes, without bound. `/api/ws` bounds its own chain the same way.
+    if (state.pendingInputCount >= TERMINAL_SOCKET_MAX_PENDING_MESSAGES) {
+      socket.close(TERMINAL_SOCKET_CLOSE_CODES.RATE_LIMITED, 'Message queue limit exceeded');
       return;
     }
+    state.pendingInputCount += 1;
 
+    const frame: QueuedInput = { message, generation: state.inputGeneration, waiting: true };
+    state.inputChain = state.inputChain.then(async () => {
+      const dropped = message.type === 'data' && frame.generation !== state.inputGeneration;
+      frame.waiting = false;
+      try {
+        // A frame still queued when a takeover closes this socket must not reach the runtime.
+        if (state.socketClosed || dropped) return;
+        state.inputSentAt = performance.now();
+        await sendInput(state, client, message);
+      } finally {
+        state.inputSentAt = null;
+        state.pendingInputCount -= 1;
+      }
+    });
+    if (isInterrupt(message)) void overtakeBlockedInput(state, client, frame);
+  }
+
+  /**
+   * Lets a queued Ctrl+C past input the program is not reading. The rest of the paste is dropped,
+   * as a terminal does with unread input on Ctrl+C; the runtime drops the part it already has.
+   */
+  async function overtakeBlockedInput(
+    state: TerminalSocketState,
+    client: TerminalRuntimeClient,
+    interrupt: QueuedInput
+  ): Promise<void> {
+    while (
+      interrupt.waiting &&
+      !state.socketClosed &&
+      interrupt.generation === state.inputGeneration
+    ) {
+      const unansweredMs = state.inputSentAt === null ? 0 : performance.now() - state.inputSentAt;
+      if (unansweredMs >= blockedInputMs) {
+        state.inputGeneration += 1;
+        state.pendingInputCount += 1;
+        await sendInput(state, client, interrupt.message);
+        state.pendingInputCount -= 1;
+        return;
+      }
+      await Bun.sleep(blockedInputMs - unansweredMs);
+    }
+  }
+
+  /** Sends one input frame to the runtime; a failure is reported or logged, never thrown. */
+  async function sendInput(
+    state: TerminalSocketState,
+    client: TerminalRuntimeClient,
+    message: TerminalInputMessage
+  ): Promise<void> {
+    if (message.type === 'data') {
+      service.recordRendered(state.sessionId);
+      await writeInput(state, client, Buffer.from(message.data).toString('base64'));
+      return;
+    }
+    const { cols, rows } = message;
     try {
-      switch (decoded.type) {
-        case 'data':
-          service.recordRendered(state.sessionId);
-          await writeInput(state, client, Buffer.from(decoded.data).toString('base64'));
-          return;
-        case 'resize':
-          await client.terminal.resize({
-            sessionId: state.sessionId,
-            cols: decoded.cols,
-            rows: decoded.rows,
-          });
-          service.recordResize(state.sessionId, decoded.cols, decoded.rows);
-          return;
-        case 'ack':
-          service.recordRendered(state.sessionId);
-          if (state.loginReplayRemaining !== null && state.viewer) {
-            state.loginReplayRemaining -= decoded.bytes;
-            if (state.loginReplayRemaining <= 0) {
-              state.loginReplayRemaining = null;
-              service.completeFirstLoginAttach(state.sessionId, state.viewer);
-            }
-          }
-          await client.terminal.ack({ sessionId: state.sessionId, bytes: decoded.bytes });
-          return;
-        case 'ping':
-          state.relay?.push(encodeTerminalServerMessage({ type: 'pong' }));
-          return;
+      await client.terminal.resize({ sessionId: state.sessionId, cols, rows });
+      service.recordResize(state.sessionId, cols, rows);
+    } catch (error) {
+      logFrameFailure(state, 'resize', error);
+    }
+  }
+
+  function acknowledge(
+    state: TerminalSocketState,
+    client: TerminalRuntimeClient,
+    bytes: number
+  ): void {
+    service.recordRendered(state.sessionId);
+    if (state.loginReplayRemaining !== null && state.viewer) {
+      state.loginReplayRemaining -= bytes;
+      if (state.loginReplayRemaining <= 0) {
+        state.loginReplayRemaining = null;
+        service.completeFirstLoginAttach(state.sessionId, state.viewer);
+      }
+    }
+    state.unsentAckBytes += bytes;
+    if (!state.ackInFlight) void relayAcks(state, client);
+  }
+
+  /** Passes acknowledged bytes on, one request at a time, so a flood of acks holds no memory. */
+  async function relayAcks(
+    state: TerminalSocketState,
+    client: TerminalRuntimeClient
+  ): Promise<void> {
+    state.ackInFlight = true;
+    try {
+      while (state.unsentAckBytes > 0 && !state.socketClosed) {
+        const bytes = state.unsentAckBytes;
+        state.unsentAckBytes = 0;
+        await client.terminal.ack({ sessionId: state.sessionId, bytes });
       }
     } catch (error) {
-      logger.warn('client_frame_failed', {
-        sessionId: state.sessionId,
-        type: decoded.type,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      logFrameFailure(state, 'ack', error);
+    } finally {
+      state.ackInFlight = false;
     }
+  }
+
+  function logFrameFailure(
+    state: TerminalSocketState,
+    type: TerminalClientMessage['type'],
+    error: unknown
+  ): void {
+    logger.warn('client_frame_failed', {
+      sessionId: state.sessionId,
+      type,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 
   return new Elysia({ name: 'terminal-socket-routes' })
@@ -434,8 +552,12 @@ export function createTerminalSocketRoutes(dependencies: TerminalSocketRouteDepe
           loginReplayRemaining: null,
           unsubscribeOutput: null,
           socketClosed: false,
-          messageChain: Promise.resolve(),
-          pendingMessageCount: 0,
+          inputChain: Promise.resolve(),
+          pendingInputCount: 0,
+          inputSentAt: null,
+          inputGeneration: 0,
+          unsentAckBytes: 0,
+          ackInFlight: false,
         } satisfies TerminalSocketState,
       };
     })
@@ -481,27 +603,20 @@ export function createTerminalSocketRoutes(dependencies: TerminalSocketRouteDepe
           return;
         }
 
-        // Admitted before it is enqueued: each frame costs a serialized round
-        // trip to the runtime, so a client that sends faster than the runtime
-        // answers would otherwise grow this chain — and retain its bytes —
-        // without bound. `/api/ws` bounds its own chain the same way.
-        if (state.pendingMessageCount >= TERMINAL_SOCKET_MAX_PENDING_MESSAGES) {
-          socket.close(TERMINAL_SOCKET_CLOSE_CODES.RATE_LIMITED, 'Message queue limit exceeded');
+        // Nothing to relay to until `attach` has claimed the session.
+        if (!state.client) return;
+        let message: TerminalClientMessage;
+        try {
+          message = decodeTerminalClientMessage(bytes);
+        } catch (error) {
+          logger.warn('malformed_client_frame', {
+            sessionId: state.sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          socket.close(PROTOCOL_ERROR_CLOSE_CODE, 'Malformed frame');
           return;
         }
-
-        // Serialized per socket: a write and the resize behind it must reach
-        // the runtime in the order the browser sent them.
-        state.pendingMessageCount += 1;
-        const run = (): Promise<void> =>
-          handleClientMessage(socket, bytes).finally(() => {
-            state.pendingMessageCount -= 1;
-          });
-        const queued = state.messageChain.then(run, run);
-        state.messageChain = queued.then(
-          () => undefined,
-          () => undefined
-        );
+        handleClientMessage(socket, state.client, message);
       },
       drain(rawSocket) {
         const socket = rawSocket as unknown as TerminalSocket;

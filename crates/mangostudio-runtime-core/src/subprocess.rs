@@ -76,6 +76,10 @@ pub const TERMINAL_SESSION_CLEANUP_BOUND: std::time::Duration = std::time::Durat
     unix_guardian::TERMINAL_SESSION_CLEANUP_SECONDS.unsigned_abs() as u64,
 );
 
+/// Discards a terminal's unread input when Ctrl+C is an interrupt there; answers whether it did.
+#[doc(hidden)]
+pub type InputDiscarder = std::sync::Arc<dyn Fn() -> io::Result<bool> + Send + Sync>;
+
 /// PTY child with the same guardian or Job ownership as a bounded process.
 #[doc(hidden)]
 pub struct PtyChild(PlatformChild);
@@ -108,6 +112,12 @@ impl PtyChild {
 
     pub fn take_input(&mut self) -> Option<Box<dyn tokio::io::AsyncWrite + Send + Unpin>> {
         self.0.take_stdin()
+    }
+
+    /// Makes room for a Ctrl+C that a full input queue would keep out. `None` where input cannot
+    /// back up. The call blocks briefly, so run it off the executor.
+    pub fn input_discarder(&self) -> Option<InputDiscarder> {
+        self.0.input_discarder()
     }
 
     pub async fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {

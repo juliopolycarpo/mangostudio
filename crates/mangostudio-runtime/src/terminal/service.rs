@@ -45,6 +45,8 @@ const _: () = assert!(
     "expected the PTY pool to admit at least MAX_TERMINAL_SESSIONS children"
 );
 const MAX_WRITE_BYTES: usize = 16 * 1024 - 1;
+/// What Ctrl+C sends.
+const INTERRUPT_BYTE: u8 = 0x03;
 const CONSENT_POLL: Duration = Duration::from_millis(100);
 /// How long a confirmed shell grant keeps carrying live-session input when a later read cannot
 /// answer in time. Fail-closed still holds once it lapses; an explicit denial ignores it.
@@ -436,7 +438,18 @@ impl Service {
                 &format!("at most {MAX_WRITE_BYTES} raw terminal input bytes"),
             ));
         }
-        let _operation = entry.operation.lock().await;
+        let _operation = match entry.operation.try_lock() {
+            Ok(operation) => operation,
+            Err(_) => {
+                // A program that stopped reading holds the write before this one. Ctrl+C must
+                // still reach it, as it does in a terminal whose input queue is not full.
+                if data == [INTERRUPT_BYTE] {
+                    self.recheck(&entry, "terminal.write").await?;
+                    entry.handle.abandon_blocked_write();
+                }
+                entry.operation.lock().await
+            }
+        };
         if entry.closed.load(Ordering::Acquire) {
             return Err(not_found(&params.session_id));
         }

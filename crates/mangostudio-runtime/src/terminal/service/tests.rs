@@ -37,6 +37,8 @@ impl PtyHandle for FakePtyHandle {
         Box::pin(async { Ok(()) })
     }
 
+    fn abandon_blocked_write(&self) {}
+
     fn close_is_settled(&self) -> bool {
         false
     }
@@ -69,6 +71,8 @@ impl PtyHandle for StalledClosePtyHandle {
     fn resize(&self, _cols: u16, _rows: u16) -> PtyFuture<'_, std::io::Result<()>> {
         unreachable!("expired login must not receive resizes")
     }
+
+    fn abandon_blocked_write(&self) {}
 
     fn close_is_settled(&self) -> bool {
         self.settled.load(std::sync::atomic::Ordering::Acquire)
@@ -111,6 +115,7 @@ struct RecordingPtyState {
     settles_on_close_failure: bool,
     launches: Vec<(PathBuf, Vec<std::ffi::OsString>)>,
     writes: Vec<Vec<u8>>,
+    abandoned_writes: usize,
     sizes: Vec<(u16, u16)>,
     on_data: Option<PtyOutput>,
     on_exit: Option<Arc<dyn Fn(crate::terminal::pty::PtyExit) + Send + Sync>>,
@@ -131,6 +136,10 @@ impl PtyHandle for RecordingPtyHandle {
     fn resize(&self, cols: u16, rows: u16) -> PtyFuture<'_, std::io::Result<()>> {
         self.0.lock().unwrap().sizes.push((cols, rows));
         Box::pin(async { Ok(()) })
+    }
+
+    fn abandon_blocked_write(&self) {
+        self.0.lock().unwrap().abandoned_writes += 1;
     }
 
     fn close_is_settled(&self) -> bool {
@@ -688,6 +697,38 @@ async fn close_does_not_wait_for_a_blocked_terminal_write() {
     .expect("terminal.close must not wait for a blocked terminal write")
     .unwrap();
     assert_eq!(*closes.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn only_ctrl_c_gives_up_a_write_the_program_does_not_read() {
+    let (_dir, service, state) = prepared_service();
+    service
+        .open(open_params(), fake_session(), CancellationToken::new())
+        .await
+        .expect("terminal opens");
+    let id = open_params().session_id;
+    let entry = service.require(&id).unwrap();
+    for (input, expected) in [("a", 0), ("\u{3}", 1)] {
+        let busy = entry.operation.lock().await;
+        let write = service.write(WriteParams {
+            session_id: id.clone(),
+            data: base64::Engine::encode(&super::STANDARD, input),
+        });
+        tokio::pin!(write);
+        let waited = tokio::time::timeout(std::time::Duration::from_millis(100), &mut write).await;
+        assert!(
+            waited.is_err(),
+            "{input:?} must wait for the write before it"
+        );
+        assert_eq!(
+            state.lock().unwrap().abandoned_writes,
+            expected,
+            "expected {expected} abandoned write(s) after {input:?}"
+        );
+        drop(busy);
+        write.await.expect("the write is delivered afterwards");
+    }
+    assert_eq!(state.lock().unwrap().writes, [b"a".to_vec(), vec![3]]);
 }
 
 #[tokio::test]
