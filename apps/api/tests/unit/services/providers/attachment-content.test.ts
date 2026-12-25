@@ -2,9 +2,8 @@ import { describe, expect, it } from 'bun:test';
 
 import {
   type AttachmentRoute,
-  isAttachmentSupportedByProvider,
   OPENAI_IMAGE_TYPES,
-  unsupportedAttachmentNotes,
+  selectAttachments,
 } from '../../../../src/services/providers/core/attachment-content';
 import type {
   ModelCapabilities,
@@ -76,11 +75,123 @@ describe('what of an attachment reaches a model', () => {
   ];
 
   it.each(cases)('$name', ({ file, capabilities, reason }) => {
-    expect(isAttachmentSupportedByProvider(file, capabilities, IMAGES_ONLY)).toBe(reason === null);
-    expect(unsupportedAttachmentNotes([file], capabilities, IMAGES_ONLY)).toEqual(
+    const { sent, notes } = selectAttachments([file], capabilities, IMAGES_ONLY);
+
+    expect(sent.map(({ attachment }) => attachment)).toEqual(reason === null ? [file] : []);
+    expect(notes).toEqual(
       reason === null
         ? []
         : [`[Attachment "file" (${file.mimeType}, 4 bytes) was not sent because ${reason}.]`]
     );
+  });
+
+  it('a route that needs a known model keeps the file from an unknown one', () => {
+    const { sent, notes } = selectAttachments([PNG], undefined, {
+      ...IMAGES_ONLY,
+      knownModelsOnly: true,
+    });
+
+    expect(sent).toEqual([]);
+    expect(notes).toEqual([
+      '[Attachment "file" (image/png, 4 bytes) was not sent because MangoStudio does not know whether this model accepts image attachments.]',
+    ]);
+  });
+});
+
+describe('the limits of one request', () => {
+  const LIMITED: AttachmentRoute = {
+    kinds: ['image', 'pdf', 'text'],
+    imageTypes: ['image/png'],
+    limits: {
+      imageBase64Bytes: 400_000,
+      imageSidePixels: (imageCount) => (imageCount >= 3 ? 1000 : 2000),
+      pdfPages: 100,
+      textBytes: 200_000,
+      totalBase64Bytes: 800_000,
+    },
+  };
+  const sized = (
+    kind: 'image' | 'pdf' | 'text',
+    originalName: string,
+    byteLength: number,
+    facts: Partial<ProviderRuntimeAttachment> = {}
+  ): ProviderRuntimeAttachment => ({
+    ...attachment(kind, { image: 'image/png', pdf: 'application/pdf', text: 'text/plain' }[kind]),
+    originalName,
+    sizeBytes: byteLength,
+    bytes: new Uint8Array(byteLength),
+    ...facts,
+  });
+  const image = (name: string, side: number) =>
+    sized('image', name, 30, { imageSize: { width: side, height: 10 } });
+
+  const cases: ReadonlyArray<{
+    name: string;
+    files: ProviderRuntimeAttachment[];
+    sent: string[];
+    reasons: string[];
+  }> = [
+    {
+      name: 'an image is measured as base64',
+      files: [sized('image', 'at', 300_000), sized('image', 'over', 300_001)],
+      sent: ['at'],
+      reasons: ['this provider accepts images of at most 0.3 MB'],
+    },
+    {
+      name: 'an image too wide stays out',
+      files: [image('at', 2000), image('over', 2001)],
+      sent: ['at'],
+      reasons: [
+        'it measures 2001x10 pixels and this provider accepts at most 2000 per side in this message',
+      ],
+    },
+    {
+      name: 'many images lower the side limit',
+      files: [image('a', 1000), image('b', 1000), image('over', 1500)],
+      sent: ['a', 'b'],
+      reasons: [
+        'it measures 1500x10 pixels and this provider accepts at most 1000 per side in this message',
+      ],
+    },
+    {
+      name: 'the pages of all PDFs count together, and a smaller one still fits',
+      files: [
+        sized('pdf', 'a', 30, { pdf: { pages: 80, encrypted: false } }),
+        sized('pdf', 'over', 30, { pdf: { pages: 21, encrypted: false } }),
+        sized('pdf', 'b', 30, { pdf: { pages: 20, encrypted: false } }),
+      ],
+      sent: ['a', 'b'],
+      reasons: ['this model accepts at most 100 PDF pages in one message'],
+    },
+    {
+      name: 'a PDF whose pages could not be counted goes to the vendor, an encrypted one does not',
+      files: [
+        sized('pdf', 'uncounted', 30, { pdf: { encrypted: false } }),
+        sized('pdf', 'locked', 30, { pdf: { encrypted: true } }),
+      ],
+      sent: ['uncounted'],
+      reasons: ['this provider does not accept encrypted PDF files'],
+    },
+    {
+      name: 'text files count together against the context window',
+      files: [sized('text', 'a', 150_000), sized('text', 'over', 50_001)],
+      sent: ['a'],
+      reasons: ["the text files of this message do not fit in this model's context window"],
+    },
+    {
+      name: 'all files together stay inside the request',
+      files: [sized('image', 'a', 300_000), sized('pdf', 'b', 300_000), sized('text', 'over', 3)],
+      sent: ['a', 'b'],
+      reasons: ['this provider accepts at most 0.6 MB of files in one message'],
+    },
+  ];
+
+  it.each(cases)('$name', ({ files, sent, reasons }) => {
+    const selected = selectAttachments(files, undefined, LIMITED);
+
+    expect(selected.sent.map(({ attachment: { originalName } }) => originalName)).toEqual(sent);
+    expect(
+      selected.notes.map((note) => note.slice(note.indexOf('because ') + 'because '.length, -2))
+    ).toEqual(reasons);
   });
 });

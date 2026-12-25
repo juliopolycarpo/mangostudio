@@ -37,6 +37,10 @@ export interface ProviderRuntimeAttachment {
   sizeBytes: number;
   kind: ChatAttachmentKind;
   bytes: Uint8Array;
+  /** Set for an image whose header could be read. */
+  imageSize?: { readonly width: number; readonly height: number };
+  /** Set for a PDF; `pages` is absent when the page tree could not be read. */
+  pdf?: { readonly pages?: number; readonly encrypted: boolean };
 }
 
 export interface ModelCapabilities {

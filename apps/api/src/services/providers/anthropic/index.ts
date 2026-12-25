@@ -7,7 +7,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { isReasoningModel } from '@mangostudio/shared/utils/model-detection';
 
-import { appendAttachmentFallbackNotes } from '../core/attachment-content';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
 import { listModelsFromSources, withModelCache } from '../core/model-cache';
 import { withAbortTimeout } from '../core/probe-timeout';
@@ -26,6 +25,7 @@ import type {
   TextGenerationRequest,
   TextGenerationResult,
 } from '../types';
+import { buildAnthropicUserContent } from './attachments';
 import { createAnthropicClient } from './client';
 import { getAnthropicContextLimit, recordReportedContextLimit } from './context-limit';
 import {
@@ -62,6 +62,9 @@ const FALLBACK_MODELS: ModelInfo[] = [
       parallelToolCalls: false,
       reasoningWithTools: true,
       structuredOutput: false,
+      imageInput: true,
+      pdfInput: true,
+      textFileInput: true,
     },
   },
   {
@@ -79,6 +82,9 @@ const FALLBACK_MODELS: ModelInfo[] = [
       parallelToolCalls: false,
       reasoningWithTools: true,
       structuredOutput: false,
+      imageInput: true,
+      pdfInput: true,
+      textFileInput: true,
     },
   },
 ];
@@ -90,11 +96,9 @@ const secretService = createProviderSecretService({
 });
 
 function buildMessages(req: TextGenerationRequest): Anthropic.MessageCreateParams['messages'] {
-  const prompt = appendAttachmentFallbackNotes(req.prompt, req.attachments, req.modelCapabilities);
-
   return [
     ...buildAnthropicReplay(req.history, { includeToolCalls: false }),
-    { role: 'user' as const, content: prompt },
+    { role: 'user' as const, content: buildAnthropicUserContent(req) },
   ];
 }
 
@@ -147,6 +151,10 @@ async function listKeyModels(apiKey: string): Promise<ModelInfo[]> {
         parallelToolCalls: false,
         reasoningWithTools: isReasoningModel(model.id),
         structuredOutput: false,
+        // Every active model takes both, should the API leave its capabilities out.
+        imageInput: model.capabilities?.image_input?.supported ?? true,
+        pdfInput: model.capabilities?.pdf_input?.supported ?? true,
+        textFileInput: true,
       },
     });
   }

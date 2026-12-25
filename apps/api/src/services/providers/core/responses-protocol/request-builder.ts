@@ -19,9 +19,7 @@ import type {
 import {
   type AttachmentRoute,
   attachmentToDataUrl,
-  getAttachmentSupportKind,
-  isAttachmentSupportedByProvider,
-  unsupportedAttachmentNotes,
+  selectAttachments,
 } from '../attachment-content';
 import { getModelContextLimit } from '../context-policy';
 import { buildOpenAIResponsesReplay } from '../replay-builder';
@@ -330,15 +328,11 @@ export function buildResponsesUserMessage(
   const content: Record<string, unknown>[] = [];
   if (req.prompt?.trim()) content.push({ type: 'input_text', text: req.prompt });
 
-  for (const attachment of attachments) {
-    if (!isAttachmentSupportedByProvider(attachment, req.modelCapabilities, route)) {
-      continue;
-    }
-
-    const supportKind = getAttachmentSupportKind(attachment);
-    if (supportKind === 'image') {
+  const { sent, notes } = selectAttachments(attachments, req.modelCapabilities, route);
+  for (const { attachment, kind } of sent) {
+    if (kind === 'image') {
       content.push({ type: 'input_image', image_url: attachmentToDataUrl(attachment) });
-    } else if (supportKind === 'pdf' || supportKind === 'text') {
+    } else {
       content.push({
         type: 'input_file',
         filename: attachment.originalName,
@@ -347,7 +341,7 @@ export function buildResponsesUserMessage(
     }
   }
 
-  for (const note of unsupportedAttachmentNotes(attachments, req.modelCapabilities, route)) {
+  for (const note of notes) {
     content.push({ type: 'input_text', text: note });
   }
 

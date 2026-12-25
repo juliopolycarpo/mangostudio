@@ -5,6 +5,7 @@ import { getModelContextLimit } from '../core/context-policy';
 import { withAbortTimeout } from '../core/probe-timeout';
 import { recordProviderProbeTimeout } from '../core/provider-observability';
 import type { ModelInfo } from '../types';
+import { acceptsDeepSeekImages } from './attachments';
 import { normalizeDeepSeekBaseUrl } from './options';
 
 const MODELS_REQUEST_TIMEOUT_MS = 5_000;
@@ -50,6 +51,7 @@ export function toDeepSeekModelInfo(modelId: string): ModelInfo {
       parallelToolCalls: false,
       reasoningWithTools: reasoning && v4Tools,
       structuredOutput: text,
+      imageInput: acceptsDeepSeekImages(modelId),
     },
   };
 }

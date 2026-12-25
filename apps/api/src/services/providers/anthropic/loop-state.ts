@@ -10,10 +10,10 @@
 import type Anthropic from '@anthropic-ai/sdk';
 
 import { parseJsonWith } from '../../../lib/safe-parse';
-import { appendAttachmentFallbackNotes } from '../core/attachment-content';
 import { createContinuationEnvelope } from '../core/continuation-envelope';
 import { buildAnthropicReplay } from '../core/replay-builder';
 import type { AgentTurnRequest } from '../types';
+import { buildAnthropicUserContent } from './attachments';
 import { getAnthropicContextLimit } from './context-limit';
 
 /** Opaque loop-state stored in providerState during the tool-call loop. */
@@ -32,10 +32,15 @@ export function parseAnthropicLoopState(
   });
 }
 
-/** Builds the current user prompt (with attachment fallback notes), or undefined. */
-export function buildAnthropicProviderPrompt(req: AgentTurnRequest): string | undefined {
+/**
+ * Builds the current user prompt with its attachments, or undefined. It stays in
+ * the loop messages, so every step of the turn has the files.
+ */
+export function buildAnthropicProviderPrompt(
+  req: AgentTurnRequest
+): Anthropic.MessageParam['content'] | undefined {
   if (req.prompt === undefined && (req.attachments?.length ?? 0) === 0) return undefined;
-  return appendAttachmentFallbackNotes(req.prompt ?? '', req.attachments, req.modelCapabilities);
+  return buildAnthropicUserContent(req);
 }
 
 /**
@@ -47,7 +52,7 @@ export function buildAnthropicProviderPrompt(req: AgentTurnRequest): string | un
  */
 export function buildAnthropicCurrentInput(
   req: AgentTurnRequest,
-  providerPrompt: string | undefined
+  providerPrompt: Anthropic.MessageParam['content'] | undefined
 ): Anthropic.MessageParam[] {
   if (req.toolResults && req.toolResults.length > 0) {
     return [

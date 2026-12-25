@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
+import { DEEPSEEK_ATTACHMENTS } from '../../../../src/services/providers/deepseek/attachments';
 import { streamStatelessChatTurn } from '../../../../src/services/providers/openai/stateless-chat-turn';
 import type { AgentTurnRequest } from '../../../../src/services/providers/types';
 import { collectAgentEvents } from '../../../support/providers/agent-event-collector';
@@ -28,6 +29,7 @@ async function runTurn(req: Partial<AgentTurnRequest>, extraBody: Record<string,
     streamStatelessChatTurn({
       provider: 'deepseek',
       client: client as never,
+      attachments: DEEPSEEK_ATTACHMENTS,
       req: { userId: 'u1', modelName: 'chat-model', history: [], ...req },
       extraBody,
       fallbackErrorMessage: 'request failed',

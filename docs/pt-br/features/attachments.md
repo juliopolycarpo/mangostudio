@@ -78,29 +78,55 @@ No momento da geração, `resolveProviderRuntimeAttachments()` em `runtime-attac
 
 1. Valida que todos os IDs de attachment existem e pertencem ao usuário/chat.
 2. Lê os bytes do arquivo em disco com `Bun.file()`.
-3. Retorna `ProviderRuntimeAttachment[]` com `id`, `originalName`, `mimeType`, `sizeBytes`, `kind` e `bytes`.
+3. Lê o que os fornecedores limitam (`attachment-facts.ts`): os pixels de uma imagem, e o número de páginas e a criptografia de um PDF. Um valor que não pode ser lido fica de fora.
+4. Retorna `ProviderRuntimeAttachment[]` com `id`, `originalName`, `mimeType`, `sizeBytes`, `kind`, `bytes` e `imageSize` ou `pdf`.
 
 ### Suporte Por Provedor
 
-`unsupportedAttachmentReason()` em `attachment-content.ts` decide, tanto para a requisição quanto para
-a nota sobre o que ficou de fora. Um arquivo é enviado quando tudo isto vale:
+`selectAttachments()` em `attachment-content.ts` decide, tanto para a requisição quanto para a nota sobre
+o que ficou de fora. Um arquivo é enviado quando tudo isto vale:
 
 1. O formato de requisição do provedor transporta o tipo (`AttachmentRoute.kinds`):
 
-   | Provedor                               | Imagem | PDF | Texto |
-   | -------------------------------------- | ------ | --- | ----- |
-   | OpenAI (Responses)                     | sim    | sim | sim   |
-   | Gemini                                 | sim    | sim | sim   |
-   | ChatGPT                                | sim    | não | não   |
-   | Anthropic, DeepSeek, OpenAI-compatible | não    | não | não   |
+   | Provedor                    | Imagem | PDF | Texto |
+   | --------------------------- | ------ | --- | ----- |
+   | OpenAI (Responses)          | sim    | sim | sim   |
+   | Gemini                      | sim    | sim | sim   |
+   | Anthropic                   | sim    | sim | sim   |
+   | ChatGPT                     | sim    | não | não   |
+   | DeepSeek, OpenAI-compatible | sim    | não | não   |
 
-2. Para uma imagem, o fornecedor documenta o formato (`AttachmentRoute.imageTypes`). OpenAI e ChatGPT
-   aceitam PNG, JPEG, WebP e GIF; Gemini aceita PNG, JPEG, WebP, HEIC e HEIF, e GIF em turnos de agente.
+2. Para uma imagem, o fornecedor documenta o formato (`AttachmentRoute.imageTypes`). OpenAI, ChatGPT,
+   Anthropic, DeepSeek e endpoints OpenAI-compatible aceitam PNG, JPEG, WebP e GIF; Gemini aceita PNG, JPEG, WebP, HEIC e HEIF, e GIF em turnos de agente.
 3. O modelo aceita o tipo: `imageInput`, `pdfInput` ou `textFileInput` em `ModelCapabilities`.
+4. O arquivo cabe nos limites do fornecedor para uma requisição (`AttachmentRoute.limits`), contado junto
+   com os arquivos antes dele. O fornecedor recusa a requisição inteira acima de um limite, então o arquivo
+   fica de fora:
+
+   | Provedor  | Limites                                                                                                                                                                                                         |
+   | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Anthropic | Imagem: 7,5 MB e 8000 pixels por lado. PDFs: 600 páginas somadas, 100 em um modelo com janela de contexto abaixo de 1M de tokens, nenhum criptografado. Textos: a janela de contexto. Todos os arquivos: 75 MB. |
+   | DeepSeek  | Imagem: 8192 pixels por lado, 4096 em uma mensagem com 15 ou mais imagens. Todos os arquivos: 31,4 MB.                                                                                                          |
+
+   Os totais ficam abaixo do tamanho de requisição do fornecedor (128 MB e 48 MiB, com os arquivos em
+   base64) para deixar espaço para a conversa. Os limites dos outros provedores não são verificados.
 
 As `ModelCapabilities` vêm do catálogo de modelos em memória, vazio depois de um restart. Um turno com
 attachments carrega o catálogo antes de decidir. Se o catálogo ainda não tem o modelo, nada se sabe
 sobre ele: o arquivo é enviado e o fornecedor decide.
+
+DeepSeek e endpoints OpenAI-compatible também servem modelos só de texto, que falham em um turno com
+imagem. Eles só a recebem para um modelo que comprovadamente a aceita (`AttachmentRoute.knownModelsOnly`):
+os modelos Flash da DeepSeek, e modelos cujo endpoint informa isso na lista de modelos, como OpenRouter
+(`architecture.input_modalities`) e Mistral (`capabilities.vision`). Qualquer outro modelo recebe a nota.
+
+### Loop De Ferramentas
+
+A primeira requisição do turno leva os arquivos. OpenAI e Gemini a continuam por cursor. Requisições a
+Anthropic, DeepSeek, OpenAI-compatible e ChatGPT são reenviadas a cada passo de ferramenta a partir do
+estado do próprio turno, com os arquivos incluídos e inalterados: o modelo continua a vê-los e um prefixo
+em cache ainda coincide. Esse estado nunca é gravado no banco de dados. Quando um servidor não informa o
+uso de tokens, a estimativa de contexto deixa de fora arquivos em base64.
 
 ### Notas De Fallback
 

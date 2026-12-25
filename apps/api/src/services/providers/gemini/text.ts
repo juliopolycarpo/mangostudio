@@ -8,9 +8,7 @@ import type { Content, Part } from '@google/genai/web';
 import {
   type AttachmentRoute,
   attachmentToBase64,
-  getAttachmentSupportKind,
-  isAttachmentSupportedByProvider,
-  unsupportedAttachmentNotes,
+  selectAttachments,
 } from '../core/attachment-content';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
 import type { StreamingChunk, TextGenerationRequest } from '../types';
@@ -145,34 +143,22 @@ function buildGeminiUserParts(
   const parts: Part[] = [];
   if (prompt.trim()) parts.push({ text: prompt });
 
-  for (const attachment of attachments) {
-    if (
-      !isAttachmentSupportedByProvider(
-        attachment,
-        options.modelCapabilities,
-        GEMINI_CONTENT_ATTACHMENTS
-      )
-    ) {
-      continue;
-    }
-
-    const supportKind = getAttachmentSupportKind(attachment);
-    if (supportKind === 'image' || supportKind === 'pdf' || supportKind === 'text') {
-      parts.push({
-        inlineData: {
-          data: attachmentToBase64(attachment),
-          displayName: attachment.originalName,
-          mimeType: attachment.mimeType,
-        },
-      });
-    }
-  }
-
-  for (const note of unsupportedAttachmentNotes(
+  const { sent, notes } = selectAttachments(
     attachments,
     options.modelCapabilities,
     GEMINI_CONTENT_ATTACHMENTS
-  )) {
+  );
+  for (const { attachment } of sent) {
+    parts.push({
+      inlineData: {
+        data: attachmentToBase64(attachment),
+        displayName: attachment.originalName,
+        mimeType: attachment.mimeType,
+      },
+    });
+  }
+
+  for (const note of notes) {
     parts.push({ text: note });
   }
 

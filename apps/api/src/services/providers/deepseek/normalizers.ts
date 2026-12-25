@@ -1,8 +1,9 @@
 import type { ReasoningEffort } from '@mangostudio/shared/types';
 import type OpenAI from 'openai';
 
-import { appendAttachmentFallbackNotes } from '../core/attachment-content';
+import { buildChatUserMessage } from '../openai/message-mapper';
 import type { GenerationConfig, TextGenerationRequest } from '../types';
+import { DEEPSEEK_ATTACHMENTS } from './attachments';
 
 /**
  * Maps Mango's `ReasoningEffort` to values accepted by the DeepSeek API.
@@ -42,7 +43,6 @@ export function buildDeepSeekSystemPrompt(req: TextGenerationRequest): string | 
 export function buildDeepSeekChatMessages(
   req: TextGenerationRequest
 ): OpenAI.ChatCompletionMessageParam[] {
-  const prompt = appendAttachmentFallbackNotes(req.prompt, req.attachments, req.modelCapabilities);
   const systemPrompt = buildDeepSeekSystemPrompt(req);
 
   return [
@@ -53,7 +53,7 @@ export function buildDeepSeekChatMessages(
       }
       return { role: 'user', content: message.text };
     }),
-    { role: 'user', content: prompt },
+    buildChatUserMessage(req, DEEPSEEK_ATTACHMENTS),
   ];
 }
 

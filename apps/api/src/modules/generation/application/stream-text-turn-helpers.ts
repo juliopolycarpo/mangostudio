@@ -713,7 +713,9 @@ function resolveDisplayMode(
 
 /**
  * Approximate the character count of live request payload that is not yet in
- * persisted history, for use when the provider did not report token usage.
+ * persisted history, for use when the provider did not report token usage. An
+ * image or PDF in base64 is left out: vendors count its pixels or pages, and its
+ * characters would show a nearly empty chat as full.
  *
  * // Usage: const chars = computeTurnLocalCharCount(prompt, providerState);
  */
@@ -725,10 +727,20 @@ function computeTurnLocalCharCount(
   const parsed = safeJsonParse(providerState);
   if (parsed && Array.isArray(parsed.loopMessages)) {
     for (const msg of parsed.loopMessages) {
-      total += JSON.stringify(msg).length;
+      total += JSON.stringify(msg, omitEncodedFile).length;
     }
   }
   return total > 0 ? total : undefined;
+}
+
+/** `JSON.stringify` replacer: drops data URLs, and the `data` of Anthropic's base64 sources. */
+function omitEncodedFile(_key: string, value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return value;
+  if ('type' in value && value.type === 'base64') return { ...value, data: '' };
+  if ('url' in value && typeof value.url === 'string' && value.url.startsWith('data:')) {
+    return { ...value, url: '' };
+  }
+  return value;
 }
 
 /**

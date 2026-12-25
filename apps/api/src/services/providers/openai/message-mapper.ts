@@ -6,18 +6,18 @@
 import type OpenAI from 'openai';
 
 import {
+  appendAttachmentNotes,
   type AttachmentRoute,
   attachmentToDataUrl,
-  isAttachmentSupportedByProvider,
   OPENAI_IMAGE_TYPES,
-  unsupportedAttachmentNotes,
+  selectAttachments,
 } from '../core/attachment-content';
 
 export { buildResponsesUserMessage as buildOpenAIResponsesUserMessage } from '../core/responses-protocol/request-builder';
 
-import type { ModelCapabilities, ProviderRuntimeAttachment, TextGenerationRequest } from '../types';
+import type { AgentTurnRequest, TextGenerationRequest } from '../types';
 
-const OPENAI_CHAT_ATTACHMENTS: AttachmentRoute = {
+export const OPENAI_CHAT_ATTACHMENTS: AttachmentRoute = {
   kinds: ['image'],
   imageTypes: OPENAI_IMAGE_TYPES,
 };
@@ -26,49 +26,44 @@ const OPENAI_CHAT_ATTACHMENTS: AttachmentRoute = {
  * Builds a Chat Completions messages array from a TextGenerationRequest.
  * Prepends system prompt when present; maps history + prompt.
  */
-export function buildChatMessages(req: TextGenerationRequest): OpenAI.ChatCompletionMessageParam[] {
+export function buildChatMessages(
+  req: TextGenerationRequest,
+  route: AttachmentRoute = OPENAI_CHAT_ATTACHMENTS
+): OpenAI.ChatCompletionMessageParam[] {
   return [
     ...(req.systemPrompt?.trim() ? [{ role: 'system' as const, content: req.systemPrompt }] : []),
     ...req.history.map((msg): OpenAI.ChatCompletionMessageParam => ({
       role: msg.role === 'ai' ? 'assistant' : 'user',
       content: msg.text,
     })),
-    buildOpenAIChatUserMessage(req),
+    buildChatUserMessage(req, route),
   ];
 }
 
-function buildOpenAIChatUserMessage(req: TextGenerationRequest): OpenAI.ChatCompletionMessageParam {
-  const attachments = req.attachments ?? [];
-  if (attachments.length === 0) {
-    return { role: 'user', content: req.prompt };
-  }
+/**
+ * The user message of a Chat Completions request, with the images the route takes.
+ *
+ * Without an image the content stays a string: servers for text models can
+ * reject the array form.
+ *
+ * // Usage: buildChatUserMessage(req, OPENAI_CHAT_ATTACHMENTS);
+ */
+export function buildChatUserMessage(
+  req: Pick<AgentTurnRequest, 'prompt' | 'attachments' | 'modelCapabilities'>,
+  route: AttachmentRoute
+): OpenAI.ChatCompletionUserMessageParam {
+  const { sent, notes } = selectAttachments(req.attachments, req.modelCapabilities, route);
+  const text = appendAttachmentNotes(req.prompt ?? '', notes);
+  if (sent.length === 0) return { role: 'user', content: text };
 
-  const content: Record<string, unknown>[] = [];
-  if (req.prompt.trim()) content.push({ type: 'text', text: req.prompt });
-
-  for (const attachment of supportedChatImageAttachments(attachments, req.modelCapabilities)) {
-    content.push({
-      type: 'image_url',
-      image_url: { url: attachmentToDataUrl(attachment) },
-    });
-  }
-
-  for (const note of unsupportedAttachmentNotes(
-    attachments,
-    req.modelCapabilities,
-    OPENAI_CHAT_ATTACHMENTS
-  )) {
-    content.push({ type: 'text', text: note });
-  }
-
-  return { role: 'user', content } as unknown as OpenAI.ChatCompletionMessageParam;
-}
-
-function supportedChatImageAttachments(
-  attachments: readonly ProviderRuntimeAttachment[],
-  capabilities: ModelCapabilities | undefined
-): ProviderRuntimeAttachment[] {
-  return attachments.filter((attachment) =>
-    isAttachmentSupportedByProvider(attachment, capabilities, OPENAI_CHAT_ATTACHMENTS)
-  );
+  return {
+    role: 'user',
+    content: [
+      ...(text.trim() ? [{ type: 'text' as const, text }] : []),
+      ...sent.map(({ attachment }) => ({
+        type: 'image_url' as const,
+        image_url: { url: attachmentToDataUrl(attachment) },
+      })),
+    ],
+  };
 }

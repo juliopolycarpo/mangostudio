@@ -11,12 +11,13 @@ import type OpenAI from 'openai';
 
 import { parseJsonWith } from '../../../lib/safe-parse';
 import { streamChatCompletionsAgentTurnLoop } from '../core/agent-turn-stream-loop';
-import { appendAttachmentFallbackNotes } from '../core/attachment-content';
+import type { AttachmentRoute } from '../core/attachment-content';
 import { getModelContextLimit } from '../core/context-policy';
 import { createContinuationEnvelope } from '../core/continuation-envelope';
 import { buildChatCompletionsReplay } from '../core/replay-builder';
 import { toolDefsToChatCompletions } from '../core/tool-mapper';
 import type { AgentEvent, AgentTurnRequest } from '../types';
+import { buildChatUserMessage } from './message-mapper';
 import { extractReasoningChunks } from './normalizers';
 
 type ChatMessage = OpenAI.ChatCompletionMessageParam;
@@ -25,6 +26,8 @@ interface StatelessChatTurn {
   readonly provider: ProviderType;
   readonly client: OpenAI;
   readonly req: AgentTurnRequest;
+  /** Files this provider takes. They stay in `loopMessages`, so every step of the turn has them. */
+  readonly attachments: AttachmentRoute;
   /** Request fields only this provider takes. */
   readonly extraBody?: Readonly<Record<string, unknown>>;
   readonly fallbackErrorMessage: string;
@@ -39,7 +42,7 @@ export async function* streamStatelessChatTurn(turn: StatelessChatTurn): AsyncIt
   const { provider, client, req, extraBody } = turn;
   const loopMessages = [
     ...parseLoopMessages(provider, req.providerState),
-    ...buildCurrentInput(req),
+    ...buildCurrentInput(req, turn.attachments),
   ];
   const maxOutputTokens = req.generationConfig?.maxOutputTokens;
 
@@ -118,7 +121,7 @@ function parseLoopMessages(
 }
 
 /** What this iteration adds: tool results and a prompt that follows them, or the user prompt. */
-function buildCurrentInput(req: AgentTurnRequest): ChatMessage[] {
+function buildCurrentInput(req: AgentTurnRequest, route: AttachmentRoute): ChatMessage[] {
   if (req.toolResults?.length) {
     return [
       ...req.toolResults.map((toolResult) => ({
@@ -130,14 +133,5 @@ function buildCurrentInput(req: AgentTurnRequest): ChatMessage[] {
     ];
   }
   if (req.prompt === undefined && !req.attachments?.length) return [];
-  return [
-    {
-      role: 'user',
-      content: appendAttachmentFallbackNotes(
-        req.prompt ?? '',
-        req.attachments,
-        req.modelCapabilities
-      ),
-    },
-  ];
+  return [buildChatUserMessage(req, route)];
 }
