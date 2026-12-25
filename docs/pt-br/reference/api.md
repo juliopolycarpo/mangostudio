@@ -150,6 +150,12 @@ dele. A paginação continua avançando por elas.
 
 A geração direta usa `GenerateImageBodySchema`: `chatId` e `prompt` obrigatórios; `model`, `systemPrompt`, `promptSettings`, `referenceImageUrl` e `imageQuality` opcionais. Os schemas de geração ficam em `apps/shared/src/generation/schemas.ts`. Selecione `model` no catálogo configurado; o placeholder abaixo não recomenda um modelo de fornecedor.
 
+Quando o provedor recusa ou falha, `POST /api/respond` responde 502 com o motivo que a rota de
+streaming informa no evento `error`, e 504 quando o provedor para de responder. O código é
+`PROVIDER_ERROR`, a menos que um mais específico da tabela abaixo se aplique. Um limite de uso do
+provedor também é 502: 429 é o limite do próprio hub. Uma chave de API citada no texto do
+provedor é substituída.
+
 ### Body Do Request De Streaming
 
 ```json
@@ -406,16 +412,16 @@ resposta de erro que participa, e publica o schema como
 
 ### Códigos De Erro Comuns
 
-| Código                         | HTTP Status           | Significado                                                                                                                                                     |
-| ------------------------------ | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UNAUTHORIZED`                 | 401                   | Sessão ausente ou inválida                                                                                                                                      |
-| `SIGN_UP_CLOSED`               | 403                   | O hub já tem conta e a configuração não abre o cadastro                                                                                                         |
-| `OWNERSHIP`                    | 403                   | Recurso não pertence ao usuário                                                                                                                                 |
-| `NOT_FOUND`                    | 404                   | Recurso não existe                                                                                                                                              |
-| `VALIDATION`                   | 400/415/422           | Body de request ou semântica inválida                                                                                                                           |
-| `RATE_LIMITED`                 | 429                   | Muitas requisições (ver `Retry-After`)                                                                                                                          |
-| `INTERNAL`                     | 500                   | Erro inesperado do servidor                                                                                                                                     |
-| `PROVIDER_ERROR`               | 400 / 500 / 502 / 503 | Provedor de modelo falhou ou indisponível                                                                                                                       |
-| `PROVIDER_CREDENTIAL_REJECTED` | stream                | Um provedor respondeu 401 ou 403 à chave de um conector; corrija esse conector em Configurações (eventos de erro de stream e resultados de subagente com falha) |
-| `ENVIRONMENT_UNAVAILABLE`      | 503                   | O runtime do ambiente de destino está inacessível (`details.reason`; `Retry-After` quando há nova tentativa agendada)                                           |
-| `GITHUB_WRITE_FAILED`          | 409 / 500             | Um pull request não foi aberto, marcado como pronto ou baixado por checkout (`details.operation`; `details.reason` quando a pessoa pode agir sobre a causa)     |
+| Código                         | HTTP Status           | Significado                                                                                                                                                                          |
+| ------------------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `UNAUTHORIZED`                 | 401                   | Sessão ausente ou inválida                                                                                                                                                           |
+| `SIGN_UP_CLOSED`               | 403                   | O hub já tem conta e a configuração não abre o cadastro                                                                                                                              |
+| `OWNERSHIP`                    | 403                   | Recurso não pertence ao usuário                                                                                                                                                      |
+| `NOT_FOUND`                    | 404                   | Recurso não existe                                                                                                                                                                   |
+| `VALIDATION`                   | 400/415/422           | Body de request ou semântica inválida                                                                                                                                                |
+| `RATE_LIMITED`                 | 429                   | Muitas requisições (ver `Retry-After`)                                                                                                                                               |
+| `INTERNAL`                     | 500                   | Erro inesperado do servidor                                                                                                                                                          |
+| `PROVIDER_ERROR`               | 400 / 500 / 502 / 503 | Provedor de modelo falhou ou indisponível                                                                                                                                            |
+| `PROVIDER_CREDENTIAL_REJECTED` | 502, stream           | Um provedor respondeu 401 ou 403 à chave de um conector; corrija esse conector em Configurações (`POST /api/respond`, eventos de erro de stream e resultados de subagente com falha) |
+| `ENVIRONMENT_UNAVAILABLE`      | 503                   | O runtime do ambiente de destino está inacessível (`details.reason`; `Retry-After` quando há nova tentativa agendada)                                                                |
+| `GITHUB_WRITE_FAILED`          | 409 / 500             | Um pull request não foi aberto, marcado como pronto ou baixado por checkout (`details.operation`; `details.reason` quando a pessoa pode agir sobre a causa)                          |

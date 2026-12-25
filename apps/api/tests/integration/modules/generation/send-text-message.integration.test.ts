@@ -348,7 +348,7 @@ describe('sendTextMessage failed turn', () => {
         { chatId, userId: TEST_USER.id, prompt: 'Will this fail?', model: modelId },
         getDb()
       )
-    ).rejects.toBe(failure);
+    ).rejects.toMatchObject({ name: 'ProviderReplyError', cause: failure });
 
     const transcript = await readTranscript(chatId);
     expect(

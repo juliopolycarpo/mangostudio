@@ -1,6 +1,8 @@
 import { HUB_HANDLER_IDLE_TIMEOUT_SECONDS } from '../../../lib/hub-connection-limits';
 import type { AIProvider, TextGenerationRequest, TextGenerationResult } from '../types';
 import { GenerationDeadlineError, TEXT_GENERATION_TIMEOUT_MS } from './generation-deadline';
+import { asModelNotOffered } from './model-not-offered';
+import { asCredentialRejection } from './provider-credential-rejected';
 
 /**
  * How long before Bun's handler limit the hub gives up on its own. Bun resets
@@ -30,6 +32,7 @@ export interface IdleDeadlineOptions {
  * signal. `maxDurationMs` still caps the whole reply under Bun's handler limit.
  * The caller's own abort rejects with its reason and aborts the vendor call.
  * A provider with no stream falls back to `generateText` under the hard cap.
+ * A rejected key and an unknown model reject with the errors an agent turn has for them.
  *
  * @example
  * const { text } = await generateTextWithIdleDeadline(provider, { ...request, signal });
@@ -38,6 +41,23 @@ export async function generateTextWithIdleDeadline(
   provider: AIProvider,
   req: TextGenerationRequest,
   options: IdleDeadlineOptions = {}
+): Promise<TextGenerationResult> {
+  try {
+    return await collectReply(provider, req, options);
+  } catch (error) {
+    // ChatGPT signs in instead of using a key and reports that itself.
+    const rejection =
+      provider.providerType === 'chatgpt'
+        ? undefined
+        : asCredentialRejection(provider.providerType, error);
+    throw rejection ?? asModelNotOffered(req.modelName, error) ?? error;
+  }
+}
+
+async function collectReply(
+  provider: AIProvider,
+  req: TextGenerationRequest,
+  options: IdleDeadlineOptions
 ): Promise<TextGenerationResult> {
   const maxDurationMs = options.maxDurationMs ?? LONG_TEXT_GENERATION_MAX_MS;
   const call = `${provider.providerType} text generation`;

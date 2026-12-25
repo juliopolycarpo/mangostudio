@@ -7,13 +7,22 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
+import { ERROR_CODES } from '@mangostudio/shared/errors';
+import { sql } from 'kysely';
+
 import { getDb } from '../../../src/db/database';
 import { respondRoutes } from '../../../src/modules/generation/http/respond-routes';
+import { respondStreamRoutes } from '../../../src/modules/generation/http/respond-stream-routes';
 import { errorHandler } from '../../../src/plugins/error-handler';
 import { GenerationDeadlineError } from '../../../src/services/providers/core/generation-deadline';
 import { insertTestChat, insertTestConnector, insertTestUser } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { useProviderOverride } from '../../support/providers/fake-agent-provider';
+import {
+  KeyRejectingProviderFake,
+  UPSTREAM_REJECTION_TEXT,
+  type UpstreamError,
+} from '../../support/providers/key-rejecting-providers';
 import { refuseAgentTurn } from '../../support/providers/refuse-agent-turn';
 
 const PROVIDER_DETAIL = 'secret-vendor-host text generation';
@@ -36,7 +45,12 @@ function registerRejectingProvider(failure: Error): void {
 
 beforeEach(async () => {
   const user = await insertTestUser();
-  const harness = createAuthenticatedApiTestApp(user, errorHandler, respondRoutes);
+  const harness = createAuthenticatedApiTestApp(
+    user,
+    errorHandler,
+    respondRoutes,
+    respondStreamRoutes
+  );
   app = harness.app;
   restoreAuth = harness.restore;
 
@@ -52,13 +66,18 @@ afterEach(() => {
 
 const installProvider = useProviderOverride();
 
-function postRespond(signal?: AbortSignal): Request {
-  return new Request('http://localhost/respond', {
+function postRespond(signal?: AbortSignal, path = '/respond'): Request {
+  return new Request(`http://localhost${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ chatId, prompt: 'Hello', model: modelId }),
     signal,
   });
+}
+
+/** A credential rejection names the adapter that raised it, which the fake's type differs from. */
+function withoutProviderName(text: string | undefined): string | undefined {
+  return text?.replace(/^The [\w-]+ provider/, 'The provider');
 }
 
 interface StoredPart {
@@ -110,14 +129,87 @@ describe('POST /respond when the provider call fails', () => {
     ).not.toContain(PROVIDER_DETAIL);
   });
 
-  it('answers 500 for another failure and persists its error part', async () => {
+  it('answers 502 with the reason of another failure and persists its error part', async () => {
     registerRejectingProvider(new Error('vendor exploded'));
 
     const response = await app.handle(postRespond());
 
-    expect(response.status, `expected 500 | received ${response.status}`).toBe(500);
+    expect(response.status, `expected 502 | received ${response.status}`).toBe(502);
+    expect(await response.json()).toEqual({
+      error: 'vendor exploded',
+      code: ERROR_CODES.PROVIDER_ERROR,
+    });
     const reply = (await readTranscript())[1];
     expect(reply?.parts).toContainEqual({ type: 'error', text: 'vendor exploded' });
+  });
+
+  it.each<[string, number, UpstreamError | undefined, string]>([
+    ['a rejected key', 401, undefined, ERROR_CODES.PROVIDER_CREDENTIAL_REJECTED],
+    [
+      'a rate limit',
+      429,
+      { code: 'rate_limit_exceeded', message: 'Rate limit reached. Try again in 20s.' },
+      ERROR_CODES.PROVIDER_ERROR,
+    ],
+    [
+      'a gateway that quotes a key',
+      400,
+      { code: 'bad_gateway', message: 'sk-revoked-0000 refused by http://10.0.0.5:4000/v1' },
+      ERROR_CODES.PROVIDER_ERROR,
+    ],
+  ])('gives the reason /respond/stream gives for %s', async (_case, status, upstream, code) => {
+    for (const providerType of ['openai-compatible', 'deepseek'] as const) {
+      const fake = new KeyRejectingProviderFake(providerType, status, upstream);
+      // Registered as the connector's type; the adapter behind it is the vendor's own.
+      installProvider({ ...fake.asAIProvider(), providerType: 'openai-compatible' });
+
+      const streamed = await (await app.handle(postRespond(undefined, '/respond/stream'))).text();
+      const streamError = streamed
+        .split('\n')
+        .filter((line) => line.startsWith('data: '))
+        .map((line) => JSON.parse(line.slice(6)) as { type: string; error?: string })
+        .find((event) => event.type === 'error')?.error;
+      const response = await app.handle(postRespond());
+      const body = (await response.json()) as { error: string; code?: string };
+
+      expect(response.status, `(${providerType}): ${JSON.stringify(body)}`).toBe(502);
+      expect(body.code).toBe(code);
+      expect(withoutProviderName(body.error)).toBe(withoutProviderName(streamError));
+      const stored = JSON.stringify(await readTranscript());
+      for (const secret of [UPSTREAM_REJECTION_TEXT, 'sk-revoked']) {
+        expect(body.error).not.toContain(secret);
+        expect(stored).not.toContain(secret);
+      }
+      if (status === 429) expect(body.error).toContain('Try again in 20s.');
+    }
+  });
+
+  it('keeps a fault of the hub out of the answer', async () => {
+    installProvider({
+      providerType: 'openai-compatible',
+      warmup: () => Promise.resolve(),
+      generateText: () => Promise.resolve({ text: 'a reply the hub cannot store' }),
+      listModels: () => Promise.resolve([]),
+      generateAgentTurnStream: refuseAgentTurn,
+      healthcheck: () => Promise.resolve(),
+    });
+
+    const db = getDb();
+    await sql`CREATE TRIGGER refuse_reply BEFORE INSERT ON messages WHEN NEW.role = 'ai' BEGIN SELECT RAISE(ABORT, 'reply refused by the database'); END`.execute(
+      db
+    );
+    let response: Response;
+    try {
+      response = await app.handle(postRespond());
+    } finally {
+      await sql`DROP TRIGGER IF EXISTS refuse_reply`.execute(db);
+    }
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      error: 'Text generation failed. Please try again.',
+      code: ERROR_CODES.PROVIDER_ERROR,
+    });
   });
 
   it('records a client disconnect as a client_disconnect interruption', async () => {
