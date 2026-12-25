@@ -112,6 +112,21 @@ Quando um arquivo não é enviado, uma nota no prompt do usuário diz qual e por
 
 Isso garante que o modelo saiba da existência do attachment mesmo quando não consegue processar seu conteúdo.
 
+### Attachments Anteriores
+
+Um arquivo é enviado com o turno em que foi anexado. OpenAI e Gemini o guardam do lado deles enquanto
+o cursor existe (veja [Continuation](../architecture/continuation.md)). Quando o histórico salvo é
+enviado no lugar, a qualquer provedor ou ao modelo que escreve um resumo de compactação, a mensagem
+nomeia o arquivo:
+
+```
+[The user attached "report.pdf" (application/pdf, 1024 bytes) to this message. The file is not included here.]
+```
+
+Os bytes não são enviados de novo. Toda requisição seguinte os carregaria e cobraria, um provedor
+escolhido no meio do chat receberia arquivos que o usuário deu a outro, e um arquivo que o fornecedor
+recusa faria falhar todos os turnos seguintes. Para perguntar sobre um arquivo anterior, anexe-o de novo.
+
 ## Schema Do Banco De Dados
 
 Tabela `chat_attachments`:

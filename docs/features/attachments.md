@@ -112,6 +112,20 @@ When a file is not sent, a note in the user prompt says which one and why:
 
 This ensures the model is aware of the attachment's presence even if it cannot process the content.
 
+### Earlier Attachments
+
+A file is sent with the turn it was attached to. OpenAI and Gemini keep it on their side while the
+cursor lives (see [Continuation](../architecture/continuation.md)). When the stored history is sent
+instead, to any provider or to the model that writes a compaction summary, the message names the file:
+
+```
+[The user attached "report.pdf" (application/pdf, 1024 bytes) to this message. The file is not included here.]
+```
+
+The bytes are not sent again. Every later request would carry and bill them, a provider chosen
+mid-chat would receive files the user gave to another one, and a file the vendor rejects would fail
+every turn that follows. To ask about an earlier file, attach it again.
+
 ## Database Schema
 
 `chat_attachments` table:

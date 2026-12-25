@@ -55,6 +55,30 @@ export function appendAttachmentFallbackNotes(
   return prompt.trim().length > 0 ? `${prompt}\n\n${noteText}` : noteText;
 }
 
+/**
+ * Adds a line per attachment to an earlier message, for a request that replays
+ * the message as text. The files are not sent again: every later request would
+ * carry and bill them, also to a provider chosen after they were attached, and
+ * one file a vendor rejects would fail every turn that follows.
+ *
+ * // Usage: appendReplayedAttachmentNames('Review this', attachmentsOfMessage)
+ */
+export function appendReplayedAttachmentNames(
+  text: string,
+  attachments: ReadonlyArray<
+    Pick<ProviderRuntimeAttachment, 'originalName' | 'mimeType' | 'sizeBytes'>
+  >
+): string {
+  if (attachments.length === 0) return text;
+  const names = attachments
+    .map(
+      (attachment) =>
+        `[The user attached ${describeAttachment(attachment)} to this message. The file is not included here.]`
+    )
+    .join('\n');
+  return text.trim().length > 0 ? `${text}\n\n${names}` : names;
+}
+
 /** Names a file for the model. // Usage: '"report.pdf" (application/pdf, 1024 bytes)' */
 function describeAttachment(
   attachment: Pick<ProviderRuntimeAttachment, 'originalName' | 'mimeType' | 'sizeBytes'>

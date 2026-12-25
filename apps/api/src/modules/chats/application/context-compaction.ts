@@ -26,7 +26,7 @@ import {
 } from '../infrastructure/chat-repository';
 
 const SUMMARY_SYSTEM_PROMPT =
-  'Summarize the conversation for context compaction. Keep facts, goals, constraints, decisions, and open questions. Be concise and faithful. Do not mention the act of summarizing.';
+  'Summarize the conversation for context compaction. Keep facts, goals, constraints, decisions, open questions, and the names of attached files. Be concise and faithful. Do not mention the act of summarizing.';
 
 export class EmptyChatCompactionError extends Error {
   constructor(chatId: string) {
