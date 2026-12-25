@@ -599,22 +599,30 @@ async function executeDelegationToolCall(
     detail: `call=${callId} target=${request.agentId}`,
   });
 
-  const result = await runSubagentTurn({
-    db: runtime.db,
-    userId: runtime.userId,
-    chatId: runtime.chatId,
-    environmentId: runtime.environmentId,
-    assistantMessageId: runtime.assistantMessageId,
-    workdir: runtime.workdir,
-    workdirPolicy: runtime.workdirPolicy,
-    parentAgentProfile: runtime.parentAgentProfile,
-    parentModelName: runtime.parentModelName,
-    settings: runtime.settings,
-    request,
-    depth: 0,
-    signal: runtime.signal,
-    onEvent: (event) => runtime.onEvent?.(toSubagentStreamEvent(callId, event)),
-  });
+  let result: SubagentRunResult;
+  try {
+    result = await runSubagentTurn({
+      db: runtime.db,
+      userId: runtime.userId,
+      chatId: runtime.chatId,
+      environmentId: runtime.environmentId,
+      assistantMessageId: runtime.assistantMessageId,
+      workdir: runtime.workdir,
+      workdirPolicy: runtime.workdirPolicy,
+      parentAgentProfile: runtime.parentAgentProfile,
+      parentModelName: runtime.parentModelName,
+      settings: runtime.settings,
+      request,
+      depth: 0,
+      signal: runtime.signal,
+      onEvent: (event) => runtime.onEvent?.(toSubagentStreamEvent(callId, event)),
+    });
+  } catch (error) {
+    // A refusal before the run starts has announced the delegation but no run
+    // that could report its own end, so the card is closed here.
+    reportDelegationFailure(callId, request.agentId, error, runtime);
+    throw error;
+  }
 
   runtime.onEvent?.({
     type: 'system_event',
@@ -626,6 +634,25 @@ async function executeDelegationToolCall(
   });
 
   return result;
+}
+
+function reportDelegationFailure(
+  callId: string,
+  agentId: string,
+  error: unknown,
+  runtime: DelegationRuntime
+): void {
+  runtime.onEvent?.({
+    type: 'system_event',
+    event: 'subagent_delegation_failed',
+    detail: `call=${callId} target=${agentId} status=failed`,
+  });
+  runtime.onEvent?.({
+    type: 'subagent_failed',
+    callId,
+    agentId,
+    error: error instanceof Error ? error.message : String(error),
+  });
 }
 
 function toSubagentStreamEvent(callId: string, event: SubagentProgressEvent): ToolStreamEvent {
