@@ -187,6 +187,10 @@ A tool must also be enabled in the user's tool settings; a disabled MCP tool nev
 provider. The set of resolved MCP tools is folded into the agent runtime hash, so enabling,
 disabling, or reconfiguring a server invalidates any cached continuation for the next turn.
 
+A built-in agent nobody saved may use every tool, and a turn decides that by name: it connects only
+to the enabled servers of the chat's environment, once. The settings pages list the tools of every
+server, on every environment, so the person can see and switch each one.
+
 ## Timeouts and connection lifecycle
 
 Connections are lazy and per `(user, server)` — a server row belongs to exactly one

@@ -49,6 +49,23 @@ export async function listAgentProfiles(
 }
 
 /**
+ * Every agent as a turn reads it, without connecting to any MCP server.
+ *
+ * // Usage: const agents = await listTurnAgentProfiles(db, userId);
+ */
+export async function listTurnAgentProfiles(
+  db: Kysely<Database>,
+  userId: string
+): Promise<AgentProfile[]> {
+  const saved = await listSavedBuiltInAgentSettings(db, userId);
+  return [
+    saved.get('default')?.profile ?? getUnsavedBuiltInTurnProfile('default'),
+    saved.get('explore')?.profile ?? getUnsavedBuiltInTurnProfile('explore'),
+    ...listMarkdownAgentProfiles(),
+  ];
+}
+
+/**
  * The agent as a turn runs it. A Default agent without a prompt of its own uses
  * the "Default text system prompt" setting, read here on every turn so a change
  * to the setting reaches the next one.
@@ -60,7 +77,7 @@ export async function getAgentProfile(
   userId: string,
   rawAgentId: string
 ): Promise<AgentProfile> {
-  const { revision: _revision, ...profile } = await getEditableAgentProfile(db, userId, rawAgentId);
+  const profile = await getTurnAgentProfile(db, userId, rawAgentId);
   if (profile.id !== 'default' || profile.systemPrompt.trim()) return profile;
 
   const { promptSettings } = await getAppSettings(db, userId);
@@ -86,6 +103,31 @@ export async function getEditableAgentProfile(
   }
 
   return readStoredMarkdownAgent(agentId);
+}
+
+async function getTurnAgentProfile(
+  db: Kysely<Database>,
+  userId: string,
+  rawAgentId: string
+): Promise<AgentProfile> {
+  const agentId = assertAgentId(rawAgentId);
+
+  if (isBuiltInAgentId(agentId)) {
+    const saved = await getSavedBuiltInAgentSettings(db, userId, agentId);
+    return saved?.profile ?? getUnsavedBuiltInTurnProfile(agentId);
+  }
+
+  const { revision: _revision, ...profile } = readStoredMarkdownAgent(agentId);
+  return profile;
+}
+
+/**
+ * A built-in agent nobody saved may use every tool, and a turn decides that by
+ * name. Naming the tools would mean listing every MCP server on every machine.
+ * The per-tool switches still apply when the turn resolves its definitions.
+ */
+function getUnsavedBuiltInTurnProfile(agentId: BuiltInAgentId): AgentProfile {
+  return { ...getBuiltInBaseProfile(agentId), toolNames: ['*'] };
 }
 
 /** The preconditions and origin of a write, from its request headers. */
@@ -206,8 +248,9 @@ function toStoredBuiltIn(
 }
 
 /**
- * A built-in agent nobody saved. It carries no thinking, effort or iteration
- * value: a value here would outrank the request and the provider's setting.
+ * A built-in agent nobody saved, with the tools the settings pages show ticked.
+ * It carries no thinking, effort or iteration value: a value here would outrank
+ * the request and the provider's setting.
  */
 async function synthesizeBuiltInProfile(
   db: Kysely<Database>,
