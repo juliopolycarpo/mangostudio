@@ -16,9 +16,11 @@ const CLIPBOARD_OSC = 52;
 
 const writeOnlyClipboard: IClipboardProvider = {
   readText: () => '',
-  // The add-on passes '' for a payload it cannot decode, which must not clear the clipboard.
+  // `selection` can name several targets (`cs`), and none means the clipboard, which is what tmux
+  // sends. The add-on passes '' for a payload it cannot decode, which must not clear the clipboard.
   writeText: async (selection: string, text) => {
-    if (selection === 'c' && text !== '') await navigator.clipboard.writeText(text);
+    const isForClipboard = selection === '' || selection.includes('c');
+    if (isForClipboard && text !== '') await navigator.clipboard.writeText(text);
   },
 };
 
