@@ -586,7 +586,9 @@ function PermissionsRow({ environment }: { environment: Environment }) {
         </div>
       ) : null}
 
-      <Callout tone="warning">{labels.allowShellHonesty}</Callout>
+      {denied.includes('shell') ? null : (
+        <Callout tone="warning">{labels.allowShellHonesty}</Callout>
+      )}
 
       <CopyLine label={labels.setupCommand} value={setupCommand} />
     </EntityPanel>

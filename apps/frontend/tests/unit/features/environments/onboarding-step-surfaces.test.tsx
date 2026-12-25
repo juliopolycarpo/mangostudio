@@ -76,6 +76,41 @@ describe('PermissionsStep', () => {
     expect(dialog).toHaveTextContent('vps.example.test');
   });
 
+  it('warns about Shell only while the choice allows it', async () => {
+    const user = userEvent.setup();
+    render(
+      <PermissionsStep
+        host="vps.example.test"
+        consent={null}
+        environment={PAIRED}
+        endState="paired"
+        onConsent={() => undefined}
+        onContinue={() => undefined}
+      />
+    );
+    await user.click(screen.getByTestId('onboarding-open-consent'));
+    const dialog = await screen.findByTestId('runtime-consent-dialog');
+    const { profile, capabilities, allowShellHonesty } = permissionLabels;
+
+    for (const [choice, warned] of [
+      [profile.readonly, false],
+      [profile.none, false],
+      [profile.full, true],
+    ] as const) {
+      await user.click(screen.getByRole('button', { name: choice }));
+      expect(
+        dialog.textContent.includes(allowShellHonesty),
+        `(consent dialog, ${choice}): expected the Shell warning: ${warned}`
+      ).toBe(warned);
+    }
+
+    // A custom choice starts from the last one, which allowed Shell.
+    await user.click(screen.getByRole('button', { name: profile.custom }));
+    expect(dialog).toHaveTextContent(allowShellHonesty);
+    await user.click(screen.getByRole('checkbox', { name: capabilities.shell }));
+    expect(dialog).not.toHaveTextContent(allowShellHonesty);
+  });
+
   it('records a paired answer without sending it anywhere yet', async () => {
     const onConsent = jest.fn();
     const user = userEvent.setup();

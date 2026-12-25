@@ -463,7 +463,7 @@ export const messages: FeatureMessages<'environments'> = {
         deniedIntro: 'Denied on this machine:',
         setupCommand: 'Change consent on that machine',
         allowShellHonesty:
-          'allow.shell grants everything a shell can reach — the capability list below it describes intent, not a sandbox.',
+          'Shell is allowed, so MangoStudio can run any command there that the account of the runtime can run. Denying other permissions does not limit those commands.',
         capabilities: {
           fsRead: 'Read files',
           fsWrite: 'Write files',

@@ -3854,7 +3854,7 @@ export const messages = {
         deniedIntro: 'Negadas nesta máquina:',
         setupCommand: 'Alterar o consentimento naquela máquina',
         allowShellHonesty:
-          'allow.shell concede tudo o que um shell alcança — a lista de capacidades abaixo descreve a intenção, não um sandbox.',
+          'O Shell está permitido, então o MangoStudio pode executar lá qualquer comando que a conta do runtime pode executar. Negar outras permissões não limita esses comandos.',
         capabilities: {
           fsRead: 'Ler arquivos',
           fsWrite: 'Escrever arquivos',

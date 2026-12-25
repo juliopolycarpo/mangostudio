@@ -375,7 +375,8 @@ read: a hand-edited file cannot claim `readonly` over a shell grant.
 
 **`allow.shell` grants everything a shell can reach.** `readonly` is the only profile that
 meaningfully constrains a hub. The capability list is a description of the intended
-surface, not a sandbox, and every consent surface says so.
+surface, not a sandbox. The consent dialog and the permissions on an environment card say so
+while Shell is allowed.
 
 Who answers depends on who installed:
 
