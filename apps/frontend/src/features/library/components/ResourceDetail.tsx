@@ -11,7 +11,7 @@ import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type { LibraryResource, PropagationSourceGroup } from '@mangostudio/shared/library';
 import { useQueries } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
@@ -68,6 +68,7 @@ export function ResourceDetail({
   const { t } = useI18n(libraryMessages);
   const l = t.library;
   const scope = useEnvironmentScope();
+  const navigate = useNavigate();
   const isLocal = scope.environmentId === LOCAL_ENVIRONMENT_ID;
   const [comparing, setComparing] = useState(initialCompare);
   const [propagating, setPropagating] = useState(false);
@@ -117,9 +118,12 @@ export function ResourceDetail({
   if (resourceQuery.isPending) return <LibraryPageState variant="loading" />;
   const notFound =
     resourceQuery.error instanceof ApiError && resourceQuery.error.code === ERROR_CODES.NOT_FOUND;
-  // A failed refetch keeps the page, and the wizard open on it. Only the hub
-  // saying the resource is gone takes a loaded one away.
-  if (notFound || !resource) {
+  // Removing the last copy makes the refetch answer "not found", and the wizard
+  // still holds the result with its Undo. So an open wizard keeps the page.
+  const wizardOpen = propagating || removing;
+  // A failed refetch keeps the page too. Only the hub saying the resource is
+  // gone takes a loaded one away.
+  if (!resource || (notFound && !wizardOpen)) {
     return scope.environment && !scope.isConnected ? (
       <EnvironmentScopeNotice
         environment={scope.environment}
@@ -135,7 +139,7 @@ export function ResourceDetail({
     );
   }
 
-  if (!isLocal && scope.environment && !scope.isConnected) {
+  if (!isLocal && scope.environment && !scope.isConnected && !wizardOpen) {
     return (
       <EnvironmentScopeNotice
         environment={scope.environment}
@@ -146,10 +150,20 @@ export function ResourceDetail({
   }
 
   const invalid = resource.instances.filter((instance) => !instance.valid);
+  const closeRemoval = () => {
+    setRemoving(false);
+    // The resource is gone, so this page has nothing left to show but an error.
+    if (notFound) {
+      void navigate({
+        to: libraryKindPath(resource.ref.kind),
+        search: libraryEnvironmentSearch(scope.environmentId),
+      });
+    }
+  };
 
   return (
     <div className="space-y-6" data-testid="resource-detail" data-resource-key={resource.key}>
-      {resourceQuery.error && (
+      {resourceQuery.error && !notFound && (
         <LibraryPageState
           variant="error"
           title={l.detail.loadError}
@@ -293,7 +307,7 @@ export function ResourceDetail({
           resourceKeys={[resource.key]}
           locationIds={candidates.locationIds}
           environmentId={scope.environmentId}
-          onClose={() => setRemoving(false)}
+          onClose={closeRemoval}
         />
       )}
     </div>

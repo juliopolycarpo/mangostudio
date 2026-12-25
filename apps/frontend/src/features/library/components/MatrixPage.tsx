@@ -76,7 +76,8 @@ export function MatrixPage({ kind }: { readonly kind: ResourceKind }) {
     );
   }
 
-  if (!isLocal && scope.environment && !scope.isConnected) {
+  // An open wizard may hold a result with its Undo, so a dropped connection does not close it.
+  if (!isLocal && scope.environment && !scope.isConnected && !wizardKeys) {
     return (
       <EnvironmentScopeNotice
         environment={scope.environment}
