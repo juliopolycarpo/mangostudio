@@ -1,4 +1,4 @@
-// Bounded GitHub REST adapter shared by the cache cleanup scripts. It owns
+// Bounded GitHub REST adapter of the Rust cache cleanup script. It owns
 // authentication, the per-request timeout, pagination with a completeness
 // check and the cache entry shape. Callers own which endpoints they touch.
 // Requests retry under the shared policy; a listing that stays incomplete or
@@ -66,7 +66,7 @@ export function parseCacheEntry(value: unknown): ActionsCacheEntry {
  */
 export async function listActionsCaches(
   client: GithubActionsClient,
-  filters: Readonly<Record<string, string>> = {}
+  filters: Readonly<Record<string, string>>
 ): Promise<ActionsCacheEntry[]> {
   const query = new URLSearchParams({
     ...filters,
@@ -108,7 +108,6 @@ export async function deleteActionsCache(
  */
 export class GithubActionsClient {
   private readonly headers: Readonly<Record<string, string>>;
-  private readonly repositoryRoot: string;
   private readonly root: string;
 
   constructor(
@@ -118,8 +117,7 @@ export class GithubActionsClient {
     private readonly retry: GitHubRetry = new GitHubRetry()
   ) {
     this.headers = githubRequestHeaders(repository, token, '2022-11-28');
-    this.repositoryRoot = `https://api.github.com/repos/${repository}`;
-    this.root = `${this.repositoryRoot}/actions`;
+    this.root = `https://api.github.com/repos/${repository}/actions`;
   }
 
   /**
@@ -128,7 +126,19 @@ export class GithubActionsClient {
    * @example await client.response('/runs/42');
    */
   response(path: string, method = 'GET'): Promise<GitHubReply> {
-    return this.send(`${this.root}${path}`, method, {
+    const url = `${this.root}${path}`;
+    return sendGitHubRequest(this.retry, this.request, {
+      label: `${method} ${new URL(url).pathname}`,
+      url,
+      // A fresh timeout per attempt, so a retry is not born half expired.
+      init: () => ({
+        method,
+        redirect: 'error',
+        signal: AbortSignal.timeout(30_000),
+        headers: this.headers,
+      }),
+      // Every method this client sends is a read or a delete of one named ID, so all repeat safely.
+      idempotent: true,
       failure: (status) =>
         `${method} ${path} returned ${status}; expected a successful GitHub Actions API response`,
       accept: (status) => method === 'DELETE' && status === 404,
@@ -142,40 +152,6 @@ export class GithubActionsClient {
    */
   async json(path: string, expected: string): Promise<unknown> {
     return parseJsonReply(await this.response(path), { request: `GET ${path}` }, expected);
-  }
-
-  /**
-   * GET one repository resource outside `/actions` (for example a pull
-   * request). A 404 is returned so the caller can treat it as absent.
-   * @example await client.repositoryResponse('/pulls/42');
-   */
-  repositoryResponse(path: string): Promise<GitHubReply> {
-    return this.send(`${this.repositoryRoot}${path}`, 'GET', {
-      failure: (status) =>
-        `GET ${path} returned ${status}; expected a successful GitHub API response`,
-      accept: (status) => status === 404,
-    });
-  }
-
-  /** Every method this client sends is a read or a delete of one named ID, so all repeat safely. */
-  private send(
-    url: string,
-    method: string,
-    options: { failure: (status: number) => string; accept: (status: number) => boolean }
-  ): Promise<GitHubReply> {
-    return sendGitHubRequest(this.retry, this.request, {
-      label: `${method} ${new URL(url).pathname}`,
-      url,
-      // A fresh timeout per attempt, so a retry is not born half expired.
-      init: () => ({
-        method,
-        redirect: 'error',
-        signal: AbortSignal.timeout(30_000),
-        headers: this.headers,
-      }),
-      idempotent: true,
-      ...options,
-    });
   }
 
   /**
