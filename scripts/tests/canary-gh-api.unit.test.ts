@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 
-import { canaryApprovalChildFailure } from '../lib/canary-approval-diagnostics';
 import { createCanaryGhApi } from '../lib/canary-gh-api';
 import { GitHubRetry, STANDARD_RETRY_POLICY } from '../lib/github-retry';
 import { ghFailure, ghJson, ghPages, ScriptedGhRunner } from './support/scripted-gh-runner';
@@ -110,7 +109,7 @@ describe('createCanaryGhApi.list', () => {
     expect(environment.waits).toEqual([5_000]);
   });
 
-  test('a persistent failure names the request and is filed as a failed read, not as incomplete metadata', () => {
+  test('a persistent failure names the request, the exit code and the status', () => {
     const { api, runner } = fixture();
     runner.always(ARGS, ghFailure(BAD_GATEWAY));
     let message = '';
@@ -123,9 +122,6 @@ describe('createCanaryGhApi.list', () => {
       `GitHub API GET ${JOBS} (all pages): expected successful gh exit 0 | received: exit 1 | stderr: ${BAD_GATEWAY}`
     );
     expect(runner.callsOf(ARGS)).toBe(3);
-    expect(
-      canaryApprovalChildFailure('qualification', 1, Buffer.alloc(0), Buffer.from(message))
-    ).toContain('GitHub read failed');
   });
 
   test('a 404 is not read again', () => {

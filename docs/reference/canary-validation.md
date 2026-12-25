@@ -1,10 +1,15 @@
 # Canary source qualification
 
-The source qualifier (`scripts/ci/qualify-canary-source.ts`) validates a frozen CI
-run before distribution promotion. Its inputs are `REPO`, `SOURCE_RUN_ID`,
-`SOURCE_RUN_ATTEMPT`, and the full `SOURCE_SHA`. It writes a JSON evidence receipt
-to `QUALIFICATION_RECEIPT` and the `qualified` and `builder_attempt` job outputs.
-This helper does not publish packages or releases.
+The source qualifier (`qualifyCanarySource` in `scripts/lib/canary-validation.ts`)
+validates a frozen CI run before distribution promotion. The three `canary.yml`
+jobs that approve or publish run it inside `scripts/ci/prepare-canary-approval.ts`,
+which also recovers an existing approval or resolves the run's distribution. Its
+evidence receipt is part of the approval and of the `qualification_json` output.
+Neither publishes packages or releases.
+
+When any step refuses, the job log has one line that starts with `Canary approval
+refused:` and holds the cause itself, with the recovery where there is one. URLs
+and credentials in it are redacted, and a very long text loses its middle.
 
 ## Required producers
 
@@ -50,14 +55,14 @@ response naming a different run or attempt than the frozen endpoint is rejected.
 Producer contracts are checked against the selected source. The CI, distribution,
 binary smoke, container smoke, Cargo Shim, Protocol CI and CodeQL workflow files
 must have the same bytes as the qualification revision. Matching job names do not
-prove matching coverage. An incompatible source fails with an explicit reason;
-select a successful source with the reviewed contracts or review and update this
-compatibility policy.
+prove matching coverage. An incompatible source fails with an explicit reason:
+wait for a successful main CI run at a commit with the current workflows, or
+review and update this compatibility policy.
 
 A missing path-filtered sibling is allowed only after a complete, nondivergent
 comparison from the exact push event's `before` SHA proves irrelevance. The caller
 must first verify an immutable, source-associated CI push-context receipt before
-supplying that SHA as `VERIFIED_PUSH_BEFORE_SHA` (or `pushBeforeSha` to the library).
+supplying that SHA as `pushBeforeSha`.
 This input is trusted evidence from the artifact verifier, never a user-selected
 workflow dispatch value. The helper does not establish artifact trust itself.
 Legacy runs without that receipt require both sibling runs. A preceding observed

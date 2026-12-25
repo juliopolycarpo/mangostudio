@@ -1,11 +1,9 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 import type { CanaryApprovalAcquisition } from '../lib/canary-approval';
-import {
-  canaryApprovalChildFailure,
-  canaryDistributionResolutionFailure,
-} from '../lib/canary-approval-diagnostics';
 import {
   type CanaryApprovalPreparationServices,
   parseCanaryApprovalSelection,
@@ -20,10 +18,7 @@ import type { CanarySource } from '../lib/canary-source';
 import type { CanaryValidationReceipt } from '../lib/canary-validation';
 import type { DistributionManifest } from '../lib/distribution-manifest';
 import { createReleaseAssetPlan, selectCanaryAssets } from '../lib/release-assets';
-import { fakeCliEnvironment, useFakeCli } from './support/fake-cli';
 import { useScratchDirs } from './support/scratch-dirs';
-
-const installFakeCli = useFakeCli();
 
 const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 function fixture() {
@@ -443,164 +438,10 @@ test.each(['manifest', 'payload', 'expected', 'final-bytes'])(
   }
 );
 
-class FakeApprovalChildCommands {
-  constructor(
-    readonly directory: string,
-    readonly acquisition: CanaryApprovalAcquisition,
-    readonly failure?: {
-      script: 'load-canary-approval' | 'qualify-canary-source';
-      stdout: string;
-      stderr: string;
-    }
-  ) {}
-  install(): void {
-    mkdirSync(join(this.directory, 'scripts/ci'), { recursive: true });
-    mkdirSync(join(this.directory, 'bin'));
-    installFakeCli(
-      join(this.directory, 'bin'),
-      'gh',
-      `#!/usr/bin/env bun
-      import {readFileSync} from 'node:fs';
-      const a=JSON.parse(readFileSync('fake-acquisition.json','utf8'));
-      const p=a.distribution.checksums;
-      const run={id:p.runId,run_attempt:p.runAttempt,run_number:Number(process.env.FAKE_RUN_NUMBER??20),workflow_id:42,path:'.github/workflows/ci.yml',head_sha:p.sourceSha,event:'push',head_branch:'main',html_url:'https://github.com/'+p.repository+'/actions/runs/'+p.runId,repository:{full_name:p.repository},head_repository:{full_name:p.repository},status:'completed',conclusion:'success'};
-      console.log('HTTP/2.0 200 OK\\nContent-Type: application/json\\n\\n'+JSON.stringify(run));
-    `
-    );
-    writeFileSync(
-      join(this.directory, 'fake-acquisition.json'),
-      JSON.stringify({
-        ...this.acquisition,
-        checksumsBundle: [...this.acquisition.checksumsBundle],
-        approvalPayload: this.acquisition.approvalPayload
-          ? [...this.acquisition.approvalPayload]
-          : undefined,
-      })
-    );
-    writeFileSync(
-      join(this.directory, 'scripts/ci/load-canary-approval.ts'),
-      `
-      import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
-      import {join} from 'node:path';
-      const a=JSON.parse(readFileSync('fake-acquisition.json','utf8'));
-      const d=process.env.OUTPUT_DIR!; mkdirSync(d,{recursive:true});
-      writeFileSync(join(d,'acquisition.json'),JSON.stringify({...a,hasApprovalPayload:!!a.approvalPayload,hasPushContext:!!a.pushContextRaw}));
-      writeFileSync(join(d,'distribution-manifest.json'),a.manifestRaw);
-      writeFileSync(join(d,'promotion-checksums.tar.gz'),new Uint8Array(a.checksumsBundle));
-      if(a.receipt)writeFileSync(join(d,'promotion.json'),a.promotionRaw);
-      if(a.approvalPayload)writeFileSync(join(d,'approval.tar.gz'),new Uint8Array(a.approvalPayload));
-      if(a.pushContextRaw)writeFileSync(join(d,'ci-push-context.json'),a.pushContextRaw);
-    `
-    );
-    writeFileSync(
-      join(this.directory, 'scripts/ci/qualify-canary-source.ts'),
-      `
-      import {writeFileSync} from 'node:fs';
-      const e=process.env;
-      writeFileSync(e.QUALIFICATION_RECEIPT!,JSON.stringify({source:{repository:e.REPO,sourceSha:e.SOURCE_SHA,runId:Number(e.SOURCE_RUN_ID),runAttempt:Number(e.SOURCE_RUN_ATTEMPT),...(e.VERIFIED_PUSH_BEFORE_SHA?{pushBeforeSha:e.VERIFIED_PUSH_BEFORE_SHA}:{})},builderAttempt:1,ciJobs:[],siblings:[],relevance:{cargo:true,protocol:true,reason:'FakeQualification'}}));
-    `
-    );
-    if (this.failure)
-      writeFileSync(
-        join(this.directory, `scripts/ci/${this.failure.script}.ts`),
-        `process.stdout.write(${JSON.stringify(this.failure.stdout)}); process.stderr.write(${JSON.stringify(this.failure.stderr)}); process.exitCode = 1;`
-      );
-  }
-}
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-
 const makeDir = useScratchDirs();
 
-const prepareCli = resolve(import.meta.dir, '../ci/prepare-canary-approval.ts');
 const stageCli = resolve(import.meta.dir, '../ci/stage-approved-canary.ts');
 
-test('default prepare CLI maps source outputs, invokes named child fakes and emits frozen pointer outputs', async () => {
-  const f = await recovered();
-  const directory = makeDir('fix-canary-approval-acquisition-prepare-cli-');
-  new FakeApprovalChildCommands(directory, f.acquisition).install();
-  const output = join(directory, 'output');
-  const gha = join(directory, 'gha');
-  const run = Bun.spawnSync({
-    cmd: [process.execPath, prepareCli],
-    cwd: directory,
-    env: {
-      ...fakeCliEnvironment(join(directory, 'bin')),
-      REPO: f.source.repository,
-      VERSION: f.version,
-      GITHUB_SHA: f.input.executionRevision,
-      GITHUB_RUN_ATTEMPT: '2',
-      OUTPUT_DIR: output,
-      GITHUB_OUTPUT: gha,
-      SOURCE_OUTPUTS_JSON: JSON.stringify({ source: f.source }),
-      SELECTION_JSON: undefined,
-      EXPECTED_APPROVAL_SHA256: hash(f.payload),
-      VERIFIED_PUSH_BEFORE_SHA: 'c'.repeat(40),
-    },
-  });
-  expect(run.stderr.toString()).toBe('');
-  expect(run.exitCode).toBe(0);
-  expect(readFileSync(join(output, 'approval.tar.gz'))).toEqual(Buffer.from(f.payload));
-  expect(readFileSync(join(output, 'promotion.json'), 'utf8')).toBe(
-    f.acquisition.promotionRaw ?? ''
-  );
-  expect(readFileSync(gha, 'utf8')).toContain(`approved_run_id=10\n`);
-  expect(readFileSync(gha, 'utf8')).toContain(
-    `approval_execution_revision=${f.receipt.workflowRevision}\n`
-  );
-  expect(readFileSync(gha, 'utf8')).toContain(`assets_id=2\n`);
-  expect(readFileSync(gha, 'utf8')).toContain('qualification_json={"current":');
-  expect(readFileSync(join(output, 'assets/SHA256SUMS'), 'utf8')).toContain(
-    'promotion-approval.tar.gz'
-  );
-  const expectedRaw = readFileSync(join(output, 'expected-release.json'), 'utf8');
-  expect(readFileSync(gha, 'utf8')).toContain(`expected_release_sha256=${hash(expectedRaw)}\n`);
-  expect(
-    JSON.parse(readFileSync(join(output, 'qualification-current.json'), 'utf8')).source
-      .pushBeforeSha
-  ).toBeUndefined();
-  const changed = Bun.spawnSync({
-    cmd: [process.execPath, prepareCli],
-    cwd: directory,
-    env: {
-      ...fakeCliEnvironment(join(directory, 'bin')),
-      REPO: f.source.repository,
-      VERSION: f.version,
-      GITHUB_SHA: f.input.executionRevision,
-      GITHUB_RUN_ATTEMPT: '2',
-      OUTPUT_DIR: join(directory, 'changed-output'),
-      GITHUB_OUTPUT: gha,
-      SELECTION_JSON: JSON.stringify({ source: f.source }),
-      EXPECTED_APPROVAL_SHA256: hash(f.payload),
-      FAKE_RUN_NUMBER: '99',
-    },
-  });
-  expect(changed.exitCode).toBe(1);
-  expect(changed.stderr.toString()).toContain('Frozen CI identity mismatch');
-});
-test('default prepare CLI publisher pin refuses a fresh CI origin and produces no approval', () => {
-  const f = fixture();
-  const directory = makeDir('fix-canary-approval-acquisition-pin-cli-');
-  new FakeApprovalChildCommands(directory, f.acquisition).install();
-  const run = Bun.spawnSync({
-    cmd: [process.execPath, prepareCli],
-    cwd: directory,
-    env: {
-      ...fakeCliEnvironment(join(directory, 'bin')),
-      REPO: f.source.repository,
-      VERSION: f.version,
-      GITHUB_SHA: f.input.executionRevision,
-      GITHUB_RUN_ATTEMPT: '2',
-      OUTPUT_DIR: join(directory, 'output'),
-      GITHUB_OUTPUT: join(directory, 'gha'),
-      SELECTION_JSON: JSON.stringify({ source: f.source }),
-      EXPECTED_APPROVAL_SHA256: '0'.repeat(64),
-    },
-  });
-  expect(run.exitCode).toBe(1);
-  expect(run.stderr.toString()).toContain('refusing new approval');
-  expect(() => readFileSync(join(directory, 'output/approval.tar.gz'))).toThrow();
-});
 test('default stage CLI copies original files and metadata with the frozen builder time', async () => {
   const f = fixture();
   const prepared = await prepareCanaryApproval(f.input, new FakeApprovalServices(f.acquisition));
@@ -651,135 +492,6 @@ test('acquisition authentication failure stops before qualification', async () =
   );
   await expect(prepareCanaryApproval(f.input, services)).rejects.toThrow('received 401');
   expect(services.calls).toHaveLength(0);
-});
-
-test.each([
-  {
-    script: 'load-canary-approval' as const,
-    reason:
-      'Original CI checksums unavailable or invalid: recover approved artifact bytes; rebuilding a partial version is forbidden',
-    expected: 'Original CI checksums unavailable or invalid',
-  },
-  {
-    script: 'qualify-canary-source' as const,
-    reason:
-      'ci.yml: source validation contract differs from qualification revision; expected identical reviewed workflow bytes, select a compatible successful source',
-    // The refusal names the recovery: nothing in canary.yml selects another source (#2725).
-    expected:
-      'ci.yml: source validation contract differs from qualification revision; the workflow changed on main after the newest successful CI run. Wait for a successful main CI run at a commit with the current workflows, then run Canary again',
-  },
-  {
-    script: 'load-canary-approval' as const,
-    reason: 'Approval release: expected HTTP200; received HTTP401',
-    expected: 'GitHub authentication refused (HTTP401)',
-  },
-])(
-  'default prepare CLI preserves safe $script refusal: $expected',
-  ({ script, reason, expected }) => {
-    const f = fixture();
-    const directory = makeDir('fix-canary-approval-acquisition-child-reason-');
-    const token = 'ghp_supersecretDoNotExpose012345678901234567';
-    new FakeApprovalChildCommands(directory, f.acquisition, {
-      script,
-      stdout: `Authorization: Bearer ${token}\n`,
-      stderr: `${reason}\nraw transport Authorization: Bearer ${token}\n`,
-    }).install();
-    const run = Bun.spawnSync({
-      cmd: [process.execPath, prepareCli],
-      cwd: directory,
-      env: {
-        ...fakeCliEnvironment(join(directory, 'bin')),
-        REPO: f.source.repository,
-        VERSION: f.version,
-        GITHUB_SHA: f.input.executionRevision,
-        GITHUB_RUN_ATTEMPT: '2',
-        OUTPUT_DIR: join(directory, 'output'),
-        GITHUB_OUTPUT: join(directory, 'gha'),
-        SELECTION_JSON: JSON.stringify({ source: f.source }),
-        EXPECTED_APPROVAL_SHA256: undefined,
-      },
-    });
-    expect(run.exitCode).toBe(1);
-    expect(run.stderr.toString()).toContain(expected);
-    expect(run.stderr.toString()).not.toContain(token);
-    expect(run.stdout.toString()).not.toContain(token);
-    expect(run.stderr.toString()).not.toContain('raw transport');
-  }
-);
-
-test.each([
-  ['HTTP 403: Bearer secret', 'GitHub access refused (HTTP403)'],
-  [
-    'Original CI distribution unavailable: immutable metadata resolution failed',
-    'Original CI distribution unavailable',
-  ],
-  [
-    'Original canary approval unavailable: all exact-payload copies are expired or deleted',
-    'Original approval unavailable',
-  ],
-  [
-    'Ambiguous approved canary payloads for the same source/version: refuse replacement bytes',
-    'Conflicting approval payloads',
-  ],
-  [
-    'Approval provenance refused: expected canary.yml from refs/heads/main@secret',
-    'Approval provenance refused',
-  ],
-  [
-    'Corrupt approval ZIP: expected immutable API size and SHA256 digest',
-    'Approval integrity verification failed',
-  ],
-  ['Frozen CI attempt metadata mismatch: expected original run', 'Frozen CI identity mismatch'],
-  ['GitHub page: expected complete array collection', 'Incomplete GitHub metadata'],
-  [
-    'cargo-shim.yml: expected same-SHA main push validation; received no run',
-    'Qualification producer refused',
-  ],
-  ['GitHub response: expected complete HTTP header separator', 'GitHub read failed'],
-  ['secret raw transport failure', 'not a recognized safe diagnostic'],
-])('maps only safe reason from child diagnostics: %s', (diagnostic, expected) => {
-  const message = canaryApprovalChildFailure(
-    'qualification',
-    1,
-    Buffer.from(diagnostic ?? ''),
-    Buffer.from('Authorization: Bearer unstructured-secret-value')
-  );
-  expect(message).toContain(expected ?? 'missing test expectation');
-  expect(message).not.toContain('unstructured-secret-value');
-  expect(message).not.toContain('@secret');
-  expect(message.length).toBeLessThan(300);
-});
-test.each([
-  [
-    'a GitHub outage',
-    '27 | throw\nerror: GitHub API GET repos/o/r/actions/runs/7/jobs (all pages): expected successful gh exit 0 | received: exit 1 | stderr: gh: Server Error (HTTP 502)\n      at read',
-    'GitHub read failed with a server error (HTTP 5xx)',
-  ],
-  [
-    'artifacts that are gone',
-    'error: Distribution artifact: expected one unexpired checksums artifact; received []\n',
-    'Original CI distribution unavailable',
-  ],
-  ['a resolver that printed nothing', '', 'Original CI distribution unavailable'],
-])('a failed distribution lookup tells %s apart', (_name, stderr, expected) => {
-  const failure = canaryDistributionResolutionFailure(Buffer.from(stderr));
-  expect(failure).toStartWith('Original CI distribution unavailable');
-  expect(
-    canaryApprovalChildFailure('acquisition', 1, Buffer.alloc(0), Buffer.from(failure))
-  ).toContain(expected);
-});
-
-test('bounds child diagnostic scanning and withholds unknown credential-bearing output', () => {
-  const message = canaryApprovalChildFailure(
-    'acquisition',
-    Number.NaN,
-    Buffer.from(`${'x'.repeat(8192)}Original CI distribution unavailable`),
-    Buffer.from('token=unknown-credential')
-  );
-  expect(message).toContain('exit unknown');
-  expect(message).toContain('not a recognized safe diagnostic');
-  expect(message).not.toContain('unknown-credential');
-  expect(message).not.toContain('Original CI distribution unavailable');
 });
 
 test('pinned preparation refuses a CI origin even with matching recovered bytes', async () => {

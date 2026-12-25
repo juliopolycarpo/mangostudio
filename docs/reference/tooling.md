@@ -293,8 +293,8 @@ Reading limits, all verified against the pinned Bun:
   release lane is worse than a named error.
 
 The workflow consumers that run `unzip -p` on a GitHub artifact
-(`scripts/ci/load-canary-approval.ts`, `freeze-canary-source.ts`,
-`download-approved-distribution.ts`) are unchanged.
+(`scripts/lib/canary-approval-services.ts`, `scripts/ci/freeze-canary-source.ts`,
+`scripts/ci/download-approved-distribution.ts`) are unchanged.
 
 ## Runtime startup budgets
 
