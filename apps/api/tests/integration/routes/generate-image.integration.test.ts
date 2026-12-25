@@ -1,9 +1,10 @@
-/** `POST /generate` with `referenceImageUrl`: what reaches the provider, and what is refused. */
+/** `POST /generate`: what reaches the image provider, and which reference images are refused. */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { DEFAULT_PROMPT_SETTINGS } from '@mangostudio/shared/app-settings';
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
 import Value from 'typebox/value';
 
@@ -100,15 +101,17 @@ async function storeAttachmentOf(owner: UserFixture): Promise<string> {
   return attachment.url;
 }
 
-function generateWith(referenceImageUrl: string): Promise<Response> {
+function generate(body: Record<string, unknown>): Promise<Response> {
   return harness.app.handle(
     new Request('http://localhost/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chatId, prompt: 'Paint mangoes', model: modelId, referenceImageUrl }),
+      body: JSON.stringify({ chatId, prompt: 'Paint mangoes', model: modelId, ...body }),
     })
   );
 }
+
+const generateWith = (referenceImageUrl: string) => generate({ referenceImageUrl });
 
 async function expectRefused(response: Response, messagePart: string): Promise<void> {
   expect(`status ${response.status}, provider calls ${provider.requests.length}`).toBe(
@@ -127,6 +130,34 @@ async function expectRefused(response: Response, messagePart: string): Promise<v
     .execute();
   expect(messages).toEqual([]);
 }
+
+describe('POST /generate with prompt settings', () => {
+  it('sends the system prompt and the enabled rule files to the provider', async () => {
+    writeUpload('rules/image-rules.md', 'Always paint in watercolour.');
+
+    const response = await generate({
+      systemPrompt: 'Keep the background plain.',
+      promptSettings: {
+        ...DEFAULT_PROMPT_SETTINGS,
+        customRules: [
+          {
+            id: 'image-rules',
+            label: 'Image rules',
+            path: join(getConfig().uploads.dir, 'rules/image-rules.md'),
+            enabled: true,
+            injectionRole: 'system',
+            sendFrequency: 'every-turn',
+          },
+        ],
+      },
+    });
+
+    expect(`status ${response.status}`).toBe('status 200');
+    const [request] = provider.requests;
+    expect(request?.systemPrompt).toContain('Keep the background plain.');
+    expect(request?.systemPrompt).toContain('Always paint in watercolour.');
+  });
+});
 
 describe('POST /generate with a reference image', () => {
   it('sends an uploaded image under the type its bytes have, not its extension', async () => {
