@@ -209,16 +209,21 @@ Cada tool declara seus parâmetros configuráveis:
 
 ```typescript
 interface ToolParameterDescriptor {
-  key: string;
-  type: 'string' | 'number' | 'boolean' | 'select';
+  name: string;
   label: string;
-  description: string;
+  description?: string;
+  type: 'string' | 'number' | 'boolean' | 'select' | 'string_list' | 'path_list';
   required: boolean;
-  defaultValue: unknown;
-  options?: Array<{ label: string; value: unknown }>;
+  defaultValue?: string | number | boolean | string[] | PathListItem[];
   min?: number;
   max?: number;
+  options?: Array<{ value: string; label: string }>;
   modelType?: 'image'; // para seletores de modelo alimentados por catálogo
+}
+
+interface PathListItem {
+  path: string;
+  enabled: boolean;
 }
 ```
 
