@@ -63,6 +63,7 @@ export const chatKeys = {
   overview: () => [...chatKeys.all, 'overview'] as const,
   details: () => [...chatKeys.all, 'detail'] as const,
   detail: (id: string) => [...chatKeys.details(), id] as const,
+  deletionPreview: (id: string) => [...chatKeys.all, 'deletion-preview', id] as const,
 };
 
 export type { ChatWithContext } from './chat-list-pages';
@@ -243,6 +244,16 @@ export function useChatOverviewQuery() {
   return useQuery({
     queryKey: chatKeys.overview(),
     queryFn: () => unwrapApi(client.api.chats.overview.get()),
+  });
+}
+
+/** What deleting the chat removes beyond its messages. Read anew each time the question is asked. */
+export function useChatDeletionPreviewQuery(chatId: string) {
+  return useQuery({
+    queryKey: chatKeys.deletionPreview(chatId),
+    queryFn: () => unwrapApi(client.api.chats({ id: chatId })['deletion-preview'].get()),
+    staleTime: 0,
+    gcTime: 0,
   });
 }
 

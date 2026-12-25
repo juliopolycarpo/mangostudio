@@ -219,10 +219,19 @@ export const ChatOverviewSchema = Type.Object({
 
 export type ChatOverview = Static<typeof ChatOverviewSchema>;
 
+/** What deleting a chat removes beyond its messages, for the question asked first. */
+export const ChatDeletionPreviewSchema = Type.Object({
+  /** Images made in the chat, which leave the gallery with it. */
+  imageCount: Type.Integer({ minimum: 0 }),
+});
+
+export type ChatDeletionPreview = Static<typeof ChatDeletionPreviewSchema>;
+
 export const ContextSettingsSchema = Type.Object({
   compactionBehavior: ContextCompactionBehaviorSchema,
   warningThreshold: Type.Number({ minimum: 0.5, maximum: 0.99 }),
   dangerThreshold: Type.Number({ minimum: 0.5, maximum: 0.99 }),
+  /** Where the warning reaches its strongest wording. It stops nothing; the name is stored data. */
   hardStopThreshold: Type.Number({ minimum: 0.5, maximum: 0.99 }),
   preferredSummaryModel: Type.String(),
   /** Retired: open tabs still send it, nothing reads it. The provider's own setting decides. */

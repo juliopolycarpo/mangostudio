@@ -14,6 +14,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 
 import { Sidebar } from '../../../src/features/sidebar/components/Sidebar';
 import { flushAsyncRender, render } from '../../support/harness/render';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 // Today at noon: stable "today" regardless of when the lane runs.
 const todayNoon = new Date();
@@ -413,6 +414,9 @@ describe('sidebar behaviors that must survive the overhaul', () => {
 });
 
 describe('deleting a chat', () => {
+  const fetchScenario = installFetchScenario();
+  const PREVIEW_PATH = '/api/chats/c3/deletion-preview';
+
   function openDeleteFor(title: string): HTMLElement {
     const row = screen.getByText(title).closest('li');
     if (!row) throw new Error('row not found');
@@ -430,6 +434,44 @@ describe('deleting a chat', () => {
 
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(props.onDeleteChat).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [1, '1 image made in it is deleted too, also from the gallery.'],
+    [12, '12 images made in it are deleted too, also from the gallery.'],
+  ])('says that %d gallery images go with the chat', async (imageCount, sentence) => {
+    fetchScenario.respondWithJson('GET', PREVIEW_PATH, { body: { imageCount } });
+    renderSidebar();
+    const dialog = openDeleteFor('Ancient refactor');
+
+    expect(await within(dialog).findByText(sentence)).toHaveAttribute('aria-live', 'polite');
+    expect(dialog).toHaveAccessibleDescription(expect.stringContaining(sentence));
+  });
+
+  it('does not mention images for a chat that made none', async () => {
+    fetchScenario.respondWithJson('GET', PREVIEW_PATH, { body: { imageCount: 0 } });
+    renderSidebar();
+    const dialog = openDeleteFor('Ancient refactor');
+
+    await waitFor(() => expect(within(dialog).queryByText(/image/)).toBeNull());
+    expect(within(dialog).getByText(/deletes the chat and all its messages/)).toBeInTheDocument();
+  });
+
+  it('still says that images go when the number cannot be read, and lets the chat be deleted', async () => {
+    fetchScenario.respondWithJson('GET', PREVIEW_PATH, {
+      status: 500,
+      body: { error: 'Broken', code: 'INTERNAL' },
+    });
+    const { props } = renderSidebar();
+    const dialog = openDeleteFor('Ancient refactor');
+    await waitFor(() => expect(fetchScenario.fetchMock).toHaveBeenCalled());
+    await flushAsyncRender();
+
+    expect(
+      within(dialog).getByText('Images made in it are deleted too, also from the gallery.')
+    ).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete chat' }));
+    await waitFor(() => expect(props.onDeleteChat).toHaveBeenCalledWith('c3'));
   });
 
   it('puts the dialog outside the sliding panel, whose transform would capture it', () => {

@@ -44,6 +44,9 @@ export const messages = {
     deleteTitle: 'Excluir chat',
     deleteConfirmTitle: 'Excluir este chat?',
     deleteConfirmDescription: 'Isto exclui o chat e todas as suas mensagens, sem volta.',
+    deleteImagesOne: '{count} imagem criada nele também é excluída, inclusive da galeria.',
+    deleteImagesOther: '{count} imagens criadas nele também são excluídas, inclusive da galeria.',
+    deleteImagesAny: 'As imagens criadas nele também são excluídas, inclusive da galeria.',
     deleteCancel: 'Cancelar',
     deleteFailed: 'Não foi possível excluir o chat. Tente novamente.',
     renameFailed: 'Não foi possível renomear o chat. Tente novamente.',
@@ -274,7 +277,7 @@ export const messages = {
       modeDegraded: 'Degradado',
       warning: 'Este chat está se aproximando do limite de contexto do modelo.',
       danger: 'O MangoStudio pode precisar compactar ou sair do modo stateful.',
-      critical: 'Este chat não pode mais permanecer stateful no provedor atual.',
+      critical: 'A próxima mensagem pode não caber no contexto do modelo.',
       keepHistory: 'As mensagens originais continuam no histórico por padrão.',
       compactAction: 'Compactar e continuar',
       newChatAction: 'Iniciar chat resumido',
@@ -689,13 +692,13 @@ export const messages = {
         'Mostrar ações de compactação quando o uso de contexto atingir esta porcentagem da janela.',
       dangerThresholdLabel: 'Limite de perigo',
       dangerThresholdDescription:
-        'Intensificar o aviso nesta porcentagem da janela, antes de atingir o limite crítico.',
+        'Reforçar o texto do aviso nesta porcentagem da janela, antes do limite crítico.',
       hardStopThresholdLabel: 'Limite crítico',
       hardStopThresholdDescription:
-        'Tratar a pressão de contexto como crítica nesta porcentagem da janela ou acima dela.',
+        'Mostrar o aviso mais forte a partir desta porcentagem da janela. O chat não é interrompido.',
       thresholdsLabel: 'Limites',
       thresholdsDescription:
-        'Quando o medidor de contexto avisa, intensifica e para, como fração da janela.',
+        'Quando o aviso de contexto aparece e quando fica mais forte, como fração da janela.',
       summaryModelLabel: 'Modelo preferido para resumo',
       summaryModelDescription:
         'Use o modelo atual do chat ou force um modelo de texto específico para os resumos.',

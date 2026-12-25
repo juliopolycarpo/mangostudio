@@ -1,4 +1,5 @@
 import {
+  ChatDeletionPreviewSchema,
   ChatListPageSchema,
   ChatOverviewSchema,
   ChatSchema,
@@ -49,6 +50,7 @@ import { getChatUseCase } from '../application/get-chat';
 import { getChatMessagesUseCase } from '../application/get-chat-messages';
 import { getChatOverviewUseCase } from '../application/get-chat-overview';
 import { listChatsUseCase } from '../application/list-chats';
+import { previewChatDeletionUseCase } from '../application/preview-chat-deletion';
 import { EnvironmentSelectionError, updateChatUseCase } from '../application/update-chat';
 import {
   type ChatListCursor,
@@ -348,7 +350,29 @@ export const chatRoutes = (app: Elysia) =>
         }
       )
 
-      /** Delete a chat and its messages (cascades) if owned by the user. */
+      /** What deleting the chat would remove beyond its messages, to say so before asking. */
+      .get(
+        '/:id/deletion-preview',
+        {
+          params: t.Object({ id: t.String() }),
+          response: { 200: ChatDeletionPreviewSchema, 404: ApiErrorResponseSchema },
+        },
+        async ({ params, user }) => {
+          try {
+            return await previewChatDeletionUseCase(
+              { chatId: params.id, userId: user?.id ?? '' },
+              getDb()
+            );
+          } catch (err) {
+            if (err instanceof ChatNotFoundError) {
+              return status(404, apiError('Chat not found', ERROR_CODES.NOT_FOUND));
+            }
+            throw err;
+          }
+        }
+      )
+
+      /** Delete a chat, its messages and its images (rows cascade) if owned by the user. */
       .delete('/:id', { params: t.Object({ id: t.String() }) }, async ({ params, user }) => {
         await deleteChatUseCase({ chatId: params.id, userId: user?.id ?? '' }, getDb());
         return { success: true };

@@ -18,6 +18,7 @@
   "/api/chats/{id}/checkpoints": ["get"],
   "/api/chats/{id}/checkpoints/{messageId}/revert": ["post"],
   "/api/chats/{id}/compact": ["post"],
+  "/api/chats/{id}/deletion-preview": ["get"],
   "/api/chats/{id}/external-agent/respond": ["post"],
   "/api/chats/{id}/external-agent/review": ["post"],
   "/api/chats/{id}/external-agent/steer": ["post"],

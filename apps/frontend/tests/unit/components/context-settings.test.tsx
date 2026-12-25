@@ -48,6 +48,15 @@ describe('ContextSettings', () => {
     expect(screen.getAllByRole('spinbutton')).toHaveLength(3);
   });
 
+  // The threshold only picks the warning's wording; a chat past it goes on.
+  it('names the last threshold for the warning it gives, not for a stop', () => {
+    renderSettings();
+
+    expect(screen.getByRole('spinbutton', { name: 'Critical threshold' })).toHaveValue(97);
+    expect(screen.queryByText(/hard stop/i)).toBeNull();
+    expect(screen.getByText(/The chat is not stopped/)).toBeInTheDocument();
+  });
+
   it('updates compaction behavior through the provided setter', async () => {
     const props = renderSettings();
 
