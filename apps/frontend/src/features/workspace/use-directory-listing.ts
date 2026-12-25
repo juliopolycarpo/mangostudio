@@ -1,5 +1,5 @@
 import type { ValidatePathResponse } from '@mangostudio/shared/workspaces';
-import { queryOptions, useQuery } from '@tanstack/react-query';
+import { queryOptions, skipToken, useQuery } from '@tanstack/react-query';
 
 import { client } from '@/lib/api-client';
 import { unwrapApi } from '@/lib/utils';
@@ -9,6 +9,14 @@ const workspaceDirectoryKeys = {
   listing: (path?: string, scope?: DirectoryScope) =>
     [
       ...workspaceDirectoryKeys.all,
+      scope?.chatId ?? null,
+      scope?.environmentId ?? null,
+      path ?? null,
+    ] as const,
+  validation: (path?: string, scope?: DirectoryScope) =>
+    [
+      ...workspaceDirectoryKeys.all,
+      'validation',
       scope?.chatId ?? null,
       scope?.environmentId ?? null,
       path ?? null,
@@ -61,4 +69,18 @@ export function validateWorkspacePath(
       ...scopeQuery(scope),
     })
   );
+}
+
+/**
+ * Whether a folder chosen earlier can still be used, as its machine says now.
+ * Idle without a path. A failed request is an error of the query, not an answer
+ * about the folder: `data.ok === false` is the only "no".
+ *
+ * // Usage: const check = useWorkspacePathValidation(state.workdir, { environmentId });
+ */
+export function useWorkspacePathValidation(path: string | undefined, scope?: DirectoryScope) {
+  return useQuery({
+    queryKey: workspaceDirectoryKeys.validation(path, scope),
+    queryFn: path === undefined ? skipToken : () => validateWorkspacePath(path, scope),
+  });
 }

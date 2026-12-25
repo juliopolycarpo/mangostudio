@@ -107,8 +107,14 @@ function factsWithOldReply() {
       },
     });
 }
+/** Requests that create a chat or send a turn. The folder check is a read that uses POST. */
 function posts() {
-  return scenario.fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST');
+  return scenario.fetchMock.mock.calls.filter(
+    ([input, init]) =>
+      init?.method === 'POST' &&
+      // eslint-disable-next-line @typescript-eslint/no-base-to-string -- The mock records the request target using JavaScript string conversion.
+      !String(input).includes('/api/workspace/fs/validate')
+  );
 }
 
 describe('first-chat operation recovery', () => {
