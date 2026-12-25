@@ -75,9 +75,10 @@ pub(crate) fn read_library_tree(
     Ok(ReadTreeResult {
         files: files
             .into_iter()
-            .map(|(relative_path, bytes)| TreeFile {
-                relative_path,
-                content_base64: STANDARD.encode(bytes),
+            .map(|file| TreeFile {
+                relative_path: file.relative_path,
+                content_base64: STANDARD.encode(file.bytes),
+                executable: file.executable,
             })
             .collect(),
         denied: None,
@@ -110,12 +111,19 @@ fn is_lexically_within(root: &str, candidate: &str, platform: &str) -> bool {
     candidate == root || candidate.starts_with(&format!("{root}{separator}"))
 }
 
+/// One file as it was read, before it is encoded.
+struct ReadFile {
+    relative_path: String,
+    bytes: Vec<u8>,
+    executable: Option<bool>,
+}
+
 fn walk(
     fs: &dyn LibraryFs,
     path: &Path,
     containment: &Path,
     cancel: &CancellationToken,
-) -> Result<Vec<(String, Vec<u8>)>, WalkError> {
+) -> Result<Vec<ReadFile>, WalkError> {
     let io = |error: std::io::Error| WalkError::Unreadable(error.to_string());
     let canonical_root = fs.real_path(path).map_err(io)?;
     let canonical_containment = fs.real_path(containment).map_err(io)?;
@@ -141,7 +149,11 @@ fn walk(
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        return Ok(vec![(name, bytes)]);
+        return Ok(vec![ReadFile {
+            relative_path: name,
+            bytes,
+            executable: metadata.executable,
+        }]);
     }
     let leaves = collect_leaf_files(fs, path, cancel)?;
     let mut files = Vec::with_capacity(leaves.len());
@@ -166,7 +178,11 @@ fn walk(
         if cancel.is_cancelled() {
             return Err(WalkError::Cancelled);
         }
-        files.push((leaf.relative, bytes));
+        files.push(ReadFile {
+            relative_path: leaf.relative,
+            bytes,
+            executable: leaf.executable,
+        });
     }
     Ok(files)
 }

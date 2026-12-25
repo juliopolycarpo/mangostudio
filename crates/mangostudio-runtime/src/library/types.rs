@@ -137,6 +137,8 @@ impl ReadResult {
 pub(crate) struct TreeFile {
     pub relative_path: String,
     pub content_base64: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executable: Option<bool>,
 }
 
 /// `RuntimeLibraryReadTreeResult`.

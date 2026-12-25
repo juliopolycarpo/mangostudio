@@ -32,6 +32,8 @@ pub(crate) struct TransferredFile {
     pub relative_path: String,
     /// Shared with every other operation carrying the same payload.
     pub contents: Arc<Vec<u8>>,
+    /// Whether the source said its owner may execute it.
+    pub executable: bool,
 }
 
 /// `ResourceWriteResult`.
@@ -236,6 +238,9 @@ fn stage_files(
         }
         fs.write_file_atomic(&target.to_string_lossy(), &file.contents)
             .map_err(failed)?;
+        if file.executable {
+            fs.make_executable(&target).map_err(failed)?;
+        }
     }
     Ok(())
 }

@@ -26,6 +26,8 @@ pub(crate) struct FileMeta {
     pub mtime_ms: f64,
     pub is_file: bool,
     pub is_dir: bool,
+    /// The owner's execute bit; `None` where the platform has none.
+    pub executable: Option<bool>,
 }
 
 /// Why a bounded read produced no bytes.
@@ -115,6 +117,7 @@ impl LibraryFs for NativeLibraryFs {
             mtime_ms: mtime_ms(&metadata),
             is_file: metadata.is_file(),
             is_dir: metadata.is_dir(),
+            executable: owner_may_execute(&metadata),
         })
     }
 
@@ -197,6 +200,17 @@ pub(crate) fn read_regular_bounded(
         return Err(ReadFailure::TooLarge);
     }
     Ok(bytes)
+}
+
+#[cfg(unix)]
+fn owner_may_execute(metadata: &std::fs::Metadata) -> Option<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    Some(metadata.permissions().mode() & 0o100 != 0)
+}
+
+#[cfg(not(unix))]
+fn owner_may_execute(_: &std::fs::Metadata) -> Option<bool> {
+    None
 }
 
 /// `stats.mtimeMs`.

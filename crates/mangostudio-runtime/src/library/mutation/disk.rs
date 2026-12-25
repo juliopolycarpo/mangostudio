@@ -55,6 +55,9 @@ pub(crate) trait MutationFs: Send + Sync {
     /// `writeLibraryFileAtomic`: a same-directory temporary file renamed
     /// over the symlink-resolved destination, keeping the target's mode.
     fn write_file_atomic(&self, path: &str, contents: &[u8]) -> io::Result<()>;
+    /// `chmod +x`: everyone who may read the file may execute it. Nothing on
+    /// Windows, where no such bit exists.
+    fn make_executable(&self, path: &Path) -> io::Result<()>;
     /// `writeFile(path, contents, 'utf8')`, used only for manifests.
     fn write_text(&self, path: &Path, contents: &str) -> io::Result<()>;
     /// `readFile(path, 'utf8')`.
@@ -100,6 +103,10 @@ impl MutationFs for NativeMutationFs {
 
     fn write_file_atomic(&self, path: &str, contents: &[u8]) -> io::Result<()> {
         write_library_file_atomic(path, contents)
+    }
+
+    fn make_executable(&self, path: &Path) -> io::Result<()> {
+        make_executable(path)
     }
 
     fn write_text(&self, path: &Path, contents: &str) -> io::Result<()> {
@@ -353,6 +360,25 @@ fn permission_bits(metadata: &fs::Metadata) -> Option<u32> {
 #[cfg(not(unix))]
 fn permission_bits(_metadata: &fs::Metadata) -> Option<u32> {
     None
+}
+
+/// Derived from the read bits, so a file the umask kept private stays private.
+#[cfg(unix)]
+fn make_executable(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = fs::metadata(path)?.permissions().mode();
+    let wanted = mode | ((mode & 0o444) >> 2);
+    // A volume without permission bits shows every file as executable and
+    // refuses a change.
+    if wanted == mode {
+        return Ok(());
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(wanted))
+}
+
+#[cfg(not(unix))]
+fn make_executable(_path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// `isWritable`: on POSIX a file with no write bit is refused before

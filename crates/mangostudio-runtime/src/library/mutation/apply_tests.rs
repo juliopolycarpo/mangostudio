@@ -729,6 +729,7 @@ fn a_transferred_tree_is_staged_from_the_frame_and_undone() {
     let file = |relative: &str, path: std::path::PathBuf| TransferredFile {
         relative_path: relative.into(),
         contents: Arc::new(std::fs::read(path).unwrap()),
+        executable: false,
     };
     let mut operation = skill_op(
         &home,
@@ -753,6 +754,7 @@ fn a_transferred_tree_is_staged_from_the_frame_and_undone() {
     operation.directory = Some(DirectorySource::Files(vec![TransferredFile {
         relative_path: "../../.ssh/authorized_keys".into(),
         contents: Arc::new(b"key".to_vec()),
+        executable: false,
     }]));
     let refused = run(&home, &[operation]);
     assert_eq!(
@@ -765,6 +767,94 @@ fn a_transferred_tree_is_staged_from_the_frame_and_undone() {
             .contains("not a contained relative path")
     );
     assert!(!home.scratch.join(".ssh").exists() && !home.home.join(".ssh").exists());
+}
+
+/// The bit crosses in both halves: `library.read-tree` reports it and
+/// `library.apply` sets it.
+#[cfg(unix)]
+#[test]
+fn a_transferred_script_stays_executable() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new("apply-transferred-executable");
+    let root = home.scratch.join("source");
+    let source = home.skill(&root.join("gh"), "body");
+    std::fs::write(source.join("run.sh"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(
+        source.join("run.sh"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let read = crate::library::tree::read_library_tree(
+        &crate::library::fs::NativeLibraryFs,
+        &source.to_string_lossy(),
+        &root.to_string_lossy(),
+        crate::health::node_platform(),
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .unwrap();
+    let mut reported: Vec<_> = read
+        .files
+        .iter()
+        .map(|file| (file.relative_path.as_str(), file.executable))
+        .collect();
+    reported.sort_unstable();
+    assert_eq!(
+        reported,
+        [("SKILL.md", Some(false)), ("run.sh", Some(true))]
+    );
+
+    let hash = home.hash(&source, ResourceKind::Directory);
+    let mut operation = skill_op(
+        &home,
+        "claude-skills",
+        &[".claude", "skills"],
+        &source,
+        &hash,
+    );
+    operation.directory = Some(DirectorySource::Files(
+        read.files
+            .iter()
+            .map(|file| TransferredFile {
+                relative_path: file.relative_path.clone(),
+                contents: Arc::new(std::fs::read(source.join(&file.relative_path)).unwrap()),
+                executable: file.executable == Some(true),
+            })
+            .collect(),
+    ));
+    let result = run(&home, &[operation]);
+    assert!(result.failed.is_empty(), "received {result:?}");
+    for (name, expected) in [("SKILL.md", 0), ("run.sh", 0o100)] {
+        let mode = std::fs::metadata(skills(&home, "gh").join(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o100,
+            expected,
+            "expected the owner's execute bit of {name} to be {expected:o} | received mode {mode:o}"
+        );
+    }
+}
+
+/// The umask of this process decides who may read a new file; the execute bit
+/// follows it instead of widening it.
+#[cfg(unix)]
+#[test]
+fn making_a_private_file_executable_keeps_it_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new("apply-private-executable");
+    for (before, after) in [(0o600, 0o700), (0o644, 0o755), (0o640, 0o750)] {
+        let path = home.scratch.join(format!("{before:o}.sh"));
+        std::fs::write(&path, "x").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(before)).unwrap();
+        crate::library::mutation::disk::MutationFs::make_executable(
+            &crate::library::mutation::disk::NativeMutationFs,
+            &path,
+        )
+        .unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, after, "expected {before:o} to become {after:o}");
+    }
 }
 
 #[test]

@@ -1433,6 +1433,16 @@ Neither version moves for an additive method. `RUNTIME_CONTRACT_VERSION` is anno
 compared, and the wire version only changes when the frame format does; an older runtime
 answers `METHOD_UNSUPPORTED`, which is a normal decodeable outcome.
 
+A skill copied to another machine keeps its scripts executable: `library.read-tree` reports
+`executable` per file and `library.apply` sets it. The field is optional on both sides. A Windows
+source omits it, and a runtime from before the field ignores it, so the copy arrives with the same
+content and without the bit.
+
+Uma skill copiada para outra máquina mantém os scripts executáveis: `library.read-tree` informa
+`executable` por arquivo e `library.apply` aplica o valor. O campo é opcional nos dois lados. Uma
+origem Windows o omite e um runtime anterior ao campo o ignora; nesses casos a cópia chega com o
+mesmo conteúdo e sem a permissão.
+
 Library scans report location failures separately from invalid resource entries. The additive
 `locationDiagnostics` array carries `permission-denied`, `not-directory`, or `unreadable` with
 its registry location ID. A missing optional directory remains ordinary absence; an empty

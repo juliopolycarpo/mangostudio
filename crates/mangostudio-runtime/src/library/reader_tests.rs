@@ -230,6 +230,7 @@ mod memory_fs {
                 _ => 0,
             };
             Ok(FileMeta {
+                executable: None,
                 size,
                 mtime_ms: 0.0,
                 is_file: matches!(node, Node::File(_) | Node::Sized(_)),

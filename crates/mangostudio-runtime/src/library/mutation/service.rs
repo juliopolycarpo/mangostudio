@@ -85,6 +85,8 @@ pub(crate) struct ApplyOperationParams {
 pub(crate) struct FileRefParams {
     pub relative_path: String,
     pub content_ref: String,
+    #[serde(default)]
+    pub executable: Option<bool>,
 }
 
 /// `RuntimeLibraryApplyParams`.
@@ -525,6 +527,7 @@ fn decode_apply_operations(params: &ApplyParams) -> Result<Vec<ApplyOperation>, 
                     .map(|file| {
                         Ok(TransferredFile {
                             relative_path: file.relative_path.clone(),
+                            executable: file.executable == Some(true),
                             contents: payload(
                                 &file.content_ref,
                                 &format!(

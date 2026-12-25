@@ -125,6 +125,11 @@ export const RuntimeLibraryTreeFileSchema = Type.Object({
   /** Posix-separated path relative to the resource root. */
   relativePath: Type.String(),
   contentBase64: Type.String(),
+  /**
+   * Whether the owner may execute the file. Absent from Windows, which has no
+   * such bit, and from a runtime that predates the field.
+   */
+  executable: Type.Optional(Type.Boolean()),
 });
 export type RuntimeLibraryTreeFile = Static<typeof RuntimeLibraryTreeFileSchema>;
 
@@ -205,6 +210,8 @@ export const RuntimeLibraryApplyOperationSchema = Type.Interface(
         Type.Object({
           relativePath: Type.String(),
           contentRef: Type.String(),
+          /** As the source runtime reported it. An older destination ignores it. */
+          executable: Type.Optional(Type.Boolean()),
         })
       )
     ),
