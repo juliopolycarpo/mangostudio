@@ -149,17 +149,35 @@ export function createEnvironmentLibraryService(
     };
   };
 
+  const resetCache = (environmentId?: string): void => {
+    resetLocationCache(environmentId);
+    if (!environmentId) {
+      cache.clear();
+      inflight.clear();
+      return;
+    }
+    for (const [key, entry] of [...cache.entries()]) {
+      if (entry.environmentId === environmentId) cache.delete(key);
+    }
+    // Signature layout is `userId SEP environmentId SEP …`, so index 1 is the
+    // environment.
+    for (const key of [...inflight.keys()]) {
+      if (key.split(SCOPE_SEP)[1] === environmentId) inflight.delete(key);
+    }
+  };
+
   const discover = async (
     db: Kysely<Database>,
     scope: LibraryScope,
     discoverOptions: EnvironmentLibraryDiscoverOptions = {}
   ): Promise<EnvironmentLibraryScan> => {
     const force = discoverOptions.force === true;
-    // Before the first await, so a caller that asks for both at once — the
-    // propagation preview does — cannot have its location read start against
-    // the pre-rescan cache. Locations share the probing TTL now, so without
-    // this the matrix redraws its columns from the state the rescan replaced.
-    if (force) resetLocationCache(scope.environmentId);
+    // Every cached answer about this machine goes, not only this signature: the
+    // matrix rescans all kinds and then reads one, and location health shares the
+    // same reset. Before the first await, so a caller that asks for both at once,
+    // like the propagation preview, cannot have its location read start against
+    // the state the rescan replaces.
+    if (force) resetCache(scope.environmentId);
 
     const client = discoverOptions.client ?? (await resolveClient(scope));
     assertLibrarySupported(client, scope.environmentId);
@@ -297,22 +315,7 @@ export function createEnvironmentLibraryService(
       );
     },
 
-    resetCache(environmentId) {
-      resetLocationCache(environmentId);
-      if (!environmentId) {
-        cache.clear();
-        inflight.clear();
-        return;
-      }
-      for (const [key, entry] of [...cache.entries()]) {
-        if (entry.environmentId === environmentId) cache.delete(key);
-      }
-      // Signature layout is `userId SEP environmentId SEP …`, so index 1 is the
-      // environment.
-      for (const key of [...inflight.keys()]) {
-        if (key.split(SCOPE_SEP)[1] === environmentId) inflight.delete(key);
-      }
-    },
+    resetCache,
   };
 }
 
