@@ -71,6 +71,14 @@ export function returnToComposer(chatId: string | null, prompt: string): void {
   setComposerDraft(chatId, typedSince.trim() ? `${prompt}\n\n${typedSince}` : prompt);
 }
 
+/** Gives a chat that was just created what was typed while it was being created. */
+export function moveNewChatDraft(chatId: string): void {
+  const typedSince = getComposerDraft(null);
+  if (!typedSince) return;
+  setComposerDraft(null, '');
+  setComposerDraft(chatId, typedSince);
+}
+
 /**
  * Takes back what {@link returnToComposer} put in the draft, once the message turns out to be
  * sent. A draft that no longer starts with it was edited, and stays as it is.

@@ -254,7 +254,10 @@ export function InputBar({
     externalDescriptor?.capabilities.steering === true &&
     !externalRunnerBlocked;
   const showSteerAffordance = steerable && isGenerating === true;
-  const inputDisabled = (disabled && !showSteerAffordance) || externalRunnerBlocked || steering;
+  // Not `disabled`, which is a reply being written: the next message can be typed meanwhile, and
+  // `handleSubmit` holds it until the reply ends. A steer on its way only makes the box read-only,
+  // because disabling the focused box would drop the focus to the page.
+  const inputBlocked = externalRunnerBlocked || steering;
 
   // Naming the vendor here is the same courtesy the status line pays: the
   // composer is about to hand this text to a CLI running on someone's machine,
@@ -279,7 +282,7 @@ export function InputBar({
   const [caret, setCaret] = useState(0);
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
-  const slashQuery = slashDismissed || inputDisabled ? null : slashQueryAt(prompt, caret);
+  const slashQuery = slashDismissed || inputBlocked ? null : slashQueryAt(prompt, caret);
 
   // Offered only when there is something to run: `/model` needs a chat whose
   // selector is usable, since it does exactly what the selector does.
@@ -463,6 +466,15 @@ export function InputBar({
     setPrompt('');
   };
 
+  /**
+   * Send and Stop go away or turn off when clicked, and would take the focus with them.
+   * Not on a touch screen: there the focus brings the on-screen keyboard back over the reply.
+   * Enter needs none of this, because the focus is already in the box.
+   */
+  const focusBoxAfterClick = () => {
+    if (!window.matchMedia('(pointer: coarse)').matches) textareaRef.current?.focus();
+  };
+
   const handleSubmit = (e: { preventDefault: () => void }) => {
     e.preventDefault();
     if (!prompt.trim()) return;
@@ -472,10 +484,12 @@ export function InputBar({
     if (showSteerAffordance) {
       if (!chatId || steering) return;
       history.record(prompt);
+      focusBoxAfterClick();
       void handleSteer(prompt);
       return;
     }
     if (disabled || cannotSubmit) return;
+    focusBoxAfterClick();
     const builtIn = parseBuiltInSlashInvocation(prompt);
     if (builtIn && builtIns.includes(builtIn.name)) {
       runBuiltInCommand(builtIn);
@@ -508,6 +522,8 @@ export function InputBar({
    */
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (isComposingKey(event.nativeEvent)) return;
+    // A read-only box still reports its keys, and ↑ would swap the text of a steer on its way.
+    if (steering) return;
 
     // The palette owns Enter and the arrows while it is open, which is why it
     // is handled before the submit and history branches rather than inside
@@ -696,7 +712,7 @@ export function InputBar({
           <div className="flex items-start gap-2 px-3 py-3">
             <span
               aria-hidden="true"
-              className={`composer-prompt-mark ${inputDisabled ? 'opacity-50' : ''}`}
+              className={`composer-prompt-mark ${inputBlocked ? 'opacity-50' : ''}`}
             >
               ❯
             </span>
@@ -753,12 +769,13 @@ export function InputBar({
                 event.preventDefault();
                 uploads.upload(files);
               }}
-              disabled={inputDisabled}
+              disabled={externalRunnerBlocked}
+              readOnly={steering}
               aria-describedby={uploadHoldsSend ? uploadHoldId : undefined}
               style={{ maxHeight: `${TEXTAREA_MAX_HEIGHT_PX}px` }}
               // No outline of its own: the shell's border is the focus indicator
               // (`.composer-shell:focus-within`), in the runner's colour.
-              className="app-scrollbar composer-input min-w-0 flex-1 resize-none bg-transparent p-0 text-sm leading-5 text-fg outline-none placeholder:text-fg-subtle disabled:opacity-50"
+              className="app-scrollbar composer-input min-w-0 flex-1 resize-none bg-transparent p-0 text-sm leading-5 text-fg outline-none placeholder:text-fg-subtle disabled:opacity-50 read-only:opacity-50"
               placeholder={placeholder}
             />
           </div>
@@ -818,7 +835,10 @@ export function InputBar({
                   type="button"
                   variant="secondary"
                   size="sm"
-                  onClick={onStop}
+                  onClick={() => {
+                    focusBoxAfterClick();
+                    onStop?.();
+                  }}
                   title={t.chat.input.stop}
                   className="shrink-0"
                 >

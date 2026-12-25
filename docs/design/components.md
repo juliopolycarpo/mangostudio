@@ -751,6 +751,11 @@ does something shows the pointer cursor and a static one does not, which is what
 toggle with no value beside it (`thinking`) from a fact. Chip hover fills apply only on a
 pointer that can hover.
 
+The box stays editable while a reply runs, and a send leaves the focus in it (a tap on Send
+does not, so the on-screen keyboard stays closed): the next message is typed there and Enter
+holds it until the reply ends. It is `disabled` only for a
+runner that cannot start a turn, and `readOnly` while a steer is on its way.
+
 ### `ComposerPopover`
 
 The surface every menu over the composer wears (the model, permission, MCP and
