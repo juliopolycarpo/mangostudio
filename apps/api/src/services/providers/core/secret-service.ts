@@ -135,8 +135,12 @@ export class ProviderApiKeyMissingError extends Error {
 }
 
 /**
- * Filters obvious fixture / placeholder values so local dev config samples do
- * not leak into the runtime connector list.
+ * Recognizes the example values people leave in `config.toml` and `.env`, so a sample is not
+ * taken for a key.
+ *
+ * It is a guess, and real keys can match it (`sk-test-…`), so it is only for values written into a
+ * file by hand. A key the hub stored was typed by a user and accepted by the provider: it counts
+ * whatever it looks like, or its connector would vanish and leave the key in the file.
  */
 export function isPlaceholderConfigSecretValue(value: string): boolean {
   const normalized = value.trim().toLowerCase();
@@ -217,6 +221,10 @@ export function createProviderSecretService(
   //
   const lastSyncByUser = new Map<string, number>();
 
+  /** The keys the hub stored, by name, each with the id of its connector. */
+  const privateKeysOf = (sections: ReturnType<typeof readTomlStringSections>) =>
+    new Map(Object.entries(sections[privateKeysSection(config.tomlSection)] ?? {}));
+
   const resolveSecretValue = async (connector: SecretMetadataRow): Promise<string | null> => {
     switch (connector.source) {
       case 'bun-secrets':
@@ -245,7 +253,8 @@ export function createProviderSecretService(
             const parsed = readTomlStringSections(tomlFilePath);
             const value = parsed[config.tomlSection]?.[connector.name];
             if (typeof value !== 'string') return null;
-            if (isPlaceholderConfigSecretValue(value)) return null;
+            const isStoredByHub = privateKeysOf(parsed).get(connector.name) === connector.id;
+            if (!isStoredByHub && isPlaceholderConfigSecretValue(value)) return null;
             return value;
           }
         } catch {
@@ -279,9 +288,7 @@ export function createProviderSecretService(
       if (!existsSync(tomlFilePath)) return;
       const parsed = readTomlStringSections(tomlFilePath);
       const tomlKeys = parsed[config.tomlSection] ?? {};
-      const privateKeys = new Map(
-        Object.entries(parsed[privateKeysSection(config.tomlSection)] ?? {})
-      );
+      const privateKeys = privateKeysOf(parsed);
       const currentMeta = await listMeta(config.provider, userId);
       const configConnectors = currentMeta.filter((m) => m.source === 'config-file');
       // Includes keys other users added in Settings: those stay theirs.
@@ -290,10 +297,10 @@ export function createProviderSecretService(
 
       for (const [name, key] of Object.entries(tomlKeys)) {
         if (typeof key !== 'string') continue;
-        if (isPlaceholderConfigSecretValue(key)) continue;
 
         const existing = configConnectors.find((connector) => connector.name === name);
         const privateConnectorId = privateKeys.get(name);
+        if (privateConnectorId === undefined && isPlaceholderConfigSecretValue(key)) continue;
         // Also when a row has the name: after a database restore it can be an older one.
         if (privateConnectorId !== undefined && existing?.id !== privateConnectorId) continue;
         const shouldSync = config.shouldSyncConfigEntry?.({ name, apiKey: key, existing }) ?? true;

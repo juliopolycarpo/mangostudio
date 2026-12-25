@@ -255,6 +255,34 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
     expect(metadata.getRows()).toEqual([]);
   });
 
+  it('uses a key that looks like an example only where the hub stored it', async () => {
+    const service = createProviderSecretService(
+      {
+        provider: 'openai',
+        tomlSection: 'openai_api_keys',
+        envVarPrefix: 'OPENAI_API_KEY',
+      },
+      {
+        secretStore: new InMemorySecretStore(),
+        tomlFilePath: writeTempToml(
+          [
+            '[openai_api_keys]',
+            'typed = "sk-test-typed"',
+            'by-hand = "sk-test-by-hand"',
+            '[openai_api_keys_private]',
+            'typed = "row-typed"',
+          ].join('\n')
+        ),
+        ...createMetadataHarness([]),
+      }
+    );
+    const resolve = (id: string, name: string) => service.resolveSecretValue(makeRow({ id, name }));
+
+    expect(await resolve('row-typed', 'typed')).toBe('sk-test-typed');
+    expect(await resolve('row-older', 'typed')).toBeNull();
+    expect(await resolve('row-by-hand', 'by-hand')).toBeNull();
+  });
+
   it('preserves owner and provider metadata when a config-file connector is refreshed', async () => {
     const metadata = createMetadataHarness([
       makeRow({
