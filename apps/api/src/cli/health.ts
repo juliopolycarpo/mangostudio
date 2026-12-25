@@ -5,6 +5,7 @@
 import type { HubHealth } from '@mangostudio/shared/machine';
 
 import { formatHostForUrl, isLoopback } from '../lib/ip-address';
+import { LOOPBACK_FETCH_OPTIONS } from './loopback-fetch-options';
 
 const DEFAULT_TIMEOUT_MS = 1000;
 
@@ -25,6 +26,7 @@ export async function probeHealth(
 
   try {
     const response = await fetch(`http://${target}:${port}/api/health`, {
+      ...LOOPBACK_FETCH_OPTIONS,
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {

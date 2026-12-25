@@ -7,6 +7,7 @@
 import { HUB_CONTROL_TOKEN_HEADER, HUB_SHUTDOWN_PATH } from '../lib/hub-control';
 import type { ServerState } from '../lib/server-state';
 import { resolveLocalTarget } from './health';
+import { LOOPBACK_FETCH_OPTIONS } from './loopback-fetch-options';
 
 /**
  * How long the request itself may take. The hub answers 202 before it starts stopping, so a
@@ -56,6 +57,7 @@ export async function requestHubShutdown(
     const response = await (deps.fetch ?? fetch)(
       `http://${target}:${state.port}${HUB_SHUTDOWN_PATH}`,
       {
+        ...LOOPBACK_FETCH_OPTIONS,
         method: 'POST',
         headers: { [HUB_CONTROL_TOKEN_HEADER]: state.controlToken },
         signal: AbortSignal.timeout(deps.timeoutMs ?? SHUTDOWN_REQUEST_TIMEOUT_MS),
