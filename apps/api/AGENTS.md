@@ -28,6 +28,10 @@ For per-task file maps, use `docs/reference/agent-playbooks.md`.
   route with an open root schema is listed, with a reason, in `tests/support/fixtures/strict-body-routes.ts`.
   `createApiTestApp` also fails a response with an undeclared key (`tests/support/harness/closed-responses.ts`);
   production strips it.
+- A route needs `requireAuth` (or `requireCookieAuth`); without it, it is open.
+  `tests/integration/routes/routes-need-sign-in.integration.test.ts` calls every route without a login
+  and lists the open ones with the reason for each. It also needs a sample in
+  `tests/support/fixtures/strict-body-routes.ts` for input TypeBox cannot create.
 - Prefer Kysely builder in application code. Use `kysely/sql` only when a migration or SQLite edge requires it.
 - Reuse config, secret-store, and provider abstractions before adding new env parsing or credential logic.
 - Keep auth, connector, and provider errors explicit and logged with context.
