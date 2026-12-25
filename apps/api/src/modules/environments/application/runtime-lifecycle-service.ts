@@ -1035,9 +1035,13 @@ async function updateOverLiveConnection(input: LiveUpdateInput): Promise<void> {
     // back typed, and none of them says what the far side did with the transfer.
     const discardedByPeer = error instanceof RemoteError && error.code === RUNTIME_UPDATE_REFUSED;
     const commitMayHaveLanded = expectedDisconnect && !discardedByPeer && !isDeniedRefusal(error);
-    if (expectedDisconnect && !commitMayHaveLanded) {
-      // The commit demonstrably did not land, so no handoff is coming and a
-      // stale expectation would swallow the next real crash's backoff.
+    const stillServing =
+      input.manager.getStatus(input.userId, input.environmentId).state === 'connected';
+    if (expectedDisconnect && !(commitMayHaveLanded && stillServing)) {
+      // Either the commit did not land, so no handoff is coming and a stale
+      // expectation would swallow the next real crash's backoff. Or the runtime
+      // left for its restart and this run stopped waiting for it: the hub cannot
+      // dial a paired machine, so nothing else would take back "updating".
       input.manager.clearExpectedUpdateDisconnect(input.userId, input.environmentId);
     }
     if (transferStarted && !discardedByPeer && !commitMayHaveLanded) {
