@@ -465,6 +465,26 @@ describe('credentials outside the write-only fields', () => {
     ]);
   });
 
+  it('hides from a read-only key a command line that holds one', async () => {
+    const user = await insertTestUser();
+    const script = `curl -H 'X-Api-Key: PRIVATE' https://x.test`;
+    const body = {
+      ...stdioBody('script', { args: ['-c', script, '--key', 'PRIVATE', '--key', 'server.pem'] }),
+      command: 'npx server --token PRIVATE',
+    };
+    const created = await authedApp(user).handle(jsonRequest('/mcp/servers', 'POST', body));
+    expect(created.status, '(POST script): expected status 201').toBe(201);
+
+    const response = await readWithKey(user.id, 'read-only', '/mcp/servers');
+
+    expect(((await response.json()) as McpServerListResponse).servers).toMatchObject([
+      {
+        command: '[hidden]',
+        args: ['-c', '[hidden]', '--key', '[hidden]', '--key', 'server.pem'],
+      },
+    ]);
+  });
+
   it('shows them to a session and a full key, which would save a mask back', async () => {
     const { app, user } = await createServers();
     const stored = [{ args: ARGS, env: ENV }, { url: URL_WITH_KEY }];

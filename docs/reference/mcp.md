@@ -96,10 +96,12 @@ fresh review.
 Legacy public env credentials are exported as unresolved secret names, and URL userinfo is
 converted to an unresolved `Authorization` header. Credential-shaped URL query parameters
 cannot be represented safely and must be moved to write-only headers before export/import.
-Export also refuses a stdio server with a credential in its arguments (`--api-key=…`,
-`--token …`, `--header "Authorization: …"`, a URL with a credential) and names the server and
-the argument; move the value to `secretEnv`. A secret that is a bare positional argument or part
-of a JSON argument is not recognized.
+Export also refuses a stdio server with a credential in its command or arguments (`--api-key=…`,
+`--token …`, `--header "Authorization: …"`, a URL with a credential, or any of these inside a
+script such as `sh -c "export API_KEY=…; server"`) and names the server and the place; move the
+value to `secretEnv`. References such as `$TOKEN` and `${TOKEN}` are exported. `--key` is refused
+only with a value that looks generated, because `--key server.pem` is a TLS option. A secret that
+is a bare positional argument or part of a JSON argument is not recognized.
 
 The portability endpoints are `POST /mcp/servers/portability/export`,
 `POST /mcp/servers/portability/import/preview`, and

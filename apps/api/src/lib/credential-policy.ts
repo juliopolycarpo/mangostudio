@@ -2,6 +2,10 @@
 const CREDENTIAL_KEY_PATTERN =
   /(?:^|[_-])(api[_-]?keys?|auth|authorization|credentials?|passwords?|passwd|pat|private[_-]?keys?|secrets?|token)(?:$|[_-])/i;
 
+/** Written without a separator, as in `PGPASSWORD`, or shortened. Not `PWD`, which is a directory. */
+const CREDENTIAL_NAME_ENDING_PATTERN =
+  /(?:password|passwd|passphrase|secret|token|apikey)$|[_-](?:pass|pwd)$|^(?:pass|sshpass)$/i;
+
 /** Searched for anywhere, because a hook or a script carries a whole command line. */
 const CREDENTIAL_VALUE_PATTERNS = [
   /\bbearer\s+[^\s"'`]+/i,
@@ -13,14 +17,9 @@ const CREDENTIAL_VALUE_PATTERNS = [
 
 /** Conservative credential classifier shared by every secret-free projection. */
 export function looksCredentialShaped(name: string, value: string): boolean {
-  if (CREDENTIAL_KEY_PATTERN.test(name)) return true;
+  if (CREDENTIAL_KEY_PATTERN.test(name) || CREDENTIAL_NAME_ENDING_PATTERN.test(name)) return true;
   if (CREDENTIAL_VALUE_PATTERNS.some((pattern) => pattern.test(value))) return true;
-  try {
-    const parsed = new URL(value);
-    return parsed.password.length > 0;
-  } catch {
-    return false;
-  }
+  return URL.canParse(value) && new URL(value).password.length > 0;
 }
 
 /**
@@ -32,7 +31,18 @@ export function looksCredentialShaped(name: string, value: string): boolean {
  */
 export function withoutUrlSecrets(text: string): string {
   return text.replace(
-    /\b([a-z][a-z\d+.-]*:\/\/)(?:[^\s/?#"'<>]*@)?([^\s?#"'<>()]*)[?#]?[^\s"'<>()]*/gi,
-    '$1$2'
+    /([a-z\d+.-]:\/\/)(?:[^\s/?#"'<>]*@)?([^\s?#"<>]*)([?#][^\s"<>]*)?/gi,
+    (_url, scheme: string, address: string, secrets = '') =>
+      `${scheme}${address}${closingPunctuation(secrets)}`
   );
+}
+
+/**
+ * The end of a URL that belongs to the sentence around it, as in `(https://x.test?k=v),`.
+ * A URL may have parentheses and apostrophes itself, so they do not end it.
+ */
+function closingPunctuation(text: string): string {
+  let start = text.length;
+  while (start > 0 && ")',.;:".includes(text.charAt(start - 1))) start -= 1;
+  return text.slice(start);
 }

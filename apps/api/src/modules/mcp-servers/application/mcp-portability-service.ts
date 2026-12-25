@@ -108,7 +108,7 @@ export async function exportMcpServers(
   const rows = await listMcpServerRows(db, userId);
   const selected = selectExportRows(rows, body);
   assertExportableUrls(selected);
-  assertExportableArguments(selected);
+  assertExportableCommands(selected);
   const normalized = await Promise.all(selected.map((row) => normalizeExistingServer(row)));
   normalized.sort((left, right) => compareText(left.slug, right.slug));
 
@@ -681,17 +681,21 @@ function assertExportableUrls(rows: McpServerSelect[]): void {
 }
 
 /**
- * The portable format has no reference for part of an argument, so a credential
+ * The portable format has no reference for part of a command, so a credential
  * there is refused, like one in a URL query. The message never has the value.
  */
-function assertExportableArguments(rows: McpServerSelect[]): void {
+function assertExportableCommands(rows: McpServerSelect[]): void {
   for (const row of rows) {
     if (row.transport !== 'stdio') continue;
-    const found = findCredentialArguments(parseJsonStringArray(row.argsJson));
-    if (found.length === 0) continue;
-    const places = found.map(({ position, name }) =>
-      name === undefined ? `argument ${position}` : `argument ${position} (${name})`
+    const found = findCredentialArguments(
+      [row.command ?? '', ...parseJsonStringArray(row.argsJson)],
+      'export'
     );
+    if (found.length === 0) continue;
+    const places = found.map(({ position, name }) => {
+      const place = position === 1 ? 'its command' : `argument ${position - 1}`;
+      return name === undefined ? place : `${place} (${name})`;
+    });
     validationError(
       `MCP server "${row.slug}" has a credential in ${places.join(', ')}. Move it to a write-only secret environment variable before export.`
     );

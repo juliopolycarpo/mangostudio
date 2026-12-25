@@ -1,7 +1,7 @@
 import type { SettingsField } from '@mangostudio/shared/library';
 import { isTomlTable } from '@mangostudio/shared/library/machine';
 
-import { containsCredential, findCredentialArguments } from '../../../lib/credential-arguments';
+import { findCredentialArguments } from '../../../lib/credential-arguments';
 import { looksCredentialShaped } from '../../../lib/credential-policy';
 
 export interface SettingsRedactionOptions {
@@ -121,7 +121,7 @@ function isCredentialField(name: string, value: string): boolean {
   const normalizedName = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2');
   return (
     looksCredentialShaped(normalizedName, '') ||
-    containsCredential(value) ||
+    findCredentialArguments([value]).length > 0 ||
     /(?:^|[_-])keys?(?:$|[_-])|^tokens$/i.test(normalizedName)
   );
 }
