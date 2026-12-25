@@ -25,7 +25,7 @@ Read `../../AGENTS.md` first. This file only adds shared-workspace entrypoints, 
 - `tests/unit/contract-schema-parity.test.ts` enforces that hand-written domain unions stay in lockstep with the schemas — extend it when adding cross-cutting types.
 - Contract changes must update both consumers in the same task.
 - `src/i18n/pt-BR.ts` is the source of truth for message keys.
-- `src/i18n/en.ts` must stay in sync with the inferred `Messages` type.
+- Every key needs English: `src/i18n/en.ts` (`CoreMessages`), or `en-<name>.ts` for a feature namespace's own keys (see `docs/architecture/i18n.md`).
 - Avoid leaking provider-specific details into generic shared types unless the product model truly requires them.
 
 ## Tests

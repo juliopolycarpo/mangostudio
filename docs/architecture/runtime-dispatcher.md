@@ -65,7 +65,7 @@ JSON pointer, with `/{property}` appended when the failing keyword is `required`
 `additionalProperties` special case of its own because TypeBox's `instancePath` already points at
 an unexpected property directly; `jsonschema`'s does not (it points at the container), so
 `mango_protocol::contract::params::first_violation` appends the property itself, and
-`Contract::check_result` reports that path. Getting this wrong is silent: 48 of the catalog's result schemas are closed
+`Contract::check_result` reports that path. Getting this wrong is silent: the `external-agent.*` result schemas are closed
 (`additionalProperties: false`), and a Rust struct that grows a field its schema does not declare
 would otherwise report `path: "/"` instead of naming the extra field.
 

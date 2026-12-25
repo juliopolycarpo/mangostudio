@@ -583,8 +583,8 @@ at least 128 B and 5 %; fonts and images are never tried.
   `If-Range`, for identity files too, so the per-copy `ETag` does not protect a resume. Bun does
   not slice the virtual files of a compiled binary, which answers `200` with the whole
   representation.
-- **Directory mode** has no copies (`dist/` carries none) and `/assets` stays on
-  `@elysia/static`, so it answers identity whatever the client asks for, with no `Vary`.
+- **Directory mode** has no copies (`dist/` carries none) and reads each file per request, so
+  it answers identity whatever the client asks for, with no `Vary`.
 - **Smoke.** `scripts/test-build.ts` asks the compiled binary for the shell and one hashed script
   and stylesheet with `gzip`, `br`, `identity` and `identity;q=0`, through
   `scripts/lib/content-encoding-smoke.ts`. `fetch` negotiates and decodes transparently, so it
