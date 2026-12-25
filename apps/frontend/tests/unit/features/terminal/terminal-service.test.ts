@@ -376,5 +376,40 @@ describe('terminal-service', () => {
 
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
     });
+
+    /** Closes the one listed terminal, which the hub answers with `status`. */
+    async function closeListedTerminal(status: number) {
+      const list = `/api/terminals?environmentId=${ENVIRONMENT_ID}`;
+      fetchScenario
+        .respondWithJson('GET', list, { body: { sessions: [session()] } })
+        .respondWithJson('DELETE', '/api/terminals/term-1', {
+          status,
+          body: { error: 'Terminal session not found.', code: 'NOT_FOUND' },
+        });
+      const { result } = renderHook(() => ({
+        sessions: useTerminalSessionsQuery(ENVIRONMENT_ID, null),
+        close: useCloseTerminalMutation(),
+      }));
+      await waitFor(() => expect(result.current.sessions.data).toHaveLength(1));
+      fetchScenario.respondWithJson('GET', list, { body: { sessions: [] } });
+      result.current.close.mutate('term-1');
+      await waitFor(() => expect(result.current.close.isIdle).toBe(false));
+      await waitFor(() => expect(result.current.close.isPending).toBe(false));
+      return result;
+    }
+
+    it('counts a terminal that has already ended as closed', async () => {
+      const result = await closeListedTerminal(404);
+
+      expect(result.current.close.status).toBe('success');
+      await waitFor(() => expect(result.current.sessions.data).toEqual([]));
+    });
+
+    it('reports another refusal and still reads the list again', async () => {
+      const result = await closeListedTerminal(500);
+
+      expect(result.current.close.error).toBeInstanceOf(ApiError);
+      await waitFor(() => expect(result.current.sessions.data).toEqual([]));
+    });
   });
 });
