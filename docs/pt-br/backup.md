@@ -12,10 +12,16 @@ Esta versão define o schema 1 do arquivo. Não existe comando de restore; não 
 arquivo sobre uma instalação em execução. O backup resolve os caminhos configurados do
 banco, uploads, imagens geradas, avatares, agentes, skills e checkpoints. Checkpoints são
 incluídos por padrão. Perfis, preferências e histórico estão no banco. Raízes opcionais
-ausentes são registradas; locais ilegíveis, links, arquivos especiais, nomes não portáteis
-ou colisões de nomes interrompem a captura inteira, assim como arquivos com mais de um
-hard link. Links simbólicos na própria raiz configurada são recusados mesmo quando o
-destino não existe. As raízes configuradas não podem se sobrepor, mesmo quando os
+ausentes são registradas.
+
+Quando a captura precisa parar, ela cita o item como o arquivo o chamaria
+(`uploads/album/gato.png`) e diz o que fazer. Ela para diante de um arquivo sem permissão de
+leitura, de uma raiz configurada que é link simbólico (mesmo sem destino), de um limite e de
+qualquer mudança durante a execução. Um item dentro de uma raiz que o arquivo não comporta não
+interrompe a captura: links simbólicos, hard links, arquivos especiais, nomes que alguns
+sistemas não aceitam e o segundo de dois nomes que só diferem em maiúsculas ficam de fora. O
+comando mostra esses itens com o motivo, até 20, e lista todos em `skipped` no
+`manifest.json`. O conteúdo de uma pasta dessa lista também fica de fora. As raízes configuradas não podem se sobrepor, mesmo quando os
 checkpoints são omitidos. O destino deve ficar fora dessas raízes e em um sistema de
 arquivos que aceite hard links. Antes de preparar os arquivos, a captura recusa destinos
 existentes e caminhos reservados para configuração ou segredos, mesmo quando esses

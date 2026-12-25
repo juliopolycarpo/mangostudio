@@ -8,6 +8,16 @@ export const BACKUP_LIMITS = {
   depth: 32,
 } as const;
 
+/** Why an entry the user can see in a backed-up folder is missing from the archive. */
+export const BackupSkipReasonSchema = Type.Union([
+  Type.Literal('symlink'),
+  Type.Literal('special-file'),
+  Type.Literal('hard-link'),
+  Type.Literal('unsupported-name'),
+  Type.Literal('name-collision'),
+]);
+export type BackupSkipReason = Static<typeof BackupSkipReasonSchema>;
+
 /** Portable user-data archive contract. Files are regular tar members only. */
 export const BackupManifestSchema = Type.Object({
   format: Type.Literal('mangostudio-backup'),
@@ -19,6 +29,10 @@ export const BackupManifestSchema = Type.Object({
   checkpoints: Type.Boolean(),
   portableSecrets: Type.Array(Type.Literal('hub-auth-secret')),
   exclusions: Type.Array(Type.String()),
+  /** Entries the archive cannot hold, with everything inside them. Absent in older archives. */
+  skipped: Type.Optional(
+    Type.Array(Type.Object({ path: Type.String(), reason: BackupSkipReasonSchema }))
+  ),
   roots: Type.Array(
     Type.Object({ id: Type.String(), source: Type.String(), present: Type.Boolean() })
   ),
@@ -32,3 +46,4 @@ export const BackupManifestSchema = Type.Object({
   ),
 });
 export type BackupManifest = Static<typeof BackupManifestSchema>;
+export type BackupSkippedEntry = NonNullable<BackupManifest['skipped']>[number];
