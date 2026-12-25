@@ -11,6 +11,7 @@ import {
   executeStandardToolCallsWithProgress,
   type ToolExecutionProgressItem,
 } from '../../../../src/modules/generation/application/standard-tool-execution';
+import { getRuntimeConnectionManager } from '../../../../src/services/runtime-client/runtime-connection-manager';
 import { buildShellTool } from '../../../../src/services/tools/builtin/_shell-tool';
 import { TODO_WRITE_TOOL_NAME } from '../../../../src/services/tools/builtin/todo';
 import { buildToolExecutionTimeoutDescriptor } from '../../../../src/services/tools/execution-timeout';
@@ -25,10 +26,40 @@ const bunExecutable =
   process.platform === 'win32' ? process.execPath.replaceAll('\\', '/') : process.execPath;
 
 /**
- * How long the shell and its child may take to start. Git Bash on a busy Windows
- * runner has taken more than 5 seconds.
+ * How long a call may take to end or to start its child. It covers a Local runtime that does not
+ * start: the hub gives up on it after 30 seconds on Windows, and its error then says more than a
+ * test timeout. In runs 51759744102 and 51763096594 a call got no answer for 15 seconds on the
+ * Windows runner, for a reason not found yet. The 5 seconds of the shell never fired there, so a
+ * slow Git Bash does not explain it; a usual run needs 0.2 seconds besides those 5.
  */
-const SLOW_START_MS = 30_000;
+const CALL_LIMIT_MS = 45_000;
+const TEST_LIMIT_MS = CALL_LIMIT_MS + 15_000;
+
+/** What the hub knows about the machine the call runs on, for a call that does not end. */
+function describeLocalConnection(): string {
+  const { state, handshaking, errorCode } = getRuntimeConnectionManager().getStatus(
+    'user-1',
+    'local'
+  );
+  return `Local connection: ${JSON.stringify({ state, handshaking, errorCode })}`;
+}
+
+/** `call`'s result, or an error that says whether Local was connected when the time was up. */
+async function endedCall<T>(call: Promise<T>): Promise<T> {
+  const timeUp = Promise.withResolvers<never>();
+  const timer = setTimeout(() => {
+    timeUp.reject(
+      new Error(
+        `expected the tool call to end | received: still running after ${CALL_LIMIT_MS}ms; ${describeLocalConnection()}`
+      )
+    );
+  }, CALL_LIMIT_MS);
+  try {
+    return await Promise.race([call, timeUp.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** The id the child wrote, or null while it has not finished writing it. */
 function readChildPid(pidFile: string): number | null {
@@ -41,7 +72,7 @@ function nativeChildCommand(pidFilename: string): string {
   return renderShellCommand([
     bunExecutable,
     '-e',
-    `await Bun.write(${JSON.stringify(pidFilename)}, String(process.pid) + "\\n"); await Bun.sleep(${2 * SLOW_START_MS});`,
+    `await Bun.write(${JSON.stringify(pidFilename)}, String(process.pid) + "\\n"); await Bun.sleep(${2 * TEST_LIMIT_MS});`,
   ]);
 }
 
@@ -132,10 +163,8 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
     'returns a typed timeout error and kills the shell child process',
     async () => {
       const pidFile = join(tempDir, 'pid.txt');
-      let pid: number | null = null;
-      // The longer limit is only for a shell so slow that it was killed before its child ran.
-      for (const timeoutSeconds of [5, SLOW_START_MS / 1000]) {
-        const items = await collectProgress(
+      const items = await endedCall(
+        collectProgress(
           executeStandardToolCallsWithProgress(
             [
               [
@@ -153,26 +182,24 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
               userId: 'user-1',
               chatId: 'chat-1',
               environmentId: 'local',
-              settingsByToolName: bashSettings(timeoutSeconds),
+              settingsByToolName: bashSettings(5),
               allowedToolNames: new Set(['bash']),
             }
           )
-        );
+        )
+      );
 
-        const execution = items.find((item) => item.kind === 'execution');
-        expect(execution?.kind).toBe('execution');
-        if (execution?.kind !== 'execution') return;
-        expect(execution.execution.isError).toBe(true);
-        expect(execution.execution.resultStr.toLowerCase()).toContain('timed out');
+      const execution = items.find((item) => item.kind === 'execution');
+      expect(execution?.kind).toBe('execution');
+      if (execution?.kind !== 'execution') return;
+      expect(execution.execution.resultStr.toLowerCase()).toContain('timed out');
+      expect(execution.execution.isError).toBe(true);
 
-        pid = readChildPid(pidFile);
-        if (pid !== null) break;
-      }
+      const pid = readChildPid(pidFile);
       if (pid === null) throw new Error(`expected the child's id in ${pidFile} | received: none`);
-      const childPid = pid;
-      expect(() => process.kill(childPid, 0)).toThrow();
+      expect(() => process.kill(pid, 0)).toThrow();
     },
-    2 * SLOW_START_MS
+    TEST_LIMIT_MS
   );
 
   it.skipIf(!hasBash)(
@@ -197,17 +224,29 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
           userId: 'user-1',
           chatId: 'chat-1',
           environmentId: 'local',
-          settingsByToolName: bashSettings(2 * (SLOW_START_MS / 1000)),
+          settingsByToolName: bashSettings((2 * TEST_LIMIT_MS) / 1000),
           allowedToolNames: new Set(['bash']),
           signal: controller.signal,
         }
       );
-      const itemsPromise = collectProgress(run);
+      let endedEarly: ToolExecutionProgressItem | undefined;
+      const itemsPromise = collectProgress(run).then((items) => {
+        endedEarly = items.at(-1);
+        return items;
+      });
       try {
         await waitUntil(
-          () => readChildPid(pidFile) !== null,
+          () => {
+            if (endedEarly) {
+              throw new Error(
+                `expected the call to run until it is cancelled | received: ${JSON.stringify(endedEarly)}`
+              );
+            }
+            return readChildPid(pidFile) !== null;
+          },
           `the native child PID file at "${pidFile}"`,
-          SLOW_START_MS
+          CALL_LIMIT_MS,
+          describeLocalConnection
         );
         const pid = Number(readChildPid(pidFile));
         expect(() => process.kill(pid, 0)).not.toThrow();
@@ -230,7 +269,7 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
         await itemsPromise;
       }
     },
-    2 * SLOW_START_MS
+    TEST_LIMIT_MS
   );
 });
 
