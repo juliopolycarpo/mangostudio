@@ -365,6 +365,8 @@ export const messages: CoreMessages = {
       confirmAction: 'Revert files',
       shellCaptureNote:
         'Shell command changes are found by comparing files before and after, so this revert can also undo edits another program made while a command ran.',
+      changedByOthersNote:
+        'You or another program also changed these files during this turn. Reverting removes those changes too. Copy anything you want to keep first.',
       cancel: 'Cancel',
       uncheckpointedShell:
         'This turn also ran shell commands. Any changes made by shell commands are not checkpointed and will not be reverted.',

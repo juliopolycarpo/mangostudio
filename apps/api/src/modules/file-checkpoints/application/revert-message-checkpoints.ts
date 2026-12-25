@@ -30,6 +30,7 @@ import {
   markCheckpointsReverted,
 } from '../infrastructure/checkpoint-repository';
 import { listUncheckpointedSourcesForMessage } from '../infrastructure/uncheckpointed-source-repository';
+import { stateLeftBefore } from './outside-changes';
 
 export class FileCheckpointConflictError extends Error {
   constructor(
@@ -183,8 +184,12 @@ async function buildRevertOperations(
   uploadedIds: string[]
 ): Promise<RuntimeSnapshotRevertParams['operations']> {
   const operations: RuntimeSnapshotRevertParams['operations'][number][] = [];
+  const leftBefore = stateLeftBefore(rows);
   for (const row of [...rows].reverse()) {
-    switch (row.op) {
+    // The turn had left nothing here and somebody else made the file. It has to
+    // go before the step that emptied the name can be undone.
+    const madeByOthers = row.beforeHash !== null && leftBefore.get(row.id) === RUNTIME_ABSENT_HASH;
+    switch (madeByOthers && row.op !== 'move' ? 'create' : row.op) {
       case 'create':
         operations.push({ type: 'create', path: row.path });
         break;
@@ -206,6 +211,7 @@ async function buildRevertOperations(
           ...(await restoreContent(target, row, uploadedIds)),
           ...restoreAccess(row),
         });
+        if (madeByOthers) operations.push({ type: 'create', path: row.path });
         break;
       default:
         throw new Error(`Unknown checkpoint op: ${row.op}`);

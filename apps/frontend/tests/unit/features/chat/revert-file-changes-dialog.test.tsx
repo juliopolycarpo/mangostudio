@@ -79,6 +79,27 @@ describe('RevertFileChangesDialog', () => {
     expect(document.body.textContent ?? '').not.toMatch(/another program/i);
   });
 
+  it('names the files somebody else changed during the turn', () => {
+    const paths = ['/home/me/project/todo.md', '/home/me/project/src/index.ts'];
+    render(
+      <RevertFileChangesDialog
+        isReverting={false}
+        pathsChangedByOthers={paths}
+        onConfirm={jest.fn()}
+        onCancel={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText(labels.changedByOthersNote)).toBeTruthy();
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(paths);
+  });
+
+  it('says nothing about other changes when there were none', () => {
+    renderDialog([]);
+
+    expect(screen.queryByText(labels.changedByOthersNote)).toBeNull();
+  });
+
   it('cannot be dismissed while the revert is running', async () => {
     const onCancel = jest.fn();
     render(<RevertFileChangesDialog isReverting onConfirm={jest.fn()} onCancel={onCancel} />);

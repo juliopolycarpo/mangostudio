@@ -200,7 +200,7 @@ async function persistCheckpointRow(
     mutation.op === 'move'
       ? undefined
       : await findCheckpointRow(db, context.chatId, messageId, mutation.path);
-  if (existing) {
+  if (existing && !replacesOutsideContent(existing, mutation.before.hash)) {
     // A shell capture that lands on a path a builtin call already snapshotted
     // widens the row: its after-state now includes whatever the command (or a
     // bystander) wrote, so the row is no longer a single call's own change.
@@ -250,6 +250,27 @@ async function persistCheckpointRow(
     blobKey,
     fields: stored.ok ? stored.fields : { beforeOmitted: 'corrupt' },
   };
+}
+
+/**
+ * Whether a mutation replaced content that somebody else saved since `row`, the
+ * message's last change of the same path: the user in an editor, or a formatter.
+ * Such content gets a row of its own, which keeps a copy and lets the revert
+ * preview name the file ({@link listChatFileCheckpointSummaries}).
+ *
+ * Content the revert puts back anyway is not lost. A shell capture taken before
+ * a parallel edit also reports it.
+ */
+function replacesOutsideContent(
+  row: { readonly beforeHash: string | null; readonly afterHash: string | null },
+  replacedHash: string | null | undefined
+): boolean {
+  return (
+    typeof replacedHash === 'string' &&
+    row.afterHash !== null &&
+    replacedHash !== row.afterHash &&
+    replacedHash !== row.beforeHash
+  );
 }
 
 type StoredBefore =

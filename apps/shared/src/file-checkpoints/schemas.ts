@@ -49,6 +49,13 @@ export const ChatFileCheckpointSummarySchema = Type.Object({
    * the confirmation says so only for these turns.
    */
   includesShellCapture: Type.Boolean(),
+  /**
+   * Files that something other than the agent's file tools (the user, a
+   * formatter, a shell command) changed between two of the turn's changes. The
+   * revert goes back to before the turn, so it removes those changes too; the
+   * confirmation names the files.
+   */
+  pathsChangedByOthers: ReadonlyArraySchema(Type.String()),
   createdAt: Type.Number(),
 });
 

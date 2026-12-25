@@ -24,6 +24,7 @@ import {
 import {
   checkpointBlobSize,
   hashCheckpointBytes,
+  readCheckpointBlob,
 } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-blob-store';
 import {
   listActiveCheckpointsForMessage,
@@ -305,6 +306,163 @@ describe('revertMessageFileCheckpoints', () => {
     expect(await revert()).toEqual({ revertedFiles: 1, uncheckpointedSources: [] });
     expect(await revert()).toEqual({ revertedFiles: 0, uncheckpointedSources: [] });
     expect(await listChatFileCheckpointSummaries(getDb(), chat.id)).toEqual([]);
+  });
+});
+
+/**
+ * The user, or a formatter, saves a file between two of the turn's edits. The
+ * revert still goes back to before the turn, says which files that concerns
+ * first, and leaves a copy of what it removed in the checkpoint store.
+ */
+describe('a file somebody else changed between two edits of the turn', () => {
+  async function pathsChangedByOthers(): Promise<readonly string[] | undefined> {
+    const summaries = await listChatFileCheckpointSummaries(getDb(), chat.id);
+    return summaries.find((summary) => summary.messageId === messageId)?.pathsChangedByOthers;
+  }
+
+  /** What the agent does after its edit was refused as stale. */
+  async function readAndWrite(path: string, content: string): Promise<void> {
+    await executeReadFile({ path, maxLines: 10 }, turnContext());
+    await executeWriteFile({ path, content }, turnContext());
+  }
+
+  async function storedCopy(content: string): Promise<string> {
+    const bytes = await readCheckpointBlob(hashCheckpointBytes(new TextEncoder().encode(content)));
+    return bytes === null ? '(not stored)' : new TextDecoder().decode(bytes);
+  }
+
+  it('is named, reverted, and what was saved stays in the store', async () => {
+    const saved = `first edit\nmy own paragraph ${messageId}\n`;
+    const path = await seedAndRead('todo.md', 'original\n');
+    const other = await seedAndRead('other.md', 'other\n');
+    await executeWriteFile({ path, content: 'first edit\n' }, turnContext());
+    await Bun.write(path, saved);
+    await executeWriteFile({ path: other, content: 'edited once\n' }, turnContext());
+    await readAndWrite(other, 'edited twice\n');
+    await readAndWrite(path, `${saved}second edit\n`);
+    await readAndWrite(path, `${saved}third edit\n`);
+
+    expect(await pathsChangedByOthers()).toEqual([path]);
+    expect(await revert()).toEqual({ revertedFiles: 2, uncheckpointedSources: [] });
+    expect(await readText(path)).toBe('original\n');
+    expect(await readText(other)).toBe('other\n');
+    expect(await storedCopy(saved)).toBe(saved);
+  });
+
+  it('is reverted when a formatter ran after every edit', async () => {
+    const path = await seedAndRead('index.ts', 'original\n');
+    for (const step of [1, 2, 3]) {
+      await readAndWrite(path, `edit ${step}`);
+      if (step < 3) await Bun.write(path, `edit ${step};\n`);
+    }
+
+    expect(await pathsChangedByOthers()).toEqual([path]);
+    expect(await revert()).toEqual({ revertedFiles: 1, uncheckpointedSources: [] });
+    expect(await readText(path)).toBe('original\n');
+  });
+
+  it('is named when the turn created, moved or deleted it', async () => {
+    const created = join(tempDir, 'created.txt');
+    const moved = join(tempDir, 'moved.txt');
+    const source = await seedAndRead('source.txt', 'source\n');
+    await executeCreateFile({ path: created, content: 'created\n' }, turnContext());
+    await executeMoveFile({ from: source, to: moved }, turnContext());
+    await Bun.write(created, `saved in created ${messageId}\n`);
+    await Bun.write(moved, `saved in moved ${messageId}\n`);
+    await executeReadFile({ path: created, maxLines: 10 }, turnContext());
+    await executeDeleteFile({ path: created }, turnContext());
+    await readAndWrite(moved, 'overwritten\n');
+
+    expect(await pathsChangedByOthers()).toEqual([created, moved]);
+    await revert();
+    expect(existsSync(created)).toBe(false);
+    expect(existsSync(moved)).toBe(false);
+    expect(await readText(source)).toBe('source\n');
+    expect(await storedCopy(`saved in created ${messageId}\n`)).toContain('saved in created');
+    expect(await storedCopy(`saved in moved ${messageId}\n`)).toContain('saved in moved');
+  });
+
+  it.each(['edited', 'moved'])(
+    'does not block the revert when it stands where the turn moved a file away and was %s',
+    async (change) => {
+      const path = await seedAndRead('notes.md', 'original\n');
+      await executeMoveFile({ from: path, to: join(tempDir, 'old.md') }, turnContext());
+      await Bun.write(path, `a new file ${messageId}\n`);
+      if (change === 'edited') await readAndWrite(path, 'edited\n');
+      else await executeMoveFile({ from: path, to: join(tempDir, 'new.md') }, turnContext());
+
+      expect(await pathsChangedByOthers()).toEqual([path]);
+      await revert();
+      expect(await readText(path)).toBe('original\n');
+      expect(existsSync(join(tempDir, 'old.md'))).toBe(false);
+      expect(existsSync(join(tempDir, 'new.md'))).toBe(false);
+      expect(await storedCopy(`a new file ${messageId}\n`)).toContain('a new file');
+    }
+  );
+
+  it('does not block the revert when it stands in a folder where the turn deleted a file', async () => {
+    const path = await seedAndRead('notes', 'original\n');
+    await executeDeleteFile({ path }, turnContext());
+    const inside = join(path, 'readme.md');
+    await Bun.write(inside, `a new file ${messageId}\n`);
+    await readAndWrite(inside, 'edited\n');
+
+    expect(await pathsChangedByOthers()).toEqual([inside]);
+    await revert();
+    expect(await readText(path)).toBe('original\n');
+    expect(await storedCopy(`a new file ${messageId}\n`)).toContain('a new file');
+  });
+
+  it('does not block the revert when it stands where the turn deleted a folder', async () => {
+    const inside = await seedAndRead(join('notes', 'readme.md'), 'original\n');
+    await executeDeleteFile({ path: inside }, turnContext());
+    const path = join(tempDir, 'notes');
+    rmdirSync(path);
+    await Bun.write(path, `a new file ${messageId}\n`);
+    await readAndWrite(path, 'edited\n');
+
+    expect(await pathsChangedByOthers()).toEqual([path]);
+    await revert();
+    expect(await readText(inside)).toBe('original\n');
+    expect(await storedCopy(`a new file ${messageId}\n`)).toContain('a new file');
+  });
+
+  it('is not named when the revert puts back what was saved', async () => {
+    const path = await seedAndRead('notes.md', 'original\n');
+    await executeWriteFile({ path, content: 'first edit\n' }, turnContext());
+    await Bun.write(path, 'original\n');
+    await readAndWrite(path, 'second edit\n');
+
+    expect(await pathsChangedByOthers()).toEqual([]);
+    await revert();
+    expect(await readText(path)).toBe('original\n');
+  });
+
+  it('is still refused when the save came after the last edit', async () => {
+    const path = await seedAndRead('notes.md', 'original\n');
+    await executeWriteFile({ path, content: 'first edit\n' }, turnContext());
+    await Bun.write(path, 'saved in between\n');
+    await readAndWrite(path, 'second edit\n');
+    await Bun.write(path, 'saved at the end\n');
+
+    await expect(revert()).rejects.toBeInstanceOf(FileCheckpointConflictError);
+    expect(await readText(path)).toBe('saved at the end\n');
+  });
+
+  it('is reverted without a name when an older version recorded one row', async () => {
+    const path = await seedAndRead('notes.md', 'original\n');
+    await executeWriteFile({ path, content: 'first edit\n' }, turnContext());
+    await Bun.write(path, 'second edit over a save\n');
+    // Until now a second edit only updated the hash of the first row.
+    await getDb()
+      .updateTable('file_checkpoints')
+      .set({ afterHash: hashCheckpointBytes(await Bun.file(path).bytes()) })
+      .where('messageId', '=', messageId)
+      .execute();
+
+    expect(await pathsChangedByOthers()).toEqual([]);
+    expect(await revert()).toEqual({ revertedFiles: 1, uncheckpointedSources: [] });
+    expect(await readText(path)).toBe('original\n');
   });
 });
 
