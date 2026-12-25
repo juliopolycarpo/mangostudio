@@ -1238,6 +1238,34 @@ describe('Git write routes', () => {
     }
   );
 
+  it.skipIf(!hasGit)('reports a merge resolved to this branch until it is committed', async () => {
+    const workdir = await realpath(makeFixtureDir());
+    await initFixtureRepository(workdir, { branch: 'main', files: { 'a.txt': 'one\n' } });
+    await runFixtureGit(workdir, ['switch', '-c', 'topic']);
+    await writeFile(join(workdir, 'a.txt'), 'topic\n');
+    await runFixtureGit(workdir, ['commit', '-am', 'topic']);
+    await runFixtureGit(workdir, ['switch', 'main']);
+    await writeFile(join(workdir, 'a.txt'), 'main\n');
+    await runFixtureGit(workdir, ['commit', '-am', 'main']);
+    await expect(runFixtureGit(workdir, ['merge', 'topic'])).rejects.toThrow('expected exit 0');
+    await runFixtureGit(workdir, ['checkout', '--ours', 'a.txt']);
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    // The panel's own "stage" answers with the status it shows next.
+    const staged = await postJson(app, '/git/stage', { chatId, paths: ['a.txt'] });
+    expect(await staged.json()).toMatchObject({ clean: true, mergePending: true });
+    const readState = async () =>
+      (await (
+        await app.handle(new Request(`http://localhost/git/state?chatId=${chatId}`))
+      ).json()) as { status: GitStatus };
+    expect((await readState()).status).toMatchObject({ clean: true, mergePending: true });
+
+    const committed = await postJson(app, '/git/commit', { chatId, title: 'Merge topic' });
+    expect(committed.status).toBe(200);
+    expect(await runFixtureGit(workdir, ['log', '-1', '--format=%P'])).toMatch(/^\w{40} \w{40}$/);
+    expect((await readState()).status).not.toHaveProperty('mergePending');
+  });
+
   it.skipIf(!hasGit)('lists remote branches and creates a local tracking branch', async () => {
     const bare = await realpath(makeFixtureDir('mango-git-bare-'));
     await runFixtureGit(bare, ['init', '--bare']);

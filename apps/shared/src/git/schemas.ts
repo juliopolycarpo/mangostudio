@@ -38,6 +38,8 @@ export const GitStatusSchema = Type.Object({
   untracked: GitFileChangesSchema,
   conflicted: GitFileChangesSchema,
   clean: Type.Boolean(),
+  /** Only on a clean tree: a merge whose result equals HEAD still waits for its commit. */
+  mergePending: Type.Optional(Type.Literal(true)),
 });
 
 export const GitRepoStateSchema = Type.Union([

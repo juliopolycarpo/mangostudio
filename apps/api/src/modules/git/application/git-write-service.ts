@@ -41,7 +41,7 @@ import {
 } from '../infrastructure/git-cli';
 import { withMutationLock, withRepoMutationLock } from './git-mutation-lock';
 import { type GitInvalidationTarget, publishGitWriteInvalidation } from './git-realtime-service';
-import { getRepoRoot, getRepoStatus } from './git-status-service';
+import { getRepoRoot, getWorktreeStatus } from './git-status-service';
 
 type PathSelection = Pick<StagePathsBody | UnstagePathsBody, 'all' | 'paths'>;
 
@@ -197,7 +197,7 @@ interface RepoMutation {
 }
 
 function bindRepo(workdir: string, root: string, selection: GitRuntimeSelection): LockedRepo {
-  const status = () => getRepoStatus(root, undefined, selection);
+  const status = () => getWorktreeStatus(root, undefined, selection);
   return {
     root,
     git: (args, options) =>

@@ -14,6 +14,7 @@ import {
   FileCode2,
   FolderGit2,
   GitBranch,
+  GitMerge,
   History,
   Minus,
   MoreHorizontal,
@@ -441,7 +442,8 @@ function RepositoryStatus({
         // commit message in local state, and unmounting it would discard the draft.
         // A clean tree has nothing to commit, so it draws no form: an empty
         // summary and a dead "Commit changes" above "Working tree clean" read as
-        // an invitation. Amending needs no changes, so amend mode brings it back.
+        // an invitation. Amending needs no changes, so amend mode brings it back, and
+        // so does a merge that changed nothing but still needs its commit.
         <>
           {/*
             Above the commit form, because reviewing comes before committing —
@@ -449,12 +451,12 @@ function RepositoryStatus({
             "Auto-review" option means something else entirely.
           */}
           <ExternalReviewAction chatId={chatId} hasChanges={!status.clean} />
-          {status.clean && !amend.active ? null : (
+          {status.clean && !amend.active && !status.mergePending ? null : (
             <CommitForm
               chatId={chatId}
               branch={status.branch}
               hasChanges={!status.clean}
-              hasStagedChanges={status.staged.length > 0}
+              hasStagedChanges={status.staged.length > 0 || status.mergePending === true}
               canStageAll={canStageAll}
               amend={amend.active}
               onEnterAmend={amend.request}
@@ -467,6 +469,13 @@ function RepositoryStatus({
               chatId={chatId}
               selection={diffSelection}
               onClose={() => setDiffSelection(null)}
+            />
+          ) : status.mergePending ? (
+            <EmptyState
+              icon={<GitMerge size={ICON_LG} />}
+              title={labels.mergePendingTitle}
+              hint={labels.mergePendingHint}
+              tone="warning"
             />
           ) : status.clean ? (
             // The region's own message, top-anchored like the terminal rail's

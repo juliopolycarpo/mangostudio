@@ -19,6 +19,9 @@ export const messages: FeatureMessages<'git'> = {
     initializeFailed: 'The repository could not be initialized.',
     cleanTitle: 'Working tree clean',
     cleanHint: 'No local changes to review.',
+    mergePendingTitle: 'Merge not finished',
+    mergePendingHint:
+      'The merged files are the same as on this branch, so none is listed. Write a summary and commit to finish the merge.',
     detachedAt: 'Detached at {commit}',
     navigation: {
       changes: 'Changes',
