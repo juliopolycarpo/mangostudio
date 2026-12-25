@@ -25,6 +25,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { useChatTodos } from '@/features/chat/hooks/use-chat-todos';
 import { useFocusTrap } from '@/hooks/use-focus-trap';
 import { useI18n } from '@/hooks/use-i18n';
+import { useResizableWidth } from '@/hooks/use-resizable-width';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { preloadWhenIdle } from '@/lib/idle-preload';
@@ -91,16 +92,10 @@ export function WorkspaceRail({
   const [slowSwitch, setSlowSwitch] = useState(false);
   const [collapsed, setCollapsedState] = useState(() => readRailCollapsed(chatId));
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [width, setWidth] = useState(settings.width);
-  const widthRef = useRef(width);
+  const { width, onResize, onResizeEnd } = useResizableWidth(settings.width, onWidthChange);
   const mobileTriggerRef = useRef<HTMLButtonElement>(null);
   const mobileCloseRef = useRef<HTMLButtonElement>(null);
   const isDesktop = useDesktopRail();
-
-  useEffect(() => {
-    setWidth(settings.width);
-    widthRef.current = settings.width;
-  }, [settings.width]);
 
   useEffect(() => {
     if (!availablePanels.some((panel) => panel.id === activePanelId)) {
@@ -181,16 +176,6 @@ export function WorkspaceRail({
   // `selectPanel` rather than applied and then undone by the fallback effect.
   useEffect(() => onRailPanelRequest(selectPanel), [selectPanel]);
 
-  // EdgeResizeHandle already clamps and rounds against the same bounds.
-  const resize = (nextWidth: number) => {
-    widthRef.current = nextWidth;
-    setWidth(nextWidth);
-  };
-
-  const commitWidth = () => {
-    onWidthChange?.(widthRef.current);
-  };
-
   const switching = shownPanelId !== activePanelId;
   useEffect(() => {
     if (!switching) return;
@@ -268,8 +253,8 @@ export function WorkspaceRail({
             min={WORKSPACE_PANEL_WIDTH_MIN}
             max={WORKSPACE_PANEL_WIDTH_MAX}
             label={t.workspace.sidePanelResize}
-            onResize={resize}
-            onResizeEnd={commitWidth}
+            onResize={onResize}
+            onResizeEnd={onResizeEnd}
           />
         ) : null}
         <PanelDock

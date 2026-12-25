@@ -1,10 +1,6 @@
 import type { Chat } from '@mangostudio/shared/chat';
 import type { GitSummary } from '@mangostudio/shared/git';
-import {
-  CHAT_SIDEBAR_WIDTH_DEFAULT,
-  CHAT_SIDEBAR_WIDTH_MAX,
-  CHAT_SIDEBAR_WIDTH_MIN,
-} from '@mangostudio/shared/workspaces';
+import { CHAT_SIDEBAR_WIDTH_MAX, CHAT_SIDEBAR_WIDTH_MIN } from '@mangostudio/shared/workspaces';
 import {
   House,
   Image,
@@ -118,10 +114,10 @@ export interface SidebarProps {
   environmentAlertCount?: number;
   isMobileOpen?: boolean;
   onMobileClose?: () => void;
-  width?: number;
-  /** Fires on every drag/keyboard step so the layout can reserve the new space live. */
-  onWidthPreview?: (width: number) => void;
-  onWidthChange?: (width: number) => void;
+  width: number;
+  /** Every drag or keyboard step: the layout holds the width and reserves its space live. */
+  onResize: (width: number) => void;
+  onResizeEnd: () => void;
 }
 
 export function Sidebar({
@@ -143,9 +139,9 @@ export function Sidebar({
   environmentAlertCount = 0,
   isMobileOpen = false,
   onMobileClose,
-  width = CHAT_SIDEBAR_WIDTH_DEFAULT,
-  onWidthPreview,
-  onWidthChange,
+  width,
+  onResize,
+  onResizeEnd,
 }: SidebarProps) {
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -157,18 +153,11 @@ export function Sidebar({
   const deferredQuery = useDeferredValue(query);
   const [pendingDelete, setPendingDelete] = useState<Chat | null>(null);
   const [isDeleting, setDeleting] = useState(false);
-  const [liveWidth, setLiveWidth] = useState(width);
-  const widthRef = useRef(width);
   const editInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   const { t, locale } = useI18n();
   const plural = usePlural();
-
-  useEffect(() => {
-    setLiveWidth(width);
-    widthRef.current = width;
-  }, [width]);
 
   useEffect(() => {
     const field = editInputRef.current;
@@ -238,16 +227,6 @@ export function Sidebar({
   const handleMobileNav = (page: AppPage) => {
     onNavigate(page);
     onMobileClose?.();
-  };
-
-  const resize = (nextWidth: number) => {
-    widthRef.current = nextWidth;
-    setLiveWidth(nextWidth);
-    onWidthPreview?.(nextWidth);
-  };
-
-  const commitWidth = () => {
-    onWidthChange?.(widthRef.current);
   };
 
   const navPages = [
@@ -360,7 +339,7 @@ export function Sidebar({
           screen instead (`85vw`, capped at `max-w-sm`), so a phone's chat titles
           get the room the 256px preference would have taken from them. */}
       <aside
-        style={{ ['--chat-sidebar-width' as string]: `${liveWidth}px` }}
+        style={{ ['--chat-sidebar-width' as string]: `${width}px` }}
         className={`bg-sidebar flex-col h-full w-[85vw] max-w-sm md:w-(--chat-sidebar-width) md:max-w-none border-r border-stroke fixed left-0 top-0 z-50 transition-transform duration-(--duration-slow) ease-standard
           ${isMobileOpen ? 'flex translate-x-0' : 'hidden -translate-x-full'} md:flex md:translate-x-0
         `}
@@ -597,7 +576,7 @@ export function Sidebar({
                               <span className="flex min-w-0 pointer-coarse:hidden">
                                 <GitSummaryBadge
                                   summary={gitSummary}
-                                  expanded={liveWidth >= GIT_DETAIL_MIN_WIDTH}
+                                  expanded={width >= GIT_DETAIL_MIN_WIDTH}
                                 />
                               </span>
                             ) : null}
@@ -605,7 +584,7 @@ export function Sidebar({
                             <span
                               className={cn(
                                 'shrink-0 pointer-coarse:sr-only',
-                                liveWidth < GIT_DETAIL_MIN_WIDTH && 'sr-only'
+                                width < GIT_DETAIL_MIN_WIDTH && 'sr-only'
                               )}
                             >
                               {badge.label}
@@ -689,19 +668,17 @@ export function Sidebar({
           ))}
         </div>
 
-        {onWidthChange ? (
-          <div className="absolute inset-y-0 right-0 hidden md:block">
-            <EdgeResizeHandle
-              edge="right"
-              width={liveWidth}
-              min={CHAT_SIDEBAR_WIDTH_MIN}
-              max={CHAT_SIDEBAR_WIDTH_MAX}
-              label={t.workspace.chatSidebarResize}
-              onResize={resize}
-              onResizeEnd={commitWidth}
-            />
-          </div>
-        ) : null}
+        <div className="absolute inset-y-0 right-0 hidden md:block">
+          <EdgeResizeHandle
+            edge="right"
+            width={width}
+            min={CHAT_SIDEBAR_WIDTH_MIN}
+            max={CHAT_SIDEBAR_WIDTH_MAX}
+            label={t.workspace.chatSidebarResize}
+            onResize={onResize}
+            onResizeEnd={onResizeEnd}
+          />
+        </div>
       </aside>
 
       {/* Outside the `aside`: its slide transform makes it the containing block

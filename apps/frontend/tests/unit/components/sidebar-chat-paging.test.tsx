@@ -45,6 +45,9 @@ function renderSidebar(
 ) {
   return render(
     <Sidebar
+      width={256}
+      onResize={() => {}}
+      onResizeEnd={() => {}}
       currentPage="chat"
       onNavigate={jest.fn()}
       chats={LOADED_CHATS}
