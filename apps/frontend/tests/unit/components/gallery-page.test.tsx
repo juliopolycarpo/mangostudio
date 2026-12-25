@@ -47,7 +47,7 @@ const TEST_ITEM: GalleryItem = {
   chatId: 'chat-1',
   messageId: 'message-1',
   prompt: 'Aurora over a quiet mountain lake',
-  imageUrl: 'https://example.com/generated/aurora.png',
+  imageUrl: 'https://example.com/generated/aurora.jpg',
   createdAt: 1,
 };
 
@@ -104,12 +104,12 @@ describe('GalleryPage', () => {
     const { container } = render(<GalleryPage />);
 
     expect(screen.getByAltText(TEST_ITEM.prompt)).toBeInTheDocument();
-    expect(container.querySelector('a[download="mangostudio-art-img-42.png"]')).toBeInTheDocument();
+    expect(container.querySelector('a[download="mangostudio-art-img-42.jpg"]')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /view/i }));
 
     const downloadLink = screen.getByRole('link', { name: /download full image/i });
-    expect(downloadLink).toHaveAttribute('download', 'mangostudio-art-img-42.png');
+    expect(downloadLink).toHaveAttribute('download', 'mangostudio-art-img-42.jpg');
 
     // By its accessible name rather than by where it is drawn: the corner it
     // sits in is a styling decision, the label is the contract.

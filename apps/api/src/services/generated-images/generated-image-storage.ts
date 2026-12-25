@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { getConfig } from '../../lib/config';
+import { detectFileType } from '../../lib/file-type-detector';
 import { writePrivateFile } from '../../lib/private-files';
 import { resolveContainedPath } from '../../utils/paths';
 
@@ -20,6 +21,7 @@ const IMAGE_URL_PREFIX = '/images/';
 
 export interface SaveGeneratedImageInput {
   data: ArrayBuffer | Uint8Array | Buffer | string;
+  /** Used when the bytes themselves do not say what they are. */
   mimeType: SupportedMimeType;
   encoding?: 'base64';
   filenamePrefix?: string;
@@ -53,9 +55,28 @@ export function normalizeGeneratedImageMimeType(mimeType: string): SupportedMime
   throw new Error(`Unsupported generated image MIME type: ${mimeType}`);
 }
 
+/**
+ * The type the bytes have, or `declared` when they do not say. Providers answer `b64_json` without
+ * a type and OpenAI-compatible servers send JPEG there, and the extension picked here is what the
+ * image is served and downloaded as.
+ */
+async function imageTypeOf(
+  data: string | Uint8Array,
+  declared: SupportedMimeType
+): Promise<SupportedMimeType> {
+  if (typeof data === 'string') return declared;
+  // An image that was paid for is stored even when it cannot be examined.
+  const detected = await detectFileType(data).catch(() => null);
+  return detected && detected.mime in MIME_TO_EXTENSION
+    ? (detected.mime as SupportedMimeType)
+    : declared;
+}
+
 export async function saveGeneratedImage(input: SaveGeneratedImageInput): Promise<string> {
-  const filename = createFilename(input.mimeType, input.filenamePrefix ?? 'generated');
-  await writePrivateFile(join(getConfig().images.dir, filename), toWritableData(input));
+  const data = toWritableData(input);
+  const mimeType = await imageTypeOf(data, input.mimeType);
+  const filename = createFilename(mimeType, input.filenamePrefix ?? 'generated');
+  await writePrivateFile(join(getConfig().images.dir, filename), data);
 
   return `${IMAGE_URL_PREFIX}${filename}`;
 }

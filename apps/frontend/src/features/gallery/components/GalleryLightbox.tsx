@@ -111,7 +111,11 @@ export function GalleryLightbox({ item, onClose }: GalleryLightboxProps) {
                 </Button>
                 <a
                   href={item.imageUrl}
-                  download={buildGeneratedImageFilename(t.common.downloadFilenamePrefix, item.id)}
+                  download={buildGeneratedImageFilename(
+                    t.common.downloadFilenamePrefix,
+                    item.id,
+                    item.imageUrl
+                  )}
                   target="_blank"
                   rel="noreferrer"
                   className={cn(buttonClassName('primary'), 'focus-visible:outline-on-scrim-media')}

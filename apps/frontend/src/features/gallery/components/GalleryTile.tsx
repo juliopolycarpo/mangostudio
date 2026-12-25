@@ -89,7 +89,11 @@ export function GalleryTile({ item, onView, compact = false }: GalleryTileProps)
           {/* Icon-only, so the label is the only name a screen reader can read out. */}
           <a
             href={item.imageUrl}
-            download={buildGeneratedImageFilename(t.common.downloadFilenamePrefix, item.id)}
+            download={buildGeneratedImageFilename(
+              t.common.downloadFilenamePrefix,
+              item.id,
+              item.imageUrl
+            )}
             target="_blank"
             rel="noreferrer"
             aria-label={t.gallery.downloadImage}
