@@ -73,6 +73,12 @@ test('terminal session survives renderer fallback, remounts and pop-out takeover
   await page.keyboard.type("printf '\\u4e2d\\U0001f642 cafe\\u0301\\n'");
   await page.keyboard.press('Enter');
   await expect(terminal).toContainText('中🙂 café');
+  // Text without a key press, as an emoji picker sends it, between letters that have one.
+  await page.keyboard.type('echo OLA_"');
+  await page.keyboard.insertText('ã🙂');
+  await page.keyboard.type('z"');
+  await page.keyboard.press('Enter');
+  await expect(terminal).toContainText(/OLA_ã🙂z(?!")/, { timeout: 15_000 });
   await expect(terminal.locator('.xterm-accessibility')).toHaveCount(1);
   await expect
     .poll(() => frames.some((frame) => frame.type === 'ack' && frame.bytes > 0))
