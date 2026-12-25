@@ -1354,6 +1354,11 @@ export const messages = {
             'Antes de cada comando, registra os arquivos que o git rastreia ou rastrearia na pasta de trabalho do chat (até 500 arquivos e 16 MiB) e depois o que o comando alterou, para que uma reversão possa restaurar. Acrescenta o custo desse registro a cada comando. Não cobre arquivos ignorados pelo git, caminhos fora da pasta de trabalho nem o estado do próprio git. As alterações são encontradas comparando os arquivos antes e depois do comando, então um arquivo que outro programa editar durante a execução é registrado como do comando e também é desfeito na reversão. Quando a pasta não é um repositório git ou passa dos limites, o diálogo de reversão mantém o aviso sobre o shell.',
         },
       },
+      /** Why the text typed for a parameter is not saved, by what it must name. */
+      invalidText: {
+        timezone: 'O fuso horário “{value}” não existe. Use um nome como America/Sao_Paulo.',
+        locale: '“{value}” não é uma localidade. Use um código como pt-BR.',
+      },
       /** A parameter that means something else on one tool. */
       parametersOf: {
         generate_image: {

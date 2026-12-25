@@ -78,6 +78,10 @@ describe('get_current_datetime registry contract', () => {
     expect(result.locale).toBe('en-US');
   });
 
+  it('names an unusable locale as the problem, not the timezone', async () => {
+    await expect(run({ locale: 'pt_BR' })).rejects.toThrow('Invalid locale: "pt_BR"');
+  });
+
   it('reports an unusable timezone rather than formatting against a fallback', async () => {
     await expect(run({ timezone: 'Mars/Olympus_Mons' })).rejects.toThrow(
       'Invalid timezone: "Mars/Olympus_Mons"'

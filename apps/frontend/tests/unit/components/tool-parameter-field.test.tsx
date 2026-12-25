@@ -58,6 +58,57 @@ const CATALOG: ModelCatalogResponse = {
   discoveredImageModels: [],
 };
 
+describe('a tool setting that must name a timezone', () => {
+  const renderTimezone = () => {
+    const onChange = jest.fn();
+    render(
+      <ToolParameterField
+        toolName="get_current_datetime"
+        descriptor={{
+          name: 'timezone',
+          label: 'Default timezone',
+          type: 'string',
+          format: 'timezone',
+          required: true,
+        }}
+        value="UTC"
+        onChange={onChange}
+        disabled={false}
+      />
+    );
+    return { onChange, field: screen.getByRole('textbox', { name: 'Default timezone' }) };
+  };
+
+  it('is saved when the field is left, not while it is half typed', () => {
+    const { onChange, field } = renderTimezone();
+
+    fireEvent.change(field, { target: { value: 'America/Sao' } });
+    fireEvent.change(field, { target: { value: ' America/Sao_Paulo ' } });
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.blur(field);
+
+    expect(onChange.mock.calls).toEqual([['America/Sao_Paulo']]);
+  });
+
+  it('says what is wrong with an unknown one, keeps the text and saves nothing', () => {
+    const { onChange, field } = renderTimezone();
+
+    fireEvent.change(field, { target: { value: 'Sao Paulo' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(field).toHaveValue('Sao Paulo');
+    expect(field).toBeInvalid();
+    expect(field).toHaveAccessibleDescription(
+      'There is no timezone “Sao Paulo”. Use a name such as America/Sao_Paulo.'
+    );
+
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(field).toHaveValue('UTC');
+    expect(field).not.toBeInvalid();
+  });
+});
+
 describe('ToolParameterField', () => {
   const fetchScenario = installFetchScenario();
 

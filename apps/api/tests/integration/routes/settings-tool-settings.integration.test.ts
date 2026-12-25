@@ -137,6 +137,67 @@ describe('settings tool settings routes', () => {
     expect(tool).toMatchObject({ parameters: { timezone: 'UTC', locale: 'en-US' } });
   });
 
+  it('refuses a timezone or locale the date tool could not use, and keeps the saved one', async () => {
+    const userId = `tool-text-user-${crypto.randomUUID()}`;
+    const { app, restore } = createAuthenticatedApiTestApp(
+      { id: userId, name: 'Tool Text User', email: `${userId}@mangostudio.test` },
+      settingsRoutes
+    );
+    restoreAuth = restore;
+    const save = (body: unknown) =>
+      app.handle(
+        new Request('http://localhost/settings/tools/get_current_datetime', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+      );
+    expect((await save({ parameters: { timezone: 'Europe/Lisbon' } })).status).toBe(200);
+
+    const timezone = await save({ parameters: { timezone: 'Sao Paulo' } });
+    const locale = await save({ parameters: { locale: 'pt_BR' } });
+
+    expect(timezone.status).toBe(422);
+    expect(await timezone.json()).toEqual({
+      error:
+        'Parameter "timezone" for tool "get_current_datetime" must be an IANA timezone such as "America/Sao_Paulo", not "Sao Paulo".',
+      code: 'VALIDATION',
+    });
+    expect(locale.status).toBe(422);
+    expect(await (await save({ parameters: { locale: '' } })).json()).toMatchObject({
+      parameters: { timezone: 'Europe/Lisbon', locale: '' },
+    });
+  });
+
+  it('keeps a tool off whose stored timezone an earlier hub accepted', async () => {
+    const userId = `tool-stored-text-user-${crypto.randomUUID()}`;
+    await getDb()
+      .insertInto('user_tool_settings')
+      .values({
+        id: `row-${userId}`,
+        userId,
+        toolName: 'get_current_datetime',
+        enabled: 0,
+        parametersJson: JSON.stringify({ timezone: 'Sao Paulo', locale: 'pt-BR' }),
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      })
+      .execute();
+    const { app, restore } = createAuthenticatedApiTestApp(
+      { id: userId, name: 'Stored Text User', email: `${userId}@mangostudio.test` },
+      settingsRoutes
+    );
+    restoreAuth = restore;
+
+    const response = await app.handle(new Request('http://localhost/settings/tools'));
+    const { tools } = (await response.json()) as ToolSettingsListResponse;
+
+    expect(tools.find(({ name }) => name === 'get_current_datetime')).toMatchObject({
+      enabled: false,
+      parameters: { timezone: 'Sao Paulo', locale: 'pt-BR' },
+    });
+  });
+
   it('returns typed errors for unknown tools and invalid parameters', async () => {
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
     restoreAuth = restore;

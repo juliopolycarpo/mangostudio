@@ -252,6 +252,8 @@ The settings policy (`settings-policy.ts`) provides pure functions for:
 | `mergeToolSettings(tool, saved?, updates?)` | Three-way merge: defaults < saved < overrides             |
 | `normalizeToolParameters(tool, params)`     | Validates parameter names, types, min/max, allowed values |
 
+A `string` parameter whose text must name something carries `format` (`timezone` or `locale`). `assertToolParameterTexts()` refuses a new value `Intl` does not know, and the page says so before it sends one. Values already stored are not checked: one that failed would reset the whole tool to its defaults.
+
 Parameter normalization throws `ToolParameterError` with a descriptive message on invalid values. The `executeTool()` function catches this via `getSafeEffectiveToolSettings()` and falls back to defaults to prevent corrupted saved settings from breaking tool execution.
 
 Long-running builtins expose a `timeoutSeconds` setting: 5–600 with default 30 for `bash`, `zsh` and `powershell`, 5–1200 with default 600 for `generate_image`. The chat execution layer reads this value and cancels the tool call when the budget is exceeded; shell tools also forward the abort signal so timed-out or cancelled child processes are killed instead of orphaned. Shell tools distinguish timeout from parent abort in `ShellCommandResult.termination` so only genuine timeouts surface the timeout error message. Tools without `timeoutSeconds` keep the 30-second default.

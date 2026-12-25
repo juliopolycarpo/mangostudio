@@ -2,11 +2,16 @@
  * Parameter input field generated from a descriptor.
  */
 
-import type { PathListItem, ToolParameterDescriptor } from '@mangostudio/shared/tool-settings';
+import {
+  isValidToolParameterText,
+  type PathListItem,
+  type ToolParameterDescriptor,
+} from '@mangostudio/shared/tool-settings';
 import { Pencil, Trash2 } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 
 import { CommitNumberInput } from '@/components/settings/CommitNumberInput';
+import { CommitTextInput } from '@/components/settings/CommitTextInput';
 import { SettingsField } from '@/components/settings/SettingsField';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { Button } from '@/components/ui/Button';
@@ -403,6 +408,7 @@ export function ToolParameterField({
     }
 
     default: {
+      const { format } = descriptor;
       return (
         <SettingsRow
           label={label}
@@ -411,13 +417,27 @@ export function ToolParameterField({
           layout="field"
           className="p-0"
         >
-          <Input
-            id={`${fieldId}-text`}
-            type="text"
-            value={toSafeString(descriptorValue)}
-            onChange={(e) => onChange(e.target.value)}
-            disabled={disabled}
-          />
+          {format ? (
+            <CommitTextInput
+              id={`${fieldId}-text`}
+              value={toSafeString(descriptorValue)}
+              problemWith={(text) =>
+                !text || isValidToolParameterText(format, text)
+                  ? undefined
+                  : formatMessage(t.settings.tools.invalidText[format], { value: text })
+              }
+              onCommit={onChange}
+              disabled={disabled}
+            />
+          ) : (
+            <Input
+              id={`${fieldId}-text`}
+              type="text"
+              value={toSafeString(descriptorValue)}
+              onChange={(e) => onChange(e.target.value)}
+              disabled={disabled}
+            />
+          )}
         </SettingsRow>
       );
     }

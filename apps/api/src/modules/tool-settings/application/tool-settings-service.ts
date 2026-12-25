@@ -22,6 +22,7 @@ import {
   mergeToolSettings,
   ToolParameterError,
 } from '../../../services/tools/registry';
+import { assertToolParameterTexts } from '../../../services/tools/settings-policy';
 import type { EffectiveToolSettings } from '../../../services/tools/types';
 import {
   getSavedToolSettings,
@@ -171,6 +172,7 @@ function validateSettingsUpdate(
   if (!tool) throw new ToolSettingsError(`Unknown tool "${toolName}".`, 404, ERROR_CODES.NOT_FOUND);
 
   try {
+    assertToolParameterTexts(tool, updates.parameters ?? {});
     const merged = mergeToolSettings(tool, savedSettings, updates.parameters);
     return { ...merged, enabled: updates.enabled ?? merged.enabled };
   } catch (error) {

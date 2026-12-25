@@ -724,6 +724,11 @@ export const messages: FeatureMessages<'settings'> = {
             'Before each command, snapshot the files git tracks or would track under the chat working directory (up to 500 files and 16 MiB), then record what the command changed so a revert can restore it. Adds a snapshot cost to every command. Files git ignores, paths outside the working directory, and git state itself are not covered. Changes are found by comparing files before and after the command, so a file another program edits while the command runs is recorded as the command’s and a revert undoes it too. When the workspace is not a git repository or is over the limits, the revert dialog keeps its shell warning.',
         },
       },
+      /** Why the text typed for a parameter is not saved, by what it must name. */
+      invalidText: {
+        timezone: 'There is no timezone “{value}”. Use a name such as America/Sao_Paulo.',
+        locale: '“{value}” is not a locale. Use a tag such as en-US.',
+      },
       /** A parameter that means something else on one tool. */
       parametersOf: {
         generate_image: {

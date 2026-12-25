@@ -33,6 +33,12 @@ export const ToolParameterTypeSchema = Type.Union([
   Type.Literal('path_list'),
 ]);
 
+/** What the text of a `string` parameter must name: an IANA timezone or a BCP 47 locale. */
+export const ToolParameterFormatSchema = Type.Union([
+  Type.Literal('timezone'),
+  Type.Literal('locale'),
+]);
+
 export const ToolSettingsCategorySchema = Type.Union([
   Type.Literal('system'),
   Type.Literal('image'),
@@ -50,6 +56,7 @@ export const ToolParameterDescriptorSchema = Type.Object({
   label: Type.String({ minLength: 1 }),
   description: Type.Optional(Type.String()),
   type: ToolParameterTypeSchema,
+  format: Type.Optional(ToolParameterFormatSchema),
   required: Type.Boolean(),
   defaultValue: Type.Optional(ToolParameterValueSchema),
   min: Type.Optional(Type.Number()),
@@ -84,6 +91,7 @@ export const UpdateToolSettingsBodySchema = Type.Object(
   { additionalProperties: false }
 );
 
+export type ToolParameterFormat = Static<typeof ToolParameterFormatSchema>;
 export type ToolParameterType = Static<typeof ToolParameterTypeSchema>;
 export type ToolSettingsCategory = Static<typeof ToolSettingsCategorySchema>;
 export type ToolParameterOption = Static<typeof ToolParameterOptionSchema>;
