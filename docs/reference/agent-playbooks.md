@@ -692,6 +692,9 @@ plus workdir resolution) and `gitWriteError()` (typed failures), and declares th
   `infrastructure/git-cli.ts` is a thin RuntimeClient facade that maps
   `git_execution` failures to `GitCliError`. Parsers, mutation locks, and routes stay
   in the hub.
+- `github/application/pull-request-head.ts` rules out a pull request from the branch it would
+  merge into, or without commits of its own. `POST /github/pr` asks it before the push that
+  `push: true` requests, so nothing is pushed when no pull request can follow.
 - Failure mapping is per operation: `mapCommitFailure`, `mapBranchSwitchFailure` and
   `mapRemoteFailure` (auth, non-fast-forward, diverged history).
 - A step that moves a detached HEAD away or removes its worktree calls `refuseToLoseCommit` (or

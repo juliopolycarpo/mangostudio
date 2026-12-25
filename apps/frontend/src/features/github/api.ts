@@ -51,19 +51,3 @@ export function markPullRequestReady(body: GithubPrActionBody): Promise<GithubPr
 export function checkoutPullRequest(body: GithubPrCheckoutBody): Promise<GithubPrActionResponse> {
   return unwrapApi(client.api.github.pr.checkout.post(body));
 }
-
-/**
- * Publishes the current branch, setting upstream when it has none.
- *
- * Lives here rather than in the Git feature because its only caller is the
- * panel's combined push-then-create action: `gh pr create` cannot ask where to
- * push an unpushed branch, because prompts are disabled on the runtime, and so
- * creating a pull request fails on exactly the branch you most want it on.
- * `POST /git/push` already picks `--set-upstream` when there is no upstream.
- *
- * @example
- * await pushCurrentBranch(chatId);
- */
-export async function pushCurrentBranch(chatId: string): Promise<void> {
-  await unwrapApi(client.api.git.push.post({ chatId }));
-}

@@ -2257,9 +2257,11 @@ export const messages = {
       openOnGithub: 'Abrir no GitHub',
       done: 'Concluir',
       pushHint:
-        'Esta branch ainda não existe no remoto. Ela será publicada antes de o pull request ser aberto.',
+        'O remoto ainda não tem todos os commits desta branch. Eles serão enviados antes de o pull request ser aberto.',
       pushError: 'Não foi possível publicar a branch, então o pull request não foi criado.',
       noBranch: 'Faça checkout de uma branch para criar um pull request.',
+      onBaseBranch:
+        'Os pull requests entram em {branch}, que é a branch atual. Para abrir um, primeiro crie uma nova branch no painel Repositório. Os seus commits vão junto.',
       readOnly:
         'As escritas no GitHub estão desativadas nesta máquina, então aqui os pull requests só podem ser lidos.',
     },
@@ -2301,6 +2303,8 @@ export const messages = {
     writeReason: {
       'pull-request-exists': 'Esta branch já tem um pull request aberto.',
       'no-commits': 'A branch não tem commits que faltem na branch base.',
+      'head-is-base':
+        'Nada foi enviado: esta é a branch que receberia o pull request. Primeiro, crie uma nova branch no painel Repositório. Os seus commits vão junto.',
       'branch-not-pushed': 'Primeiro, publique a branch no GitHub.',
       'description-too-long':
         'A descrição é longa demais para a máquina Windows em que este chat roda. Reduza para no máximo 29.000 caracteres.',

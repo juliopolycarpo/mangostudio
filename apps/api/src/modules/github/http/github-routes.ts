@@ -55,6 +55,7 @@ import {
 import { Elysia, type ElysiaStatus, status } from 'elysia';
 
 import { getDb } from '../../../db/database';
+import { type ApiErrorStatus, apiErrorStatus } from '../../../lib/api-error-status';
 import { environmentUnavailableResponse } from '../../../lib/environment-unavailable';
 import { requireAuth } from '../../../plugins/auth-middleware';
 import {
@@ -63,10 +64,13 @@ import {
   chatWorkdirConflict,
   resolveChatWorkdir,
 } from '../../chats/application/chat-workdir';
+import { gitWriteErrorBody } from '../../git/application/git-write-error-body';
 import { GitWriteError } from '../../git/application/git-write-service';
 import { type GetGithubContext, getGithubContext } from '../application/github-context-service';
 import { type GithubReadService, githubReadService } from '../application/github-read-service';
 import {
+  GithubHeadError,
+  GithubPushError,
   GithubWriteReadbackError,
   type GithubWriteService,
   githubWriteService,
@@ -107,6 +111,9 @@ const CHAT_SCOPED_ERRORS = {
   500: ApiErrorResponseSchema,
   503: ApiErrorResponseSchema,
 };
+
+/** 422 is what a push before the pull request can answer. */
+const CHAT_SCOPED_WRITE_ERRORS = { ...CHAT_SCOPED_ERRORS, 422: ApiErrorResponseSchema };
 
 /**
  * Builds the GitHub routes over injected services.
@@ -258,7 +265,7 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
         '/pr',
         {
           body: GithubCreatePrBodySchema,
-          response: { 200: GithubCreatePrResponseSchema, ...CHAT_SCOPED_ERRORS },
+          response: { 200: GithubCreatePrResponseSchema, ...CHAT_SCOPED_WRITE_ERRORS },
         },
         async ({ body, request, set, user }) => {
           const target = await resolveTarget(body.chatId, user?.id ?? '');
@@ -272,7 +279,7 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
         '/pr/ready',
         {
           body: GithubPrActionBodySchema,
-          response: { 200: GithubPrActionResponseSchema, ...CHAT_SCOPED_ERRORS },
+          response: { 200: GithubPrActionResponseSchema, ...CHAT_SCOPED_WRITE_ERRORS },
         },
         async ({ body, request, set, user }) => {
           const target = await resolveTarget(body.chatId, user?.id ?? '');
@@ -286,7 +293,7 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
         '/pr/checkout',
         {
           body: GithubPrCheckoutBodySchema,
-          response: { 200: GithubPrActionResponseSchema, ...CHAT_SCOPED_ERRORS },
+          response: { 200: GithubPrActionResponseSchema, ...CHAT_SCOPED_WRITE_ERRORS },
         },
         async ({ body, request, set, user }) => {
           const target = await resolveTarget(body.chatId, user?.id ?? '');
@@ -373,20 +380,30 @@ async function guardWrite<T>(
   set: ResponseHeaders,
   operation: GithubWriteOperation,
   run: () => Promise<T>
-): Promise<T | GithubSetupFailure | ElysiaStatus<409 | 500, ApiErrorResponse>> {
+): Promise<
+  | T
+  | GithubSetupFailure
+  | ElysiaStatus<409 | 500, ApiErrorResponse>
+  | ApiErrorStatus<GitWriteError['status']>
+> {
   try {
     return await run();
   } catch (error) {
     const setupFailure = githubSetupFailure(error, set);
     if (setupFailure) return setupFailure;
     if (error instanceof GitWriteError && error.code === ERROR_CODES.DETACHED_COMMITS) {
-      return status(409, {
-        error: error.message,
-        code: error.code,
-        ...(typeof error.detail === 'object' && { details: error.detail }),
+      return apiErrorStatus(error.status, gitWriteErrorBody(error));
+    }
+    if (error instanceof GithubPushError) {
+      const body = gitWriteErrorBody(error.cause);
+      return apiErrorStatus(error.cause.status, {
+        ...body,
+        details: { ...body.details, step: 'push' },
       });
     }
-    logGithubFailure(error instanceof GithubWriteReadbackError ? error.cause : error);
+    if (!(error instanceof GithubHeadError)) {
+      logGithubFailure(error instanceof GithubWriteReadbackError ? error.cause : error);
+    }
     const reason = githubWriteFailureReason(error);
     const body: ApiErrorResponse = {
       error:
@@ -402,6 +419,7 @@ async function guardWrite<T>(
 
 function githubWriteFailureReason(error: unknown): GithubWriteFailureReason | undefined {
   if (error instanceof GithubWriteReadbackError) return 'applied-unreadable';
+  if (error instanceof GithubHeadError) return error.reason;
   if (error instanceof GhCommandTooLongError) return 'description-too-long';
   if (error instanceof GhCliError)
     return classifyGhWriteFailure(`${error.stderr}\n${error.stdout}`);

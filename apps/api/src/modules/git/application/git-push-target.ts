@@ -4,7 +4,7 @@ import { withoutKeys } from '../../../lib/without-keys';
 import type { GitCommandResult, RunGitOptions } from '../infrastructure/git-cli';
 
 /** Git bound to one repository. */
-type RepoGit = (
+export type RepoGit = (
   args: readonly string[],
   options?: Pick<RunGitOptions, 'acceptedExitCodes'>
 ) => Promise<GitCommandResult>;

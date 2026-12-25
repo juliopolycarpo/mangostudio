@@ -26,6 +26,7 @@ import type {
   GithubUnavailableState,
 } from '@mangostudio/shared/github';
 
+import { createDiagnosticLogger } from '../../../lib/logger';
 import { summarizeCheckBuckets } from '../domain/check-rollup';
 import {
   GhCheckRunListSchema,
@@ -53,6 +54,9 @@ import {
 } from '../infrastructure/gh-cli';
 import { type GithubCache, githubCache } from './github-cache';
 import { createGithubRepoResolver, splitNameWithOwner } from './github-repo-resolver';
+import { type ReadPullRequestHead, readPullRequestHead } from './pull-request-head';
+
+const logger = createDiagnosticLogger('github-read');
 
 /** The entry every repository-scoped read of one checkout shares. */
 const REPO_VARIANT = 'repo';
@@ -113,6 +117,8 @@ export interface GithubReadServiceOptions {
   readonly now?: () => number;
   /** Where an environment-wide `gh` call runs; the inbox has no repository. */
   readonly homeCwd?: (selection: GhRuntimeSelection) => Promise<string>;
+  /** Injected so a test can name the checked-out branch without a checkout. */
+  readonly readHead?: ReadPullRequestHead;
 }
 
 /** An `ok` response gains `canMutate`; every unavailable state passes through unchanged. */
@@ -130,6 +136,7 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
   const cache = options.cache ?? githubCache;
   const now = options.now ?? Date.now;
   const homeCwd = options.homeCwd ?? resolveGhHomeCwd;
+  const readHead = options.readHead ?? readPullRequestHead;
 
   /**
    * Ladder, cache and `cachedAt` for every repository-scoped read, so each one
@@ -179,6 +186,27 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
     } as WithMutateFlag<R>;
   }
 
+  /**
+   * The checked-out branch when no pull request can be opened from it. Not cached: a branch
+   * switch must not wait out the cache. A failed read leaves the list as it is, because the
+   * write service asks again before it pushes.
+   */
+  async function readCheckedOutBaseBranch(
+    { workdir, selection }: GithubRepoRequest,
+    repo: GithubRepo
+  ): Promise<string | undefined> {
+    try {
+      const head = await readHead({ workdir, selection });
+      return head?.isOwnBase(repo) ? head.branch : undefined;
+    } catch (error) {
+      logger.warn('pull_request_head_unreadable', {
+        environmentId: selection.environmentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
+    }
+  }
+
   const target = (request: GithubRepoRequest) => ({
     cwd: request.workdir,
     selection: request.selection,
@@ -222,8 +250,8 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
   }
 
   return {
-    listPullRequests: async (request) =>
-      await withMutateFlag(
+    listPullRequests: async (request) => {
+      const listed = await withMutateFlag(
         request,
         await readRepoScoped(request, `prs:${request.filter}:${request.limit}`, async () => {
           const result = await client.run(
@@ -235,7 +263,11 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
             prs: readGhOutput('pr.list', result.stdout, GhPrSummaryListSchema, toPrSummaries),
           };
         })
-      ),
+      );
+      if (listed.state !== 'ok') return listed;
+      const checkedOutBaseBranch = await readCheckedOutBaseBranch(request, listed.repo);
+      return checkedOutBaseBranch ? { ...listed, checkedOutBaseBranch } : listed;
+    },
 
     listIssues: (request) =>
       readRepoScoped(request, `issues:${request.filter}:${request.limit}`, async () => {

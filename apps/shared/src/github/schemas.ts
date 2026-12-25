@@ -501,6 +501,11 @@ export const GithubCreatePrBodySchema = Type.Object({
   body: Type.Optional(Type.String({ maxLength: 60_000 })),
   draft: Type.Optional(Type.Boolean()),
   base: Type.Optional(Type.String({ minLength: 1 })),
+  /**
+   * Push the branch first. The hub does both so that nothing is pushed when no pull request can
+   * follow. A failed push answers with the Git error's own code and `details.step: 'push'`.
+   */
+  push: Type.Optional(Type.Boolean()),
 });
 
 /** Which pull request `gh pr ready` or `gh pr checkout` acts on. */
@@ -521,6 +526,12 @@ export const GithubPrsResponseSchema = Type.Union([
     state: Type.Literal('ok'),
     cachedAt: CachedAtSchema,
     canMutate: CanMutateSchema,
+    /**
+     * The checked-out branch when it is the one pull requests merge into, so none can be opened
+     * from it. Read on every request like `canMutate`, and named because a client may already know
+     * of another branch. `main` of a fork is not reported: it can go into `main` of the parent.
+     */
+    checkedOutBaseBranch: Type.Optional(Type.String({ minLength: 1 })),
     repo: GithubRepoSchema,
     prs: Type.Array(GithubPrSummarySchema),
   }),
