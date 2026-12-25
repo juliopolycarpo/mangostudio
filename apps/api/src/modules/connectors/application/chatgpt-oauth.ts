@@ -69,6 +69,12 @@ async function completeSession(
   bundle: ChatGptTokenBundle,
   now: () => number
 ): Promise<void> {
+  // The code exchange takes seconds, and the user may have ended the sign-in meanwhile.
+  sessions.expireIfDue(session, now());
+  if (!sessions.isPending(session)) {
+    throw new Error('ChatGPT sign-in ended before the account was connected.');
+  }
+
   const connectorId = session.targetConnectorId ?? randomUUID();
   await getChatGptTokenService().persistBundle(connectorId, bundle);
 
