@@ -77,6 +77,7 @@ import {
   persistTextTurnStart,
   updateChatAfterTurn,
 } from '../../generation/infrastructure/conversation-persistence';
+import { publishGitTurnCompletionInvalidation } from '../../git/application/git-realtime-service';
 import { isExpectedTailOfEndedTurn } from '../domain/external-event-sequencer';
 import {
   openFailureCodeFor,
@@ -1443,6 +1444,12 @@ export function createExternalTurnController(
       releaseHold();
       unsubscribe();
       releaseActiveTurn();
+      // The agent changes files with its own tools, which the hub does not see one by one.
+      publishGitTurnCompletionInvalidation({
+        userId: input.userId,
+        chatId: input.chatId,
+        environmentId: context.chat.environmentId,
+      });
       if (liveTurns.get(input.chatId)?.transcript === transcript) liveTurns.delete(input.chatId);
     }
   }
