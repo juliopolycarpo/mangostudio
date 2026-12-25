@@ -82,6 +82,35 @@ export function onFocusTrapEngaged(listener: () => void): () => void {
   };
 }
 
+/** What Tab can stop on inside `root`: not parked at `tabIndex={-1}`, and drawn. */
+function drawnTabStops(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(TABBABLE)].filter(
+    (element) => element.tabIndex >= 0 && (element.checkVisibility?.() ?? true)
+  );
+}
+
+/**
+ * Gives focus back to `opener`, or to its nearest neighbour when it is not drawn.
+ *
+ * A row's actions are shown only while the row is hovered or holds focus, and the dialog took both
+ * away, so the browser ignores `opener.focus()` and leaves the user at the top of the page. Focus on
+ * another control of the row shows the actions again, and then the opener can take it.
+ */
+function restoreFocus(opener: HTMLElement): void {
+  opener.focus?.();
+  for (
+    let around = opener.parentElement;
+    around && around !== document.body && document.activeElement !== opener;
+    around = around.parentElement
+  ) {
+    const neighbour = drawnTabStops(around)[0];
+    if (!neighbour) continue;
+    neighbour.focus();
+    opener.focus();
+    return;
+  }
+}
+
 export function useFocusTrap(onEscape: () => void) {
   const [dialog, setDialog] = useState<HTMLElement | null>(null);
 
@@ -117,7 +146,7 @@ export function useFocusTrap(onEscape: () => void) {
     return () => {
       const index = engagedTraps.lastIndexOf(dialog);
       if (index >= 0) engagedTraps.splice(index, 1);
-      previouslyFocused?.focus?.();
+      if (previouslyFocused) restoreFocus(previouslyFocused);
     };
   }, [dialog]);
 
@@ -148,12 +177,9 @@ export function useFocusTrap(onEscape: () => void) {
       // A native control keeps its selector clause regardless of `tabIndex`, so
       // `<button tabIndex={-1}>` still matches `button:not([disabled])` — filter
       // those back out or Tab can walk past the last real stop and out of the
-      // dialog. A control that is not drawn (row actions shown on hover, a
-      // closed `<details>`) cannot take focus either, so as an end of the ring
-      // it would let Tab out or leave Shift+Tab stuck.
-      const focusable = [...dialog.querySelectorAll<HTMLElement>(TABBABLE)].filter(
-        (element) => element.tabIndex >= 0 && (element.checkVisibility?.() ?? true)
-      );
+      // dialog. A control that is not drawn cannot take focus either, so as an
+      // end of the ring it would let Tab out or leave Shift+Tab stuck.
+      const focusable = drawnTabStops(dialog);
       const first = focusable[0];
       const last = focusable.at(-1);
       if (!first || !last) return;

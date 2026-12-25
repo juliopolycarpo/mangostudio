@@ -86,6 +86,22 @@ test('a select in a dialog keeps focus in the dialog however it closes', async (
   await expect(scope).toBeFocused();
 });
 
+test('Escape in the delete-chat dialog gives focus back to the row button', async ({ page }) => {
+  const title = `Delete focus ${Date.now()}`;
+  await createBoundChat(page, title, {});
+  await page.goto('/');
+  const row = page.getByRole('listitem').filter({ hasText: title });
+  await row.getByRole('button', { name: title }).focus();
+  // The row draws its actions only while it is hovered or holds focus.
+  const remove = row.getByRole('button', { name: 'Delete chat' });
+  await remove.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(remove).toBeFocused();
+});
+
 test('the branch menu gives focus back after a branch is chosen', async ({ page }) => {
   test.setTimeout(60_000);
   const repo = mkdtempSync(join(tmpdir(), 'mango-menu-focus-'));
