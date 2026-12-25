@@ -1,4 +1,4 @@
-import { ERROR_CODES, type ErrorCode } from '@mangostudio/shared/errors';
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { GenerateTextBodySchema } from '@mangostudio/shared/generation';
 import type { Elysia } from 'elysia';
 
@@ -24,6 +24,7 @@ import { sendTextMessage, UnsupportedChatRunnerError } from '../application/send
 import { EmptyTextTurnError } from '../application/text-turn-content';
 import { ProviderReplyError } from '../application/turn-failure';
 import { modelUnavailableResponse } from './model-unavailable-response';
+import { providerReplyErrorResponse } from './provider-reply-error-response';
 
 /**
  * The request's abort signal, aborted with the reason the streaming route uses for
@@ -39,11 +40,6 @@ function clientDisconnectSignal(requestSignal: AbortSignal): AbortSignal {
     });
   }
   return disconnect.signal;
-}
-
-/** The error's code when it is one of ours; a vendor's own code is not part of the API. */
-function publicErrorCode(code: string | undefined): ErrorCode {
-  return Object.values(ERROR_CODES).find((known) => known === code) ?? ERROR_CODES.PROVIDER_ERROR;
 }
 
 export const respondRoutes = (app: Elysia) =>
@@ -148,7 +144,8 @@ export const respondRoutes = (app: Elysia) =>
           if (err instanceof ProviderReplyError) {
             // Only the safe text: the cause can quote the key.
             console.error('[respond] Provider failed:', err.message);
-            return apiErrorStatus(502, { error: err.message, code: publicErrorCode(err.code) });
+            const refusal = providerReplyErrorResponse(err);
+            return apiErrorStatus(refusal.status, refusal.body);
           }
           // A client that hung up is not a server fault worth logging.
           if (!request.signal.aborted) console.error('[respond] Error:', err);

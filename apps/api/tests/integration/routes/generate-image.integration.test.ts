@@ -131,6 +131,29 @@ async function expectRefused(response: Response, messagePart: string): Promise<v
   expect(messages).toEqual([]);
 }
 
+describe('POST /generate refused by the provider', () => {
+  it('answers 502 with the sentence of the provider and stores nothing', async () => {
+    const answer = {
+      error: { code: 400, message: 'The prompt was blocked for safety.', status: 'INVALID' },
+    };
+    provider.generateImage = () => Promise.reject(new Error(JSON.stringify(answer)));
+
+    const response = await generate({});
+
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({
+      error: 'The prompt was blocked for safety.',
+      code: ERROR_CODES.PROVIDER_ERROR,
+    });
+    const messages = await getDb()
+      .selectFrom('messages')
+      .select('id')
+      .where('chatId', '=', chatId)
+      .execute();
+    expect(messages).toEqual([]);
+  });
+});
+
 describe('POST /generate with prompt settings', () => {
   it('sends the system prompt and the enabled rule files to the provider', async () => {
     writeUpload('rules/image-rules.md', 'Always paint in watercolour.');

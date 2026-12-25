@@ -155,7 +155,8 @@ Quando o provedor recusa ou falha, `POST /api/respond` responde 502 com o motivo
 streaming informa no evento `error`, e 504 quando o provedor para de responder. O código é
 `PROVIDER_ERROR`, a menos que um mais específico da tabela abaixo se aplique. Um limite de uso do
 provedor também é 502: 429 é o limite do próprio hub. Uma chave de API citada no texto do
-provedor é substituída.
+provedor é substituída. `POST /api/generate` responde a uma recusa, como a de um filtro de
+segurança, da mesma forma.
 
 ### Body Do Request De Streaming
 
