@@ -529,7 +529,8 @@ export const messages: FeatureMessages<'environments'> = {
         description: 'The runtime on that machine dials MangoStudio with this credential.',
         endpointUnset:
           'MangoStudio does not know its own public address. Set `publicUrl` under `[server]` in config.toml (or PUBLIC_URL) so the command below points somewhere reachable.',
-        endpointPlaceholder: '<your MangoStudio URL>/api/runtime',
+        // Stands between `ws://` and `/api/runtime` in the printed command.
+        endpointPlaceholder: '<MangoStudio host:port>',
         noToken: 'No pairing token yet.',
         neverSeen: 'Issued. No runtime has used it yet.',
         lastSeen: 'Last used {when}.',

@@ -491,6 +491,9 @@ and is not reported against a development hub, which has no release to match.
 | `--hub <url>` | Hub endpoint, e.g. `wss://hub.example.com/api/runtime`. Remembered after. |
 | `--token -`   | Read the pairing token from stdin.                                        |
 
+`http://` and `https://` addresses work too: they are dialed, and remembered, as the `ws://`
+and `wss://` they stand for. A runtime from an older release takes only `ws://` and `wss://`.
+
 Both come from the environment's card in MangoStudio, which issues the token and
 prints the exact command. The token has no argv spelling on purpose — a command
 line is readable by every process on the machine — so pass it on stdin or set

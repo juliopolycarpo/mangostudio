@@ -121,7 +121,8 @@ describe('RuntimePairingPanel', () => {
     const commands = await within(await panel()).findAllByText(/mangostudio-runtime connect/);
     // A placeholder, not a guess: the request's own Host header is spoofable.
     for (const command of commands) {
-      expect(command.textContent).toContain(labels.endpointPlaceholder);
+      // With the scheme already there, since runtimes of older releases refuse `http://`.
+      expect(command.textContent).toContain(`--hub ws://${labels.endpointPlaceholder}/api/runtime`);
     }
   });
 

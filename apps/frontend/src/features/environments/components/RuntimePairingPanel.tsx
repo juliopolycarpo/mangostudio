@@ -149,7 +149,10 @@ function SetupSteps({
   const labels = t.environments.entities.pairing;
   const lifecycle = useRuntimeLifecycleQuery(environmentId, true);
   const serviceInstall = lifecycle.data?.manualCommands?.serviceInstall;
-  const target = endpoint ?? labels.endpointPlaceholder;
+  // Always `ws` or `wss`: a runtime from an older release dials nothing else.
+  const target =
+    endpoint ??
+    `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${labels.endpointPlaceholder}/api/runtime`;
   const posix = `printf %s '${token}' | mangostudio-runtime connect --hub ${target} --token -`;
   const powershell = `$env:MANGOSTUDIO_RUNTIME_TOKEN='${token}'; mangostudio-runtime connect --hub ${target}`;
 

@@ -142,7 +142,7 @@ impl RuntimeProcess {
         self.stderr.try_iter().collect()
     }
 
-    fn wait_for_exit(&mut self, budget: Duration) -> Option<ExitStatus> {
+    pub(super) fn wait_for_exit(&mut self, budget: Duration) -> Option<ExitStatus> {
         let deadline = Instant::now() + budget;
         while Instant::now() < deadline {
             if let Some(status) = self.child.try_wait().expect("the child can be polled") {
@@ -242,7 +242,12 @@ pub(super) async fn accept_runtime_dial(
         },
     )
     .await
-    .expect("the runtime completes the WebSocket upgrade");
+    .unwrap_or_else(|error| {
+        panic!(
+            "expected a WebSocket upgrade from connect at {hub_url} | received: {error:?}, stderr {:?}",
+            connect.stderr_so_far()
+        )
+    });
     // Dropping the driver's handle detaches it: the session keeps running.
     Session::spawn(port, SessionOptions::new(crate::support::peer("hub"))).0
 }

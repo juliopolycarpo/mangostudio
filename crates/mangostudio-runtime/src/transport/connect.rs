@@ -181,6 +181,46 @@ pub struct ConnectConfig {
     pub runtime_version: String,
 }
 
+/// The WebSocket URL to dial for the hub address an operator gave.
+///
+/// People copy the address from their browser, so `http` and `https` stand for
+/// the `ws` and `wss` they upgrade to. The WebSocket client itself refuses
+/// them. Encryption never changes: `http` is as plain as `ws`, and an `https`
+/// address is only ever dialled over TLS.
+///
+/// # Errors
+///
+/// Any other scheme, or none, which no redial can fix.
+///
+/// # Example
+///
+/// ```
+/// use mangostudio_runtime::transport::connect::hub_websocket_url;
+///
+/// assert_eq!(
+///     hub_websocket_url("https://hub.example/api/runtime").as_deref(),
+///     Ok("wss://hub.example/api/runtime")
+/// );
+/// assert!(hub_websocket_url("hub.example/api/runtime").is_err());
+/// ```
+pub fn hub_websocket_url(hub_url: &str) -> Result<String, String> {
+    let hub_url = hub_url.trim();
+    let websocket = hub_url.split_once("://").and_then(|(scheme, rest)| {
+        let scheme = match scheme.to_ascii_lowercase().as_str() {
+            "http" | "ws" => "ws",
+            "https" | "wss" => "wss",
+            _ => return None,
+        };
+        Some(format!("{scheme}://{rest}"))
+    });
+    websocket.ok_or_else(|| {
+        format!(
+            "expected a hub URL that starts with http://, https://, ws:// or wss://, received \
+             \"{hub_url}\"."
+        )
+    })
+}
+
 /// Dials, serves, and redials until `cancel` fires or the hub refuses in a
 /// way redialling cannot change.
 pub async fn run(
@@ -447,6 +487,7 @@ mod tests {
 
     use super::{
         FixedJitter, Jitter, RandomJitter, backoff_delay, classify_closure, fatal_closure_message,
+        hub_websocket_url,
     };
     use crate::transport::connect::{RECONNECT_BASE_DELAY, RECONNECT_MAX_DELAY};
 
@@ -455,6 +496,37 @@ mod tests {
             name: "test".into(),
             version: "0.0.0".into(),
             role: "runtime".into(),
+        }
+    }
+
+    #[test]
+    fn a_hub_address_is_dialled_over_websocket_without_changing_its_encryption() {
+        for (given, expected) in [
+            ("http://127.0.0.1:4717/x", "ws://127.0.0.1:4717/x"),
+            (
+                "https://hub.example/x?y=http://z",
+                "wss://hub.example/x?y=http://z",
+            ),
+            ("HTTPS://hub.example", "wss://hub.example"),
+            ("ws://192.168.1.10:3001/x", "ws://192.168.1.10:3001/x"),
+            (" wss://hub.example/x\n", "wss://hub.example/x"),
+        ] {
+            assert_eq!(
+                hub_websocket_url(given).as_deref(),
+                Ok(expected),
+                "hub address {given:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hub_address_no_redial_can_fix_is_refused_by_name() {
+        for given in ["127.0.0.1:4717/api/runtime", "ftp://hub.example", ""] {
+            let error = hub_websocket_url(given).expect_err(given);
+            assert!(
+                error.contains(&format!("\"{given}\"")) && error.contains("https://"),
+                "expected the refusal to name {given:?} and the usable schemes | received: {error}"
+            );
         }
     }
 

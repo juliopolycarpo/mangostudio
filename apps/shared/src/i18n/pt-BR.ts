@@ -3751,7 +3751,7 @@ export const messages = {
         description: 'O runtime naquela máquina disca para o MangoStudio com esta credencial.',
         endpointUnset:
           'O MangoStudio não conhece o próprio endereço público. Defina `publicUrl` em `[server]` no config.toml (ou PUBLIC_URL) para que o comando abaixo aponte para algo alcançável.',
-        endpointPlaceholder: '<URL do seu MangoStudio>/api/runtime',
+        endpointPlaceholder: '<host:porta do MangoStudio>',
         noToken: 'Nenhum token de pareamento ainda.',
         neverSeen: 'Emitido. Nenhum runtime o usou ainda.',
         lastSeen: 'Usado pela última vez em {when}.',
