@@ -72,6 +72,12 @@ export interface RealtimeClientOptions {
    * authenticated session gets a new socket instead of a dead one.
    */
   readonly onAuthSessionRejected?: () => void;
+  /**
+   * Told when the hub stops answering a client that was connected to it, and when it is back.
+   * One failed retry is needed first, so a quick restart says nothing; a client that never
+   * connected says nothing either, since a proxy without WebSockets still serves the page.
+   */
+  readonly onHubAwayChange?: (isAway: boolean) => void;
   /** Jitter source, injectable so the backoff schedule is assertable. */
   readonly random?: () => number;
 }
@@ -112,6 +118,8 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
    */
   const missedTopics = new Set<string>();
   let failureCount = 0;
+  let wasReady = false;
+  let isAway = false;
   let awaitingPong = false;
 
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -119,6 +127,12 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   let lingerTimer: ReturnType<typeof setTimeout> | undefined;
   let stabilityTimer: ReturnType<typeof setTimeout> | undefined;
   let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+
+  function setAway(next: boolean): void {
+    if (isAway === next) return;
+    isAway = next;
+    options.onHubAwayChange?.(next);
+  }
 
   function stopHeartbeat(): void {
     if (heartbeatTimer === undefined) return;
@@ -254,6 +268,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     clearFlushTimer();
     clearLingerTimer();
     closeSocket();
+    setAway(false);
     requestedTopics = new Map();
     activeTopics = new Set();
     phase = 'idle';
@@ -262,6 +277,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   function stop(): void {
     phase = 'stopped';
     socket = null;
+    setAway(false);
     requestedTopics = new Map();
     activeTopics = new Set();
     clearReconnectTimer();
@@ -318,6 +334,7 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
       return;
     }
     failureCount += 1;
+    if (wasReady && failureCount > 1) setAway(true);
     phase = 'waiting';
     reconnectTimer = setTimeout(onReconnect, nextReconnectDelay());
   }
@@ -335,6 +352,8 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
 
   function handleReady(): void {
     phase = 'ready';
+    wasReady = true;
+    setAway(false);
     stopHeartbeat();
     heartbeatTimer = setInterval(onHeartbeat, SOCKET_HEARTBEAT_MS);
     clearStabilityTimer();
@@ -503,6 +522,19 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   return { subscribe, reconnectForSession };
 }
 
+let isTabHubAway = false;
+const awayListeners = new Set<() => void>();
+
+/** True while the hub this tab was connected to does not answer. */
+export function isHubAway(): boolean {
+  return isTabHubAway;
+}
+
+export function subscribeHubAway(listener: () => void): () => void {
+  awayListeners.add(listener);
+  return () => awayListeners.delete(listener);
+}
+
 let sharedClient: RealtimeClient | null = null;
 /** Last user bound to the tab singleton; cleared when the socket fully tears down. */
 let boundAuthenticatedUserId: string | undefined;
@@ -529,6 +561,10 @@ export function getRealtimeClient(): RealtimeClient {
   sharedClient ??= createRealtimeClient({
     onAuthSessionRejected: () => {
       sharedClient = null;
+    },
+    onHubAwayChange: (isAway) => {
+      isTabHubAway = isAway;
+      for (const listener of awayListeners) listener();
     },
   });
   return sharedClient;

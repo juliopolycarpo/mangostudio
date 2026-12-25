@@ -34,7 +34,7 @@ import {
 import { useChatStream } from '@/features/chat/hooks/use-chat-stream';
 import { chatTodoKeys, setChatTodos } from '@/features/chat/hooks/use-chat-todos';
 import type { useChats } from '@/features/chat/hooks/use-chats';
-import { getComposerDraft, setComposerDraft } from '@/features/chat/lib/composer-draft-store';
+import { returnToComposer } from '@/features/chat/lib/composer-draft-store';
 import { forgetRefusedSend, keepRefusedSend } from '@/features/chat/lib/refused-sends';
 import { chatKeys, messageKeys, useRunningReplyId } from '@/features/chat/queries';
 import { generateChatTitleSuggestion } from '@/features/chat/services/chat-title';
@@ -144,12 +144,6 @@ interface UseTextGenerationOptions {
 }
 
 type RecoveryRequest = NonNullable<RespondStreamBody['recovery']>;
-
-/** Puts an unsent message back in the draft, in front of what was typed since. */
-function returnToComposer(chatId: string | null, prompt: string): void {
-  const typedSince = getComposerDraft(chatId);
-  setComposerDraft(chatId, typedSince.trim() ? `${prompt}\n\n${typedSince}` : prompt);
-}
 
 /**
  * One turn, however it was started.
@@ -489,6 +483,8 @@ export function useTextGeneration({
       // refusal and its sign-in command exist. A re-read would replace them with the server's
       // rows, which hold neither.
       let refusedBeforeStart = false;
+      // The stream ended without the hub ending the turn: it stopped, or the network did.
+      let connectionLost = false;
       let givenBack = false;
       // The composer cleared on submit and nothing was stored, so a reload would lose the text for
       // good. A review's prompt is a button label and a recovery's is ours, not the user's.
@@ -680,16 +676,22 @@ export function useTextGeneration({
           // A vendor turn record outlives `isGenerating`: it is the second
           // piece of evidence `isRunning` reads, so it has to be sealed here
           // too or the row stays `working` until the re-read below lands.
+          connectionLost = !stopRequestedRef.current;
           streamState = settleUnfinishedExternalTurn(
             streamState,
-            stopRequestedRef.current ? 'cancelled-by-user' : 'runtime-disconnected'
+            connectionLost ? 'runtime-disconnected' : 'cancelled-by-user'
           );
+          const parts = settleUnfinishedImageParts(
+            streamState.parts,
+            t.errors.imageGenerationInterrupted
+          );
+          // A hub that stops closes the stream like this, and the re-read below then fails too:
+          // without the note, the half reply would look finished until the hub is back.
           updateOptimisticMessage(activeChatId, streamState.currentAiMessageId, {
             isGenerating: false,
-            parts: settleUnfinishedImageParts(
-              streamState.parts,
-              t.errors.imageGenerationInterrupted
-            ),
+            parts: connectionLost
+              ? [...parts, { type: 'error', text: t.errors.connectionLost }]
+              : parts,
           });
         }
       } catch (error) {
@@ -721,6 +723,8 @@ export function useTextGeneration({
           });
         } else {
           console.error('[respond]', error);
+          // What `fetch` throws when nothing answers, and what its body throws when cut.
+          connectionLost = error instanceof TypeError;
           // Surfaced above the composer as well as in the transcript: the
           // transcript says what happened, the notice is where the way out is.
           const deprecated = deprecatedProviderRefusal(error);
@@ -733,7 +737,11 @@ export function useTextGeneration({
           const isRefusedSend = !recovery && !review && error instanceof ApiError;
           if (reasonText || isRefusedSend) refusedBeforeStart = true;
           const errorText =
-            reasonText ?? resolveApiErrorMessage(error, t.errors.textGenerationFailed);
+            reasonText ??
+            resolveApiErrorMessage(
+              error,
+              connectionLost ? t.errors.connectionLost : t.errors.textGenerationFailed
+            );
           const alreadyHasError = settledParts.some((part) => part.type === 'error');
           const nextParts: MessagePart[] = alreadyHasError
             ? settledParts
@@ -769,13 +777,22 @@ export function useTextGeneration({
         // Not for a refusal the hub made before it stored anything: a review reports one by
         // throwing, and the re-read the next chats signal would run replaces the refusal
         // card with rows that hold nothing of it.
-        const refusalIsOnlyCopy = refusedBeforeStart && !streamState.receivedServerUserMessageId;
+        // The hub names the stored question first, so a connection lost before that most likely
+        // took the message with it. The next read says so if the hub has it after all.
+        const wasNamed = streamState.receivedServerUserMessageId;
+        const isUnconfirmedSend = connectionLost && !wasNamed && !recovery && !review;
+        const refusalIsOnlyCopy = isUnconfirmedSend || (refusedBeforeStart && !wasNamed);
         if (refusalIsOnlyCopy) {
           queryClient.setQueryData<MessagesCache>(
             messageKeys.list(activeChatId),
             (transcript) =>
               transcript &&
-              keepRefusedSend(activeChatId, transcript, [optimisticUserMsgId, optimisticAiMsgId])
+              keepRefusedSend(
+                activeChatId,
+                transcript,
+                [optimisticUserMsgId, optimisticAiMsgId],
+                isUnconfirmedSend
+              )
           );
           giveMessageBack();
         }
@@ -788,13 +805,14 @@ export function useTextGeneration({
         // then reads as unfinished, and this page follows it like one it never
         // streamed, Stop included.
         if (
-          !refusalIsOnlyCopy &&
-          (recovery ||
-            !streamState.receivedServerUserMessageId ||
-            !streamState.receivedServerAiMessageId ||
-            interruptedRead ||
-            streamThrew ||
-            !sawDoneChunk)
+          isUnconfirmedSend ||
+          (!refusalIsOnlyCopy &&
+            (recovery ||
+              !streamState.receivedServerUserMessageId ||
+              !streamState.receivedServerAiMessageId ||
+              interruptedRead ||
+              streamThrew ||
+              !sawDoneChunk))
         ) {
           void queryClient.invalidateQueries({ queryKey: messageKeys.list(activeChatId) });
         }

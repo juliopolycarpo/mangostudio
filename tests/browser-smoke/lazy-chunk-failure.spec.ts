@@ -152,8 +152,8 @@ test('after a hub upgrade the page offers one Reload, and never reloads by itsel
   // One Reload for the page, in the notice, not one per failing surface.
   const reload = page.getByRole('button', { name: 'Reload page' });
   await expect(reload).toHaveCount(1);
-  await expect(page.getByTestId('stale-build-notice')).toContainText('MangoStudio was updated');
-  await expect(page.getByTestId('stale-build-notice')).toContainText('Your message draft is kept');
+  await expect(page.getByTestId('hub-notice')).toContainText('MangoStudio was updated');
+  await expect(page.getByTestId('hub-notice')).toContainText('Your message draft is kept');
 
   // Give a reload loop time to show itself: it would count a second document.
   await page.waitForTimeout(2_000);
@@ -208,7 +208,7 @@ test('after a hub upgrade a tab showing only markdown gets the notice and stops 
   await routeUpgradedShell(page, []);
   await openNewestChat(page, title);
 
-  await expect(page.getByTestId('stale-build-notice')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('hub-notice')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-markdown-fallback="failed"]').first()).toBeVisible();
   // Three rows share one failed attempt.
   expect(

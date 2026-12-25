@@ -458,7 +458,8 @@ down, so the next failure probes again, and so does the hub coming back (the rea
 socket's `subscribed` ack after a reconnect, or the browser's `online` event), which is how
 a tab that only shows messages and has no Retry to press still learns about the new build.
 When the build is `stale`, retries stop (the files are gone), the failing surfaces say so,
-and one page-level notice (`StaleBuildNotice`) carries the single Reload. Nothing ever
+and one page-level notice (`HubNotice`) carries the single Reload. The same notice says that the hub
+does not answer, for as long as it does not (see [realtime.md](realtime.md#degradation-and-recovery)). Nothing ever
 reloads by itself. Reloading keeps the composer draft (it is mirrored to `sessionStorage` on
 every change; other text fields, such as the commit message, are not kept), but it clears
 attachments that were not sent yet, and it stops a MangoStudio response that is streaming:

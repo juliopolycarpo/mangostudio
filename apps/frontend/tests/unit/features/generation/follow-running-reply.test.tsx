@@ -15,6 +15,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { chatFileCheckpointKeys } from '@/features/chat/hooks/use-chat-file-checkpoints';
 import { useChatHasTurns } from '@/features/chat/hooks/use-chat-has-turns';
 import { chatTodoKeys } from '@/features/chat/hooks/use-chat-todos';
+import { getComposerDraft, setComposerDraft } from '@/features/chat/lib/composer-draft-store';
 import { findInterruptedTurn } from '@/features/chat/lib/interrupted-turn';
 import { forgetRefusedSend } from '@/features/chat/lib/refused-sends';
 import { ApiError } from '@/lib/utils';
@@ -442,10 +443,99 @@ describe('a page that streams the reply itself', () => {
       'idle: msg-001 | msg-002 | msg-003 | the answer | refused prompt | refused by the hub'
     );
 
-    hub.stream = () => Promise.resolve();
+    hub.stream = (onChunk) => {
+      onChunk({ type: 'user_message_id', messageId: 'm-005', done: false });
+      return Promise.resolve();
+    };
     await act(async () => {
       await page.current.generation.handleRespond('next');
     });
+    await expectPage(page, 'idle: msg-001 | msg-002 | msg-003 | the answer');
+  });
+});
+
+describe('a page whose hub went away', () => {
+  const lost = en.errors.connectionLost;
+
+  beforeEach(() => {
+    spyOn(console, 'error').mockImplementation(() => undefined);
+    setComposerDraft(CHAT_ID, '');
+  });
+
+  async function send(page: Page, prompt: string): Promise<boolean> {
+    let sent!: boolean;
+    await act(async () => {
+      sent = await page.current.generation.handleRespond(prompt);
+    });
+    return sent;
+  }
+
+  const unanswered = [
+    ['nothing answers', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['the hub closes before it names the message', () => Promise.resolve()],
+  ] as const;
+
+  it.each(unanswered)('gives the message back when %s', async (_case, stream) => {
+    hub.stream = stream;
+    serve(2);
+    const page = renderPage();
+    await expectPage(page, 'idle: msg-001 | msg-002');
+    setComposerDraft(CHAT_ID, 'typed since');
+
+    // False is what makes the composer put the attachments back.
+    expect(await send(page, 'my question')).toBe(false);
+
+    expect(getComposerDraft(CHAT_ID)).toBe('my question\n\ntyped since');
+    await signalChats();
+    await waitFor(() =>
+      expect(page.current.messages.map((row) => row.text)).toContain('my question')
+    );
+    expect(page.current.messages.at(-1)?.parts?.at(-1)).toEqual({ type: 'error', text: lost });
+    expect(getComposerDraft(CHAT_ID)).toBe('my question\n\ntyped since');
+  });
+
+  it('takes the message out of the composer when the hub turns out to have it', async () => {
+    hub.stream = () => Promise.reject(new TypeError('network error'));
+    serve(2);
+    const page = renderPage();
+    await expectPage(page, 'idle: msg-001 | msg-002');
+    api.hold();
+    await send(page, 'msg-003');
+    expect(getComposerDraft(CHAT_ID)).toBe('msg-003');
+    setComposerDraft(CHAT_ID, 'msg-003\n\ntyped since');
+
+    startTurnElsewhere();
+    endTurnElsewhere();
+    api.release();
+    await signalChats();
+
+    await expectPage(page, 'idle: msg-001 | msg-002 | msg-003 | the answer');
+    expect(getComposerDraft(CHAT_ID)).toBe('typed since');
+  });
+
+  it('says at once that a reply was cut off, and shows the stored one when the hub is back', async () => {
+    // A hub that shuts down ends the response without an error and without `done`.
+    hub.stream = (onChunk) => {
+      startTurnElsewhere();
+      onChunk({ type: 'user_message_id', messageId: 'm-003', done: false });
+      onChunk({ type: 'assistant_message_id', messageId: 'm-004', done: false });
+      onChunk({ type: 'text', text: 'half a re', done: false });
+      return Promise.resolve();
+    };
+    serve(2);
+    const page = renderPage();
+    await expectPage(page, 'idle: msg-001 | msg-002');
+    api.hold();
+
+    expect(await send(page, 'msg-003')).toBe(true);
+
+    await expectPage(page, 'idle: msg-001 | msg-002 | msg-003 | half a re');
+    expect(page.current.messages.at(-1)?.parts?.at(-1)).toEqual({ type: 'error', text: lost });
+    expect(getComposerDraft(CHAT_ID)).toBe('');
+
+    endTurnElsewhere();
+    api.release();
+    await signalChats();
     await expectPage(page, 'idle: msg-001 | msg-002 | msg-003 | the answer');
   });
 });

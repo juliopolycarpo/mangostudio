@@ -17,7 +17,7 @@ import { ICON_LG } from '@/lib/icon-sizes';
 import { LazyChunkLoadError } from '@/lib/retryable-lazy';
 import { type StaleBuildMonitor, staleBuildMonitor } from '@/lib/stale-build';
 
-import { STALE_BUILD_RELOAD_ID } from './StaleBuildNotice';
+import { STALE_BUILD_RELOAD_ID } from './HubNotice';
 
 interface LazyChunkBoundaryProps {
   readonly children: ReactNode;

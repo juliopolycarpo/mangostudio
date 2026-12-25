@@ -675,6 +675,51 @@ describe('createRealtimeClient', () => {
     expect(FakeWebSocket.instances).toHaveLength(3);
   });
 
+  describe('a hub that stops answering', () => {
+    function watch(): { client: RealtimeClient; reports: boolean[] } {
+      const reports: boolean[] = [];
+      const client = createClient({ onHubAwayChange: (isAway) => reports.push(isAway) });
+      client.subscribe('chats', () => undefined);
+      return { client, reports };
+    }
+
+    it('is reported once a retry has failed, and again when it is back', async () => {
+      const { reports } = watch();
+      makeReady().drop(1006);
+      expect(reports).toEqual([]);
+
+      await advanceTimersByTimeAsync(500);
+      lastSocket().drop(1006);
+      await advanceTimersByTimeAsync(1_000);
+      lastSocket().drop(1006);
+      expect(reports).toEqual([true]);
+
+      await advanceTimersByTimeAsync(2_000);
+      makeReady();
+      expect(reports).toEqual([true, false]);
+    });
+
+    it('is not reported to a page whose socket never opened', async () => {
+      const { reports } = watch();
+      lastSocket().drop(1006);
+      await advanceTimersByTimeAsync(500);
+      lastSocket().drop(1006);
+
+      expect(reports).toEqual([]);
+    });
+
+    it('is no longer reported once the session is rejected', async () => {
+      const { reports } = watch();
+      makeReady().drop(1006);
+      await advanceTimersByTimeAsync(500);
+      lastSocket().drop(1006);
+      await advanceTimersByTimeAsync(1_000);
+      lastSocket().drop(REALTIME_CLOSE_CODES.UNAUTHORIZED);
+
+      expect(reports).toEqual([true, false]);
+    });
+  });
+
   it('starts at the delay ceiling for a 4429 close', async () => {
     const client = createClient();
     client.subscribe('settings', () => undefined);

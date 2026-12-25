@@ -250,6 +250,12 @@ receber `ready`. Depois de assinar tópicos adicionais, atualize de novo após
 `subscribed`. Reconexões devem usar backoff limitado e parar em `4401`, a menos que o
 navegador tenha uma sessão nova.
 
+Quando um cliente que estava conectado falha na primeira nova tentativa, a página avisa que o hub
+não responde (`HubNotice`), até o socket ficar pronto de novo. Um cliente que nunca conectou não avisa
+nada: atrás de um proxy sem WebSockets a página continua funcionando. Uma mensagem de chat sem
+resposta volta para o composer, e uma resposta interrompida diz isso; a leitura depois de
+`subscribed` traz a versão guardada, ou tira a mensagem do composer quando o hub já a tinha.
+
 Uma limitação conhecida: depois de o notebook acordar, um socket parado em um
 backoff de 30 s não é encurtado por `online` nem por `visibilitychange`. O
 `refetchOnReconnect` do TanStack Query já cobre a atualização nessa janela,
