@@ -40,6 +40,8 @@ O DeepSeek suporta modos de thinking pelos modelos `deepseek-reasoner` e `deepse
 
 A API do DeepSeek suporta apenas dois níveis de esforço. `low`, `medium` e `high` são todos mapeados para `high`.
 
+O DeepSeek [pensa por padrão](https://api-docs.deepseek.com/guides/thinking_mode). Com o thinking desligado, uma requisição ao `deepseek-flash` ou a um modelo V4 leva `thinking: { type: 'disabled' }`.
+
 ### System Prompt
 
 Quando thinking está habilitado, uma instrução de idioma é anexada ao prompt de sistema:

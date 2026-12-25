@@ -61,11 +61,24 @@ export function toErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-/** Thinking fields of a DeepSeek request; none when thinking is off. */
+/** Models that take the thinking switch. The older names each have one fixed mode. */
+const SWITCHABLE_THINKING_MODELS = /^deepseek-(?:flash|v4)/;
+
+/**
+ * Thinking fields of a DeepSeek request. These models think unless a request
+ * says not to, so they are told when thinking is off:
+ * https://api-docs.deepseek.com/guides/thinking_mode
+ *
+ * // Usage: buildDeepSeekThinkingParams('deepseek-v4-pro', req.generationConfig)
+ */
 export function buildDeepSeekThinkingParams(
+  modelId: string,
   config: GenerationConfig | undefined
 ): Record<string, unknown> {
-  if (!config?.thinkingEnabled) return {};
+  if (!config) return {};
+  if (!config.thinkingEnabled) {
+    return SWITCHABLE_THINKING_MODELS.test(modelId) ? { thinking: { type: 'disabled' } } : {};
+  }
   return {
     thinking: { type: 'enabled' },
     ...(config.reasoningEffort

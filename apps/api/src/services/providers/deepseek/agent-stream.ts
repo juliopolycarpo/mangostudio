@@ -15,7 +15,7 @@ export function streamDeepSeekAgentTurn(
     client,
     req,
     attachments: DEEPSEEK_ATTACHMENTS,
-    extraBody: buildDeepSeekThinkingParams(req.generationConfig),
+    extraBody: buildDeepSeekThinkingParams(req.modelName, req.generationConfig),
     fallbackErrorMessage: 'DeepSeek request failed',
   });
 }
