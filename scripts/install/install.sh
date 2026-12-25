@@ -4,7 +4,7 @@
 # https://github.com/juliopolycarpo/mangostudio/releases/latest/download/install.sh.
 # The hub binary also embeds this file verbatim (see
 # apps/api/src/modules/updates/infrastructure/embedded-installers.ts) and runs
-# it locally for `--use`, `--prune`, and `--uninstall`.
+# it locally for an upgrade, `--use`, `--prune`, and `--uninstall`.
 #
 # This script is the only thing that writes the install layout under
 # MANGOSTUDIO_INSTALL_DIR. Forward-compatibility rule: an older binary's
@@ -41,7 +41,7 @@ Flags:
   --local <archive>  Install from a local archive (.tar.gz release archive or .tgz npm tarball)
   --use <version>    Point at an already installed version without downloading
   --rollback         Point at the version that was current before the last switch
-  --prune            Remove installed versions other than current and previous
+  --prune            Remove installed versions other than current, previous and running ones
   --uninstall        Remove the installed versions, the installer's own files and the linked
                      binary; the install root goes only if nothing else is in it
   --help             Show this help message
@@ -596,6 +596,62 @@ is_prune_pending() {
     | grep -Fx -- "${1##*/}" >/dev/null
 }
 
+# The executables that run from the install root, one path per line, resolved to
+# their real location. Fails on a host that cannot tell. A replaced file keeps its
+# path, with " (deleted)" after it on Linux.
+running_install_executables() {
+  local listed
+  if [ -d /proc/self ] && [ -L /proc/self/exe ]; then
+    # Processes of other users, and ones that end meanwhile, make ls exit non-zero.
+    listed="$(ls -l /proc/[0-9]*/exe 2>/dev/null)" || true
+    printf '%s\n' "$listed" | sed -n 's/^.* -> //p'
+    return 0
+  fi
+  lsof_install_executables
+}
+
+# The same for macOS, which has no /proc and always has lsof.
+lsof_install_executables() {
+  local listed
+  have_command lsof || return 1
+  # Exits 1 when nothing matches.
+  listed="$(lsof -a -c mangostudio -d txt -Fn 2>/dev/null)" || true
+  printf '%s\n' "$listed" | sed -n 's/^n//p'
+}
+
+# Whether <dir> is under one of the executables in <running>. The hub starts its
+# runtime from its own directory, also long after an upgrade moved `current` on,
+# so a running version is never removed.
+is_running_version() {
+  local dir="$1" running="$2" physical
+  physical="$(cd "$dir" 2>/dev/null && pwd -P)" || return 1
+  case "
+${running}" in
+    *"
+${physical}/"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Whether <version> is what the install points at now or rolls back to.
+is_current_or_previous() {
+  local root="$1" version="$2" current
+  current="$(resolve_current_version_or_legacy "$root")" || current=''
+  [ "$version" = "$current" ] \
+    || [ "$version" = "$(rollback_version "${root}/install-origin.json" "$current")" ]
+}
+
+# Whether the process that made a scratch directory still runs. Its id is the last
+# part of the name: .install-<version>.<pid>, .staging-<version>-<pid>. A copy
+# install.ps1 set aside ends in a guid instead and has no owner to wait for.
+is_scratch_in_use() {
+  local owner="${1##*[-.]}"
+  case "$owner" in
+    '' | 0 | *[!0-9]*) return 1 ;;
+  esac
+  kill -0 "$owner" 2>/dev/null
+}
+
 resolve_current_version_or_legacy() {
   local root="$1" version
   if version="$(current_version "$root")" && [ -n "$version" ]; then
@@ -994,12 +1050,12 @@ finish_install() {
 
   # The smoke check ran on the scratch copy, so the lock is held only for the
   # swap itself: no launcher or second installer can move a tree in between
-  # the rm and the mv.
+  # the rm and the mv. It is kept until the record names the version, because
+  # the prune of another upgrade would remove one that nothing points at yet.
   acquire_version_lock "$INSTALL_ROOT" "$version" || exit 1
   rm -rf "$install_dir"
   mv "$tmp_install" "$install_dir"
   INSTALL_SCRATCH=''
-  release_version_lock
 
   local old_version=''
   old_version="$(resolve_current_version_or_legacy "$INSTALL_ROOT")" || old_version=''
@@ -1007,9 +1063,11 @@ finish_install() {
   swap_current "$INSTALL_ROOT" "$version"
   link_binary "$BIN_DIR" "${INSTALL_ROOT}/current/mangostudio"
   record_origin "$INSTALL_ROOT" "$ORIGIN_KIND" "$version" "$old_version" "$source_kind" "$source_sha"
+  release_version_lock
 
   log "Installed MangoStudio ${version} to ${install_dir}"
   log "Linked ${BIN_DIR}/mangostudio"
+  if [ "$ORIGIN_KIND" = 'upgrade' ]; then prune_after_upgrade; fi
   print_path_hint "$BIN_DIR"
   print_next_steps
 }
@@ -1129,27 +1187,57 @@ do_rollback() {
   do_use "$previous"
 }
 
-do_prune() {
-  local current=''
-  current="$(resolve_current_version_or_legacy "$INSTALL_ROOT")" || current=''
-  [ -n "$current" ] || fail 'no current version recorded; nothing to prune against'
+# The last step of an upgrade the hub runs. The new version is in place by now, so
+# nothing that goes wrong here may fail the upgrade, and no other installer's lock
+# is worth more than a few seconds of it: what stays is removed next time.
+prune_after_upgrade() {
+  local status=0
+  INSTALL_LOCK_TIMEOUT_MS=5000
+  # Not `(do_prune) || ...`: that would turn errexit off inside the prune too.
+  set +e
+  (
+    set -e
+    do_prune
+  )
+  status=$?
+  set -e
+  if [ "$status" -ne 0 ]; then
+    log 'Old versions were not all removed; the next upgrade tries again.'
+  fi
+}
 
-  local previous
-  previous="$(rollback_version "${INSTALL_ROOT}/install-origin.json" "$current")"
+do_prune() {
+  resolve_current_version_or_legacy "$INSTALL_ROOT" >/dev/null \
+    || fail 'no current version recorded; nothing to prune against'
+
+  local running='' can_tell_running=1
+  running="$(running_install_executables)" || can_tell_running=0
 
   local -a remaining=()
   local dir name
   for dir in "$INSTALL_ROOT"/*; do
     is_installed_version "$dir" || is_prune_pending "$dir" || continue
     name="$(basename "$dir")"
-    [ "$name" = "$current" ] && continue
-    [ -n "$previous" ] && [ "$name" = "$previous" ] && continue
+    if is_current_or_previous "$INSTALL_ROOT" "$name"; then continue; fi
+    if [ "$can_tell_running" = 0 ]; then
+      log "Kept ${name} (cannot tell whether it is running without lsof)"
+      continue
+    fi
+    if is_running_version "$dir" "$running"; then
+      log "Kept ${name}, which is still running"
+      continue
+    fi
 
     # A launcher installing this version holds its lock while it moves a tree
     # in; a prune that outwaits it leaves the version for the next run.
     if ! acquire_version_lock "$INSTALL_ROOT" "$name"; then
       log "Could not remove ${name} (another installer holds its lock; run again once it finishes)"
       remaining+=("$name")
+      continue
+    fi
+    # The installer that held the lock may have made this version the current one.
+    if is_current_or_previous "$INSTALL_ROOT" "$name"; then
+      release_version_lock
       continue
     fi
     if rm -rf "$dir" 2>/dev/null; then
@@ -1165,12 +1253,14 @@ do_prune() {
   # Leftover scratch directories from an install/upgrade that failed before
   # the swap (extract_archive) or was interrupted mid-flight. They never
   # match the version glob above, so a plain prune leaves them to accumulate
-  # forever; sweep them explicitly.
+  # forever; sweep them explicitly. The one of a live process is not left over:
+  # an upgrade runs this script from its own.
   for dir in "$INSTALL_ROOT"/.install-[0-9]*.[0-9]*.[0-9]*/ \
     "$INSTALL_ROOT"/.staging-[0-9]*.[0-9]*.[0-9]*/ \
     "$INSTALL_ROOT"/.rollback-[0-9]*.[0-9]*.[0-9]*/; do
     [ -d "$dir" ] || continue
     name="$(basename "$dir")"
+    if is_scratch_in_use "$name"; then continue; fi
     if rm -rf "$dir" 2>/dev/null; then
       log "Removed ${name}"
     else

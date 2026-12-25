@@ -1,13 +1,13 @@
 /**
- * Retries a prune `install.ps1 -Prune` could not finish last time.
- * `install-origin.json` carries `prunePending` forward across installs (see
- * `InstallOriginRecord`) for exactly one reason today: the script cannot delete
- * a version directory that is still the running exe, and records it to retry
- * once the process holding it has moved on. POSIX prunes never leave one behind
- * — the old binary is unlinked, not locked — so this only ever fires on
- * Windows. Called once, fire-and-forget, right after `serve` starts listening: a leftover
- * version directory is worth cleaning up, never worth delaying startup for,
- * so the caller never awaits this and every failure only logs.
+ * Retries a prune `install.ps1` could not finish at the end of an upgrade, or
+ * with `-Prune`. `install-origin.json` carries `prunePending` forward across
+ * installs (see `InstallOriginRecord`) so that a version directory it kept,
+ * because a program still ran from it, goes once that process has moved on.
+ * `install.sh` also keeps a running version, but leaves it to the next upgrade,
+ * so this only ever fires on Windows. Called once, fire-and-forget, right after
+ * `serve` starts listening: a leftover version directory is worth cleaning up,
+ * never worth delaying startup for, so the caller never awaits this and every
+ * failure only logs.
  */
 
 import { mkdir, rm } from 'node:fs/promises';

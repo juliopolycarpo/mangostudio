@@ -589,7 +589,7 @@ functional qualification too; HTTP success alone is insufficient.
 
 The hub binary also embeds the same bytes
 (`apps/api/src/modules/updates/infrastructure/embedded-installers.ts`) and runs
-them locally for `--use`, `--prune`, and `--uninstall`.
+them locally for an upgrade, `--use`, `--prune`, and `--uninstall`.
 
 `MANGOSTUDIO_INSTALL_DIR` may name a directory other programs use, so `--uninstall`
 removes entries by name instead of the whole root: version directories that contain
@@ -598,7 +598,8 @@ the scripts, the hub and the Cargo launcher. The root goes only when nothing els
 left in it, and a root without an install is not touched. `install.ps1` also keeps the
 user PATH entry of a bin directory that still has other files in it. A new kind of
 entry in the root has to be added to `do_uninstall` and `Invoke-Uninstall`.
-`--prune` follows the same rule for version directories. A failed prune can leave one
+`--prune`, which an upgrade also runs at its end, follows the same rule for version
+directories. A failed prune can leave one
 without its hub binary, so both actions also remove the directories the record lists
 under `prunePending`.
 
