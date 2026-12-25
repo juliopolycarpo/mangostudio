@@ -46,6 +46,35 @@ function savedUpdates(): number {
 }
 
 describe('Direct URL card', () => {
+  it('prints serve before the service, called from the folder of the download', async () => {
+    scenario.respondWithJson('GET', '/api/environments/lan-box/runtime', {
+      body: {
+        health: null,
+        readAt: null,
+        stale: true,
+        actions: [],
+        slotBytes: null,
+        manualCommands: [
+          {
+            platformId: 'linux-x64',
+            download: 'curl …',
+            install: './mangostudio-runtime install',
+            setup: './mangostudio-runtime setup --slot remote --profile full --yes',
+            serviceInstall: './mangostudio-runtime service install --mode serve',
+          },
+        ],
+      },
+    });
+    render(<EnvironmentEntitiesOverview />);
+    const panel = await screen.findByTestId('direct-url-panel');
+    await within(panel).findByText(labels.serviceHint);
+
+    expect([...panel.querySelectorAll('code')].map((command) => command.textContent)).toEqual([
+      './mangostudio-runtime serve --listen 192.168.1.10:8787',
+      './mangostudio-runtime service install --mode serve',
+    ]);
+  });
+
   it('asks for the scheme at the address field instead of sending the address', async () => {
     const user = userEvent.setup();
     render(<EnvironmentEntitiesOverview />);

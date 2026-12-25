@@ -6,7 +6,7 @@
 
 import { beforeEach, describe, expect, it } from 'bun:test';
 
-import type { Environment } from '@mangostudio/shared/environments';
+import type { Environment, RuntimeManualCommands } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 
@@ -37,6 +37,23 @@ const PAIRED: Environment = {
   status: { state: 'disconnected' },
 };
 
+function manualCommands(platformId: 'linux-x64' | 'windows-x64'): RuntimeManualCommands {
+  const runtime =
+    platformId === 'windows-x64' ? '.\\mangostudio-runtime.exe' : './mangostudio-runtime';
+  return {
+    platformId,
+    download: 'curl …',
+    install: `${runtime} install`,
+    setup: `${runtime} setup --slot remote --profile full --yes`,
+    serviceInstall: `${runtime} service install --mode connect`,
+  };
+}
+
+/** Every command the pairing panel prints, top to bottom. */
+async function printedCommands(): Promise<(string | null)[]> {
+  return [...(await panel()).querySelectorAll('code')].map((command) => command.textContent);
+}
+
 function panel(): Promise<HTMLElement> {
   return screen.findByTestId('runtime-pairing-panel');
 }
@@ -54,10 +71,7 @@ beforeEach(() => {
         stale: true,
         slotBytes: null,
         actions: [],
-        manualCommands: {
-          install: 'curl …',
-          setup: 'mangostudio-runtime setup --slot remote --profile full --yes',
-        },
+        manualCommands: [manualCommands('linux-x64'), manualCommands('windows-x64')],
       },
     })
     .respondWithJson('GET', '/api/environments/workshop/pairing', {
@@ -90,22 +104,63 @@ describe('RuntimePairingPanel', () => {
     await user.click(within(await panel()).getByRole('button', { name: labels.issue }));
 
     const [posix, powershell] = await within(await panel()).findAllByText(
-      /mangostudio-runtime connect/
+      /mangostudio-runtime(\.exe)? connect/
     );
-    expect(posix?.textContent).toContain(`printf %s '${TOKEN}'`);
+    // By path: the download is in the current folder, and no shell looks there.
+    expect(posix?.textContent).toContain(`printf %s '${TOKEN}' | ./mangostudio-runtime connect`);
     expect(posix?.textContent).toContain(`--hub ${ENDPOINT}`);
     expect(posix?.textContent).toContain('--token -');
     // `printf` and single quotes are neither `cmd.exe` nor PowerShell, so a
     // Windows operator following the POSIX line gets a parse error rather than
     // a paired machine. The environment variable is the documented second way
     // in, and it keeps the secret out of argv the same way.
-    expect(powershell?.textContent).toContain(`$env:MANGOSTUDIO_RUNTIME_TOKEN='${TOKEN}'`);
+    expect(powershell?.textContent).toContain(
+      `$env:MANGOSTUDIO_RUNTIME_TOKEN='${TOKEN}'; .\\mangostudio-runtime.exe connect`
+    );
     expect(powershell?.textContent).toContain(`--hub ${ENDPOINT}`);
     // `--token <secret>` would put the credential in a command line every
     // process on that machine can read.
     for (const line of [posix, powershell]) {
       expect(line?.textContent).not.toContain(`--token ${TOKEN}`);
     }
+  });
+
+  // The runtime was downloaded to the current folder, which no shell searches,
+  // and the service refuses until `connect` has stored the address and token.
+  it('prints commands that run in order from the folder of the download', async () => {
+    const user = userEvent.setup();
+    render(<EnvironmentEntitiesOverview />);
+    await user.click(within(await panel()).getByRole('button', { name: labels.issue }));
+    await within(await panel()).findByText(labels.serviceHint);
+
+    expect(await printedCommands()).toEqual([
+      `printf %s '${TOKEN}' | ./mangostudio-runtime connect --hub ${ENDPOINT} --token -`,
+      `$env:MANGOSTUDIO_RUNTIME_TOKEN='${TOKEN}'; .\\mangostudio-runtime.exe connect --hub ${ENDPOINT}`,
+      './mangostudio-runtime service install --mode connect',
+      '.\\mangostudio-runtime.exe service install --mode connect',
+    ]);
+  });
+
+  it('prints only the PowerShell commands for a machine that reported Windows', async () => {
+    scenario.respondWithJson('GET', '/api/environments/workshop/runtime', {
+      body: {
+        health: null,
+        readAt: null,
+        stale: true,
+        slotBytes: null,
+        actions: [],
+        manualCommands: [manualCommands('windows-x64')],
+      },
+    });
+    const user = userEvent.setup();
+    render(<EnvironmentEntitiesOverview />);
+    await user.click(within(await panel()).getByRole('button', { name: labels.issue }));
+    await within(await panel()).findByText(labels.serviceHint);
+
+    expect(await printedCommands()).toEqual([
+      `$env:MANGOSTUDIO_RUNTIME_TOKEN='${TOKEN}'; .\\mangostudio-runtime.exe connect --hub ${ENDPOINT}`,
+      '.\\mangostudio-runtime.exe service install --mode connect',
+    ]);
   });
 
   it('warns when the hub has not been told its own public address', async () => {
@@ -118,7 +173,9 @@ describe('RuntimePairingPanel', () => {
     expect(within(await panel()).getByText(labels.endpointUnset)).toBeInTheDocument();
 
     await user.click(within(await panel()).getByRole('button', { name: labels.issue }));
-    const commands = await within(await panel()).findAllByText(/mangostudio-runtime connect/);
+    const commands = await within(await panel()).findAllByText(
+      /mangostudio-runtime(\.exe)? connect/
+    );
     // A placeholder, not a guess: the request's own Host header is spoofable.
     for (const command of commands) {
       // With the scheme already there, since runtimes of older releases refuse `http://`.

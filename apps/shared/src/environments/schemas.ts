@@ -10,7 +10,11 @@ import { ProfileIdSchema } from '../profiles';
 import { RuntimeErrorCodeSchema } from '../runtime-contract/errors';
 import { RuntimeDiscoverResultSchema } from '../runtime-contract/implementation';
 import { RuntimeCapabilityManifestSchema } from '../runtime-contract/manifest';
-import { RuntimeCapabilityAllowSchema, RuntimeHealthReportSchema } from '../runtime-home/schemas';
+import {
+  RuntimeCapabilityAllowSchema,
+  RuntimeHealthPlatformIdSchema,
+  RuntimeHealthReportSchema,
+} from '../runtime-home/schemas';
 import { ReadonlyArraySchema } from '../schema-helpers';
 import { RuntimeIdSchema, VersionManagerIdSchema } from './choices';
 import { CONTAINER_MAX_MOUNTS, CONTAINER_RUN_AS_PATTERN } from './constants';
@@ -1187,24 +1191,22 @@ export const RuntimeStagedAssetSchema = Type.Object(
 export type RuntimeStagedAsset = Static<typeof RuntimeStagedAssetSchema>;
 
 /**
- * Copyable commands for a machine the hub cannot reach (dial-in WS, Direct URL).
- *
- * `platformId` names the release build these commands are for. It is not
- * decoration: the hub only knows a peer's platform once it has connected, and a
- * machine that has never paired is exactly when this block is read — so the
- * card has to say which build it just handed you rather than defaulting
- * silently to Linux.
+ * Copyable commands for a machine the hub cannot reach (dial-in WS, Direct URL),
+ * for one release build. They run in the order of the fields, all from the
+ * folder `download` saves the runtime in.
  */
 export const RuntimeManualCommandsSchema = Type.Object(
   {
-    platformId: Type.String({ minLength: 1, maxLength: 64 }),
-    /** True when `platformId` is a fallback guess rather than a peer-reported platform. */
-    platformAssumed: Type.Boolean(),
-    install: Type.Optional(Type.String({ maxLength: 4_096 })),
+    platformId: RuntimeHealthPlatformIdSchema,
+    /** Fetches the runtime; on POSIX it also checks the checksum and makes it executable. */
+    download: Type.String({ minLength: 1, maxLength: 4_096 }),
     /** Checksum check against the release `SHA256SUMS`; separate line where one command cannot chain. */
     verify: Type.Optional(Type.String({ maxLength: 4_096 })),
-    setup: Type.Optional(Type.String({ maxLength: 4_096 })),
-    serviceInstall: Type.Optional(Type.String({ maxLength: 4_096 })),
+    /** Copies the download into the slot, which `serviceInstall` refuses to do without. */
+    install: Type.String({ minLength: 1, maxLength: 4_096 }),
+    setup: Type.String({ minLength: 1, maxLength: 4_096 }),
+    /** Runs only after `connect` or `serve` has run once and stored its address and token. */
+    serviceInstall: Type.String({ minLength: 1, maxLength: 4_096 }),
   },
   { additionalProperties: Type.Never() }
 );
@@ -1273,7 +1275,12 @@ export const RuntimeLifecycleViewSchema = Type.Object({
   stale: Type.Boolean(),
   slotBytes: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
   actions: ReadonlyArraySchema(RuntimeLifecycleActionSchema),
-  manualCommands: Type.Optional(RuntimeManualCommandsSchema),
+  /**
+   * One entry for the platform the machine reported. A machine that never
+   * connected has not named one, so there is an entry for every published build
+   * and the reader picks.
+   */
+  manualCommands: Type.Optional(ReadonlyArraySchema(RuntimeManualCommandsSchema, { minItems: 1 })),
   /** Present for a machine the hub places runtimes on (SSH and WSL). */
   runtimeRemoval: Type.Optional(RuntimeRemovalSchema),
   /**

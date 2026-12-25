@@ -14,8 +14,12 @@ import type {
   RuntimeRemoval,
   RuntimeStagedAsset,
 } from '@mangostudio/shared/environments';
+import { DOWNLOADED_RUNTIME_COMMAND } from '@mangostudio/shared/environments/values';
 import type { RuntimeDiscoverResult } from '@mangostudio/shared/runtime-contract';
-import type { RuntimeHealthReport } from '@mangostudio/shared/runtime-home';
+import type {
+  RuntimeHealthPlatformId,
+  RuntimeHealthReport,
+} from '@mangostudio/shared/runtime-home';
 
 import { getVersion, isDevelopmentVersion } from '../../../lib/config';
 import { runtimeAssetName } from './runtime-release-resolution';
@@ -297,33 +301,52 @@ function joinWin32(dir: string, name: string): string {
   return dir.endsWith('\\') ? `${dir}${name}` : `${dir}\\${name}`;
 }
 
-/** Fallback when no peer has ever reported a platform. Always marked as assumed. */
-const ASSUMED_PLATFORM_HINT = 'linux-x64';
+/** Every build a release publishes, the likeliest for a paired machine first. */
+const PUBLISHED_PLATFORM_IDS: readonly RuntimeHealthPlatformId[] = [
+  'linux-x64',
+  'linux-arm64',
+  'linux-x64-musl',
+  'linux-arm64-musl',
+  'darwin-arm64',
+  'darwin-x64',
+  'windows-x64',
+  'windows-arm64',
+];
 
 function manualCommandsFor(
   transportKind: EnvironmentTransportKind,
   platformHint?: string
-): RuntimeManualCommands | undefined {
+): readonly RuntimeManualCommands[] | undefined {
   if (transportKind !== 'websocket' && transportKind !== 'http') return undefined;
 
-  const reported = platformHint !== undefined && platformHint.length > 0;
-  const hint = reported ? platformHint : ASSUMED_PLATFORM_HINT;
-  const platformId = releasePlatformIdFromHint(hint);
+  const reported = platformHint ? releasePlatformIdFromHint(platformHint) : undefined;
+  const known = PUBLISHED_PLATFORM_IDS.filter((platformId) => platformId === reported);
+  const mode = transportKind === 'http' ? 'serve' : 'connect';
+  return (known.length > 0 ? known : PUBLISHED_PLATFORM_IDS).map((platformId) =>
+    manualCommandsForBuild(platformId, mode)
+  );
+}
+
+function manualCommandsForBuild(
+  platformId: RuntimeHealthPlatformId,
+  mode: 'connect' | 'serve'
+): RuntimeManualCommands {
   const isWindows = platformId.startsWith('windows-');
   const localName = isWindows ? 'mangostudio-runtime.exe' : 'mangostudio-runtime';
-  const identity = { platformId, platformAssumed: !reported } as const;
+  // By path: neither the download nor the install puts the runtime on `PATH`.
+  const runtime = isWindows ? DOWNLOADED_RUNTIME_COMMAND.windows : DOWNLOADED_RUNTIME_COMMAND.posix;
+  const commands = {
+    platformId,
+    install: `${runtime} install`,
+    setup: `${runtime} setup --slot remote --profile full --yes`,
+    serviceInstall: `${runtime} service install --mode ${mode}`,
+  };
 
   const version = getVersion();
   if (isDevelopmentVersion(version)) {
     return {
-      ...identity,
-      install: '# Build and place mangostudio-runtime on that machine from this checkout.',
-      setup: 'mangostudio-runtime setup --slot remote --profile full --yes',
-      serviceInstall: isWindows
-        ? undefined
-        : transportKind === 'http'
-          ? 'mangostudio-runtime service install --mode serve'
-          : 'mangostudio-runtime service install --mode connect',
+      ...commands,
+      download: `# Build mangostudio-runtime from this checkout and put ${localName} in the current folder on that machine.`,
     };
   }
 
@@ -335,30 +358,25 @@ function manualCommandsFor(
   // release checksum is the one shape this must not ship. Posix chains the three
   // steps; PowerShell cannot chain the same way, so Windows gets a second line
   // rather than a silently weaker command.
-  const install = isWindows
-    ? `curl.exe -fsSL "${url}" -o ${localName}`
-    : [
-        `curl -fsSL "${url}" -o ${localName}`,
-        `curl -fsSL "${sumsUrl}" | awk '$2=="${asset}"{print $1"  ${localName}"}' | sha256sum -c -`,
-        `chmod +x ${localName}`,
-      ].join(' && ');
-  const verify = isWindows
-    ? `curl.exe -fsSL "${sumsUrl}" -o SHA256SUMS; ` +
-      `$want = (Select-String -Path SHA256SUMS -Pattern ' ${asset}$').Line.Split(' ')[0]; ` +
-      `if ((Get-FileHash .\\${localName} -Algorithm SHA256).Hash -ne $want) { throw 'checksum mismatch' }`
-    : undefined;
+  if (isWindows) {
+    return {
+      ...commands,
+      download: `curl.exe -fsSL "${url}" -o ${localName}`,
+      verify:
+        `curl.exe -fsSL "${sumsUrl}" -o SHA256SUMS; ` +
+        `$want = (Select-String -Path SHA256SUMS -Pattern ' ${asset}$').Line.Split(' ')[0]; ` +
+        `if ((Get-FileHash .\\${localName} -Algorithm SHA256).Hash -ne $want) { throw 'checksum mismatch' }`,
+    };
+  }
 
+  // macOS has no `sha256sum` before 15; `shasum` ships with every version.
+  const checksum = platformId.startsWith('darwin-') ? 'shasum -a 256 -c -' : 'sha256sum -c -';
   return {
-    ...identity,
-    install,
-    ...(verify ? { verify } : {}),
-    setup: isWindows
-      ? `.\\${localName} setup --slot remote --profile full --yes`
-      : `./${localName} setup --slot remote --profile full --yes`,
-    serviceInstall: isWindows
-      ? undefined
-      : transportKind === 'http'
-        ? `./${localName} service install --mode serve`
-        : `./${localName} service install --mode connect`,
+    ...commands,
+    download: [
+      `curl -fsSL "${url}" -o ${localName}`,
+      `curl -fsSL "${sumsUrl}" | awk '$2=="${asset}"{print $1"  ${localName}"}' | ${checksum}`,
+      `chmod +x ${localName}`,
+    ].join(' && '),
   };
 }

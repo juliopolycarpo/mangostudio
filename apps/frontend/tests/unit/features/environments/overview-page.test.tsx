@@ -533,8 +533,8 @@ describe('OverviewPage', () => {
       .respondWithJson('GET', '/api/environments', { body: [readonlyLocal, ENVIRONMENTS[1]] })
       .respondWithJson('GET', '/api/environments/local/runtime', {
         body: {
-          health: null,
-          readAt: null,
+          health: { binaryPath: '/opt/mango studio/mangostudio-runtime', profile: 'readonly' },
+          readAt: 1,
           stale: false,
           slotBytes: null,
           actions: [],
@@ -571,8 +571,11 @@ describe('OverviewPage', () => {
     expect(
       within(permissions).getByText(en.environments.entities.permissions.capabilities.shell)
     ).toBeInTheDocument();
+    // By the path the runtime reports: the bare name is on no `PATH` over there.
     expect(
-      within(permissions).getByText('mangostudio-runtime setup --slot host')
+      await within(permissions).findByText(
+        "'/opt/mango studio/mangostudio-runtime' setup --slot host"
+      )
     ).toBeInTheDocument();
     // Shell is one of the denied capabilities, so nothing here can run a command.
     expect(

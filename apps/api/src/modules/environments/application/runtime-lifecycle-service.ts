@@ -562,10 +562,12 @@ export function createRuntimeLifecycleService(
       const transportKind =
         environmentId === LOCAL_ENVIRONMENT_ID ? 'in-process' : (record?.transportKind ?? 'stdio');
 
+      // `platformId` first: it alone tells musl from glibc.
       const platformHint =
-        cached?.health.platform && cached.health.arch
+        cached?.health.platformId ??
+        (cached?.health.platform && cached.health.arch
           ? `${cached.health.platform}-${cached.health.arch}`
-          : undefined;
+          : undefined);
 
       const slotBytes =
         options?.includeSlotBytes && record

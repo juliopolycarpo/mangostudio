@@ -17,6 +17,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { MicroLabel } from '@/components/ui/MicroLabel';
+import { Select } from '@/components/ui/Select';
 import { environmentsMessages } from '@/features/environments/environments-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
@@ -124,7 +125,8 @@ export function RuntimeLifecyclePanel({ environment }: RuntimeLifecyclePanelProp
     <EntityPanel
       testId="runtime-lifecycle-panel"
       title={labels.title}
-      meta={data.stale ? <Badge variant="warning">{labels.stale}</Badge> : null}
+      // A machine that never answered has no reading that could be out of date.
+      meta={data.stale && data.health ? <Badge variant="warning">{labels.stale}</Badge> : null}
     >
       <HealthSummary view={data} />
 
@@ -378,25 +380,38 @@ function StagedRuntime({ view }: { view: RuntimeLifecycleView }) {
 function ManualCommands({ view }: { view: RuntimeLifecycleView }) {
   const { t } = useI18n(environmentsMessages);
   const labels = t.environments.entities.runtime.manual;
-  const commands = view.manualCommands;
+  const builds = view.manualCommands ?? [];
+  const [chosenPlatform, setChosenPlatform] = useState<string | null>(null);
+  const commands = builds.find((build) => build.platformId === chosenPlatform) ?? builds[0];
   if (!commands) return null;
 
   return (
     <div className="space-y-2">
       {/* Which build these commands fetch. A machine that has never paired is
-          exactly when this block is read, and that is also when the hub has to
-          guess — so the guess says so instead of quietly handing out Linux. */}
+          exactly when this block is read, and the hub cannot know then what it
+          runs — so it asks instead of quietly handing out Linux. */}
       <p className="text-xs text-fg-muted" data-testid="manual-platform">
-        {formatMessage(commands.platformAssumed ? labels.platformAssumed : labels.platform, {
-          platform: commands.platformId,
-        })}
+        {builds.length > 1
+          ? labels.platformUnknown
+          : formatMessage(labels.platform, { platform: labels.platforms[commands.platformId] })}
       </p>
-      {commands.install ? <CopyLine label={labels.install} value={commands.install} /> : null}
-      {commands.verify ? <CopyLine label={labels.verify} value={commands.verify} /> : null}
-      {commands.setup ? <CopyLine label={labels.setup} value={commands.setup} /> : null}
-      {commands.serviceInstall ? (
-        <CopyLine label={labels.serviceInstall} value={commands.serviceInstall} />
+      {builds.length > 1 ? (
+        <Select
+          value={commands.platformId}
+          options={builds.map(({ platformId }) => ({
+            value: platformId,
+            label: labels.platforms[platformId],
+          }))}
+          onChange={setChosenPlatform}
+          ariaLabel={labels.platformLabel}
+        />
       ) : null}
+      <CopyLine label={labels.download} value={commands.download} />
+      {commands.verify ? <CopyLine label={labels.verify} value={commands.verify} /> : null}
+      <CopyLine label={labels.install} value={commands.install} />
+      {/* `serviceInstall` is not here: it refuses until the machine has paired or
+          served once, so the panel below prints it after that step. */}
+      <CopyLine label={labels.setup} value={commands.setup} />
     </div>
   );
 }

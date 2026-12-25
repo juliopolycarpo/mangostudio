@@ -20,18 +20,19 @@ import { ICON_MD } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { useRuntimeLifecycleQuery, useUpdateEnvironmentMutation } from '../queries';
-import { CopyLine } from './CopyLine';
+import { runtimeShellCommands } from '../runtime-command';
 import { CommandGroup, EntityPanel } from './EntityPanel';
+import { ServiceInstallStep, ShellCommandLines } from './ShellCommandLines';
 
-function serveListenCommand(baseUrl: string): string {
+function serveListenArgs(baseUrl: string): string {
   const trimmed = baseUrl.trim();
-  if (!trimmed) return 'mangostudio-runtime serve --listen <host:port>';
+  if (!trimmed) return 'serve --listen <host:port>';
   try {
     const url = new URL(trimmed);
     const port = url.port || (url.protocol === 'https:' ? '443' : '80');
-    return `mangostudio-runtime serve --listen ${url.hostname}:${port}`;
+    return `serve --listen ${url.hostname}:${port}`;
   } catch {
-    return 'mangostudio-runtime serve --listen <host:port>';
+    return 'serve --listen <host:port>';
   }
 }
 
@@ -49,7 +50,7 @@ export function DirectUrlPanel({ environment }: DirectUrlPanelProps) {
   const labels = t.environments.entities.directUrl;
   const update = useUpdateEnvironmentMutation();
   const lifecycle = useRuntimeLifecycleQuery(environment.id, true);
-  const serviceInstall = lifecycle.data?.manualCommands?.serviceInstall;
+  const shells = runtimeShellCommands(lifecycle.data?.manualCommands);
   const initial = httpConfig(environment);
   // `null` until someone types: an untouched address follows the stored one.
   const [baseUrlDraft, setBaseUrlDraft] = useState<string | null>(null);
@@ -137,13 +138,19 @@ export function DirectUrlPanel({ environment }: DirectUrlPanelProps) {
       </Button>
 
       <CommandGroup title={labels.stepServe}>
-        <CopyLine value={serveListenCommand(trimmedBaseUrl || initial.baseUrl)} />
-        {serviceInstall ? (
-          <>
-            <CopyLine label={labels.stepService} value={serviceInstall} />
-            <p className="text-xs text-fg-muted">{labels.serviceHint}</p>
-          </>
-        ) : null}
+        <ShellCommandLines
+          powerShellLabel={labels.stepServePowerShell}
+          shells={shells}
+          command={({ runtime }) =>
+            `${runtime} ${serveListenArgs(trimmedBaseUrl || initial.baseUrl)}`
+          }
+        />
+        <ServiceInstallStep
+          shells={shells}
+          label={labels.stepService}
+          powerShellLabel={labels.stepServePowerShell}
+          hint={labels.serviceHint}
+        />
       </CommandGroup>
     </EntityPanel>
   );

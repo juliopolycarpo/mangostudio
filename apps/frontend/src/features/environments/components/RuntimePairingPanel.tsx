@@ -25,8 +25,9 @@ import {
   useRuntimeLifecycleQuery,
   useRuntimePairingQuery,
 } from '../queries';
-import { CopyLine } from './CopyLine';
+import { runtimeShellCommands } from '../runtime-command';
 import { CommandGroup, EntityPanel } from './EntityPanel';
+import { ServiceInstallStep, ShellCommandLines } from './ShellCommandLines';
 
 interface RuntimePairingPanelProps {
   readonly environmentId: string;
@@ -131,10 +132,9 @@ export function RuntimePairingPanel({ environmentId }: RuntimePairingPanelProps)
  * environment variable instead of piping, which keeps the secret out of argv
  * the same way and off the pipeline's newline handling.
  *
- * One step, not three. The install one-liner needs a published raw asset and
- * `setup` needs the consent gate — neither exists yet, and a card that prints a
- * command the binary answers with `Unknown argument` is worse than a card that
- * stays quiet about a step until there is one.
+ * The runtime panel above prints the steps before this one. The service comes
+ * after it, because `service install` refuses until `connect` has stored the
+ * address and the token.
  */
 function SetupSteps({
   endpoint,
@@ -148,25 +148,33 @@ function SetupSteps({
   const { t } = useI18n(environmentsMessages);
   const labels = t.environments.entities.pairing;
   const lifecycle = useRuntimeLifecycleQuery(environmentId, true);
-  const serviceInstall = lifecycle.data?.manualCommands?.serviceInstall;
+  const shells = runtimeShellCommands(lifecycle.data?.manualCommands);
   // Always `ws` or `wss`: a runtime from an older release dials nothing else.
   const target =
     endpoint ??
     `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${labels.endpointPlaceholder}/api/runtime`;
-  const posix = `printf %s '${token}' | mangostudio-runtime connect --hub ${target} --token -`;
-  const powershell = `$env:MANGOSTUDIO_RUNTIME_TOKEN='${token}'; mangostudio-runtime connect --hub ${target}`;
+  const connectCommand = {
+    posix: (runtime: string) =>
+      `printf %s '${token}' | ${runtime} connect --hub ${target} --token -`,
+    windows: (runtime: string) =>
+      `$env:MANGOSTUDIO_RUNTIME_TOKEN='${token}'; ${runtime} connect --hub ${target}`,
+  };
 
   return (
     <CommandGroup title={labels.tokenIssued}>
       <Callout tone="warning">{labels.tokenOnce}</Callout>
-      <CopyLine label={labels.stepConnect} value={posix} />
-      <CopyLine label={labels.stepConnectPowerShell} value={powershell} />
-      {serviceInstall ? (
-        <>
-          <CopyLine label={labels.stepService} value={serviceInstall} />
-          <p className="text-xs text-fg-muted">{labels.serviceHint}</p>
-        </>
-      ) : null}
+      <ShellCommandLines
+        label={labels.stepConnect}
+        powerShellLabel={labels.stepConnectPowerShell}
+        shells={shells}
+        command={({ shell, runtime }) => connectCommand[shell](runtime)}
+      />
+      <ServiceInstallStep
+        shells={shells}
+        label={labels.stepService}
+        powerShellLabel={labels.stepConnectPowerShell}
+        hint={labels.serviceHint}
+      />
     </CommandGroup>
   );
 }

@@ -33,6 +33,7 @@ import {
   useRuntimeSlotBytesQuery,
   useUpdateEnvironmentMutation,
 } from '../queries';
+import { installedRuntimeCommand } from '../runtime-command';
 import { AddEnvironmentDialog } from './AddEnvironmentDialog';
 import { ContainerPanel } from './ContainerPanel';
 import { CopyLine } from './CopyLine';
@@ -566,7 +567,12 @@ function PermissionsRow({ environment }: { environment: Environment }) {
   const narrowed = (profile !== undefined && profile !== 'full') || denied.length > 0;
   if (!narrowed) return null;
 
-  const setupCommand = `mangostudio-runtime setup --slot ${setupSlotFor(environment)}`;
+  // The path the runtime itself reports: it is on no `PATH` over there, and an
+  // SSH environment may keep it anywhere.
+  const setupCommand = installedRuntimeCommand(
+    lifecycle.data?.health?.binaryPath ?? 'mangostudio-runtime',
+    `setup --slot ${setupSlotFor(environment)}`
+  );
   const stale = lifecycle.data?.stale === true;
 
   return (
@@ -604,7 +610,7 @@ function PermissionsRow({ environment }: { environment: Environment }) {
         <Callout tone="warning">{labels.allowShellHonesty}</Callout>
       )}
 
-      <CopyLine label={labels.setupCommand} value={setupCommand} />
+      {lifecycle.isPending ? null : <CopyLine label={labels.setupCommand} value={setupCommand} />}
     </EntityPanel>
   );
 }
