@@ -20,6 +20,7 @@ import type { Elysia } from 'elysia';
 
 import { sessionConnections } from '../../../../src/auth';
 import { getDb } from '../../../../src/db/database';
+import { eraseDeletedText } from '../../../../src/db/erase-deleted-text';
 import { databaseCopiesDir, listDatabaseCopies } from '../../../../src/db/pre-migration-copy';
 import { SYSTEM_OWNER_USER_ID } from '../../../../src/db/system-owner';
 import { hasAccountWork, isAccountClosed } from '../../../../src/lib/account-gate';
@@ -55,6 +56,7 @@ import {
 } from '../../../../src/modules/tool-identity/infrastructure/tool-image-storage';
 import { apiKeyAsSession, apiKeyConnections } from '../../../../src/plugins/api-key-connections';
 import { requireAuth } from '../../../../src/plugins/auth-middleware';
+import { runMigrations } from '../../../../src/server/migrations';
 import { mcpEnvSecrets } from '../../../../src/services/mcp/mcp-secret-bundle';
 import {
   getProviderObservabilityMetrics,
@@ -76,6 +78,7 @@ import {
   useGeneratedImageDirectory,
 } from '../../../support/generated-image-fixtures';
 import { createAuthenticatedApiTestApp } from '../../../support/harness/create-api-test-app';
+import { ObservedFileDatabase } from '../../../support/observed-file-database';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 import { BASE_TEST_AUTH } from '../../../support/setup/test-environment';
 import { waitUntil } from '../../../support/wait-until';
@@ -649,6 +652,84 @@ describe('a deletion that does not get through', () => {
     await finishAccountDeletions(getDb());
 
     expect(await leaving.left()).toEqual([]);
+  });
+});
+
+describe('the text of a deleted account', () => {
+  it('cannot be read from the database file or its log afterwards', async () => {
+    const files = mkdtempSync(join(tmpdir(), 'deleted-account-text-'));
+    const { db } = new ObservedFileDatabase(files);
+    const now = new Date().toISOString();
+    const leaving = { id: crypto.randomUUID(), email: 'walker-leaving@mangostudio.test' };
+    const staying = { id: crypto.randomUUID(), email: 'walker-staying@mangostudio.test' };
+    try {
+      await runMigrations(db, ':memory:');
+      for (const { id, email } of [leaving, staying]) {
+        const stamps = { createdAt: now, updatedAt: now };
+        await db
+          .insertInto('user')
+          .values({ id, email, name: email, emailVerified: 0, ...stamps } as never)
+          .execute();
+        await db
+          .insertInto('account')
+          .values({
+            id: crypto.randomUUID(),
+            accountId: id,
+            providerId: 'credential',
+            userId: id,
+            password: await hashPassword(PASSWORD),
+            ...stamps,
+          })
+          .execute();
+        await db
+          .insertInto('chats')
+          .values({
+            id: `chat-${id}`,
+            userId: id,
+            title: email,
+            createdAt: 1,
+            updatedAt: 1,
+          } as never)
+          .execute();
+        for (let index = 0; index < 20; index += 1) {
+          await db
+            .insertInto('messages')
+            .values({
+              id: crypto.randomUUID(),
+              chatId: `chat-${id}`,
+              role: 'user',
+              text: `${email} said `.repeat(300),
+              timestamp: index,
+            } as never)
+            .execute();
+        }
+      }
+      const isReadable = (text: string) =>
+        ['database.sqlite', 'database.sqlite-wal'].some((name) =>
+          readFileSync(join(files, name)).includes(text)
+        );
+      expect(isReadable(leaving.email)).toBe(true);
+      let erased: Promise<void> | undefined;
+
+      const result = await deleteAccount(
+        db,
+        { userId: leaving.id, sessionId: 'none' },
+        { password: PASSWORD },
+        {
+          stopWork: () => Promise.resolve(),
+          removeSecrets: () => Promise.resolve([]),
+          eraseText: (conn) => (erased = eraseDeletedText(conn)),
+        }
+      );
+      await erased;
+
+      expect(result).toBe('deleted');
+      expect(isReadable(leaving.email)).toBe(false);
+      expect(isReadable(staying.email)).toBe(true);
+    } finally {
+      await db.destroy();
+      removeFixtureDirSync({ role: 'deleted-account-text', path: files });
+    }
   });
 });
 

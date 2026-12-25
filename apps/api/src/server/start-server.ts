@@ -7,6 +7,7 @@
 import { app } from '../app';
 import { acquireCaptureLock } from '../backup/capture-lock';
 import { closeDb, getDb } from '../db/database';
+import { eraseDeletedText } from '../db/erase-deleted-text';
 import { deleteExpiredSessions } from '../db/expired-sessions';
 import { getBuildInfo } from '../lib/build-info';
 import {
@@ -145,7 +146,7 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
     reconcileStaleTurns({ reasonCode: 'unknown', isActive: isActiveTurn }, getDb())
   );
   // What an account deletion could not remove before the hub stopped.
-  void finishAccountDeletions(getDb());
+  void finishAccountDeletions(getDb()).then(() => eraseDeletedText(getDb()));
   stopTerminalIdleReaper = terminalSessionService.startIdleReaper();
   // Never under `bun test`: a check hits a real host, and nothing in the test
   // suite should depend on GitHub being reachable or on a 24h timer outliving

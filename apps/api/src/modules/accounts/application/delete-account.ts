@@ -16,6 +16,7 @@ import type { Kysely } from 'kysely';
 import { isSignUpOpenWithoutAccounts, sessionConnections } from '../../../auth';
 import { hasAnyAccount, listAccounts } from '../../../db/accounts';
 import { runDurably } from '../../../db/durability';
+import { eraseDeletedText, requestTextErasure } from '../../../db/erase-deleted-text';
 import { listDatabaseCopies } from '../../../db/pre-migration-copy';
 import { SYSTEM_OWNER_USER_ID } from '../../../db/system-owner';
 import type { Database } from '../../../db/types';
@@ -44,6 +45,7 @@ export interface DeleteAccountDeps {
   readonly stopWork: typeof stopAccountWork;
   readonly removeSecrets: typeof removeAccountSecrets;
   readonly finishLeftovers: typeof finishAccountDeletions;
+  readonly eraseText: typeof eraseDeletedText;
   /** How long to wait for requests that were being handled when the deletion began. */
   readonly workLimitMs: number;
 }
@@ -109,6 +111,7 @@ async function deleteRows(
         .execute();
       await deleteRowsWithoutCascade(trx, userId);
       await trx.deleteFrom('user').where('id', '=', userId).execute();
+      await requestTextErasure(trx);
       // They hold everything of the account. While others exist they stay: they are the only
       // way back to the version before an update.
       const databaseCopies = (await hasAnyAccount(trx))
@@ -150,6 +153,7 @@ export async function deleteAccount(
     stopWork = stopAccountWork,
     removeSecrets = removeAccountSecrets,
     finishLeftovers = finishAccountDeletions,
+    eraseText = eraseDeletedText,
     workLimitMs = WORK_LIMIT_MS,
   }: Partial<DeleteAccountDeps> = {}
 ): Promise<DeleteAccountResult> {
@@ -187,6 +191,8 @@ export async function deleteAccount(
     await finishLeftovers(db);
     // What was ending meanwhile can have recorded an activity.
     await deleteRowsWithoutCascade(db, userId);
+    // Not awaited: a large database takes longer than a browser waits for the answer.
+    void eraseText(db);
     return 'deleted';
   } finally {
     // Once deleted it stays closed: something may still hold its id.

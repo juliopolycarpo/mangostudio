@@ -268,6 +268,15 @@ of those entries and tries to remove them each time it starts.
 After a crash the account is either still there, and can be deleted again, or gone, and the hub
 removes what is left when it starts.
 
+The text of a deleted row stays in a database file until something is written over it. So after the
+deletion the hub writes over it, together with what chats deleted earlier left there. Up to 128 MB
+of data that takes one step, and nobody is served for its length: about 1.3 seconds at 100 MB on an
+SSD. In a larger database the hub writes over the free space a megabyte at a time and serves
+requests in between: under 2 seconds for an account of 100 MB in a database of 1 GB. Fragments of
+deleted messages can then remain between the rows of other accounts. To remove those too, stop the
+hub and run `sqlite3 ~/.mango/database.sqlite VACUUM`: about 12 seconds per GB, with as much free
+disk space as the database takes. If the hub stops before it is done, it goes on when it starts.
+
 These stay:
 
 - Repositories, worktrees and library files, with the hub's backups of library files.
@@ -276,7 +285,9 @@ These stay:
 - Connectors shared by the whole hub: keys in config.toml or `.env` that nobody added in the browser.
 - Images sent through the older `POST /upload`, because the hub does not record who sent them.
 - Vendor CLI logins, which belong to the operating system account.
-- Backups you made earlier.
+- Backups you made earlier, and any other copy of the database file, such as a snapshot of the disk.
+  The hub also does not overwrite the disk blocks of files it removes.
+- The log files of the hub.
 - The copies in `database-copies`, saved before updates, while the hub has other accounts: they need
   them to go back to an older version. Later updates push these copies out. Deleting the last account
   deletes them, and with them the way back.

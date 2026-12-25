@@ -167,6 +167,16 @@ entradas e tenta removê-las cada vez que inicia.
 Depois de uma queda, ou a conta ainda existe e pode ser excluída de novo, ou já se foi e o hub
 remove ao iniciar o que sobrou.
 
+O texto de uma linha excluída fica no arquivo do banco até que algo seja gravado por cima. Por isso,
+depois da exclusão, o hub grava por cima dele e do que chats excluídos antes deixaram ali. Com até
+128 MB de dados isso é um passo só, e ninguém é atendido enquanto ele dura: cerca de 1,3 segundo com
+100 MB em um SSD. Em um banco maior, o hub grava por cima do espaço livre, um megabyte por vez, e
+atende requisições nos intervalos: menos de 2 segundos para uma conta de 100 MB em um banco de 1 GB.
+Nesse caso podem restar fragmentos de mensagens excluídas entre as linhas de outras contas. Para
+remover também esses, pare o hub e rode `sqlite3 ~/.mango/database.sqlite VACUUM`: cerca de 12
+segundos por GB, com tanto espaço livre em disco quanto o banco ocupa. Se o hub parar antes de
+terminar, ele continua ao iniciar.
+
 Ficam:
 
 - Repositórios, worktrees e arquivos da biblioteca, com os backups que o hub fez deles.
@@ -176,7 +186,12 @@ Ficam:
   adicionou pelo navegador.
 - Imagens enviadas pelo antigo `POST /upload`, porque o hub não registra quem as enviou.
 - Logins de CLIs de fornecedores, que pertencem à conta do sistema operacional.
-- Backups feitos antes.
+- Backups feitos antes e qualquer outra cópia do arquivo do banco, como um snapshot do disco. O hub
+  também não grava por cima dos blocos de disco dos arquivos que remove.
+- Os arquivos de log do hub.
+- As cópias em `database-copies`, salvas antes de atualizações, enquanto o hub tem outras contas:
+  elas precisam dessas cópias para voltar a uma versão anterior. Atualizações seguintes as
+  substituem. Excluir a última conta apaga as cópias.
 
 Quando a última conta é excluída, o cadastro abre de novo apenas em um hub que só a própria máquina
 alcança. Ele fica fechado quando o hub escuta além do loopback, quando `auth.url`, `publicUrl` ou
