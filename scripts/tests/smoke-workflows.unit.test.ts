@@ -179,7 +179,7 @@ describe('smoke workflow assertion inventory', () => {
       if (id.startsWith('container/')) {
         const musl = id.endsWith('-musl');
         expect(env.BASE_IMAGE, id).toBe(musl ? 'alpine:3' : 'debian:bookworm-slim');
-        expect(env.PACKAGES, id).toBe(musl ? 'bash libstdc++' : '');
+        expect(env.PACKAGES, id).toBe(musl ? 'bash' : '');
         expect(step.run?.trim(), id).toBe(`../../${PAIRING_SCRIPT}`);
         expect(step['working-directory'], id).toBe('apps/api');
       }

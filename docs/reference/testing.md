@@ -1591,9 +1591,9 @@ bun ../../scripts/with-test-home.ts bun test --timeout 15000 tests/integration/s
 
 A compiled Linux runtime binary matching the image's libc is the part a checkout does not
 have. Build one with `bun run build:runtime --platform linux-x64 --zig` (or `linux-x64-musl`;
-the binary lands in `.mango/runtime/<platform>/`), and use an image that satisfies the three requirements in
+the binary lands in `.mango/runtime/<platform>/`), and use an image that satisfies the two requirements in
 [hub-runtime.md](../architecture/hub-runtime.md#what-an-image-has-to-provide) — for musl that
-means `alpine:3` plus `apk add --no-cache bash libstdc++`. `MANGO_CONTAINER_E2E_ENGINE=podman`
+means `alpine:3` plus `apk add --no-cache bash`. `MANGO_CONTAINER_E2E_ENGINE=podman`
 runs the same suite against podman.
 
 CI does not compile a second copy: the `Smoke — Container` job consumes the Linux runtime

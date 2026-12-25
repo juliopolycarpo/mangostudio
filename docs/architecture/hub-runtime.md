@@ -1255,20 +1255,19 @@ launch — using a shell-bearing image is a documented limit of this transport.
 
 ### What an image has to provide
 
-Three requirements, in the order they bite:
+Two requirements, in the order they bite:
 
 1. **A shell (`sh`)**, or the platform probe cannot run and the environment fails with
    "use a shell-bearing image". Distroless images are out of scope for this reason.
-2. **`libstdc++` on musl images.** A Bun-compiled musl binary links against it, so the runtime
-   cannot start on a bare `alpine` — it dies relocating symbols before the handshake.
-   `Dockerfile.alpine` installs it for exactly this reason. Glibc images already have it.
-3. **`bash` or `zsh` for the shell tool.** Those are the shell kinds the protocol defines, and
+2. **`bash` or `zsh` for the shell tool.** Those are the shell kinds the protocol defines, and
    Alpine ships neither by default. Everything else — filesystem, Git, probing, MCP — works
    without them; only the shell tool needs one present.
 
-An image that satisfies all three is the difference between "the sandbox works" and "the
-sandbox works and agents can use a terminal in it". `alpine:3` plus
-`apk add --no-cache bash libstdc++` is the smallest image that does.
+An image that satisfies both is the difference between "the sandbox works" and "the
+sandbox works and agents can use a terminal in it". `alpine:3` plus `apk add --no-cache bash`
+is the smallest image that does. The musl runtime is a static binary and needs no library from
+the image. The hub is the one that needs `libstdc++` on Alpine
+([deployment.md](../operations/deployment.md)).
 
 The probe result is cached against the image _id_ the engine reported, not the image name. A
 tag is a moving target, so keying on identity means a re-pulled image misses the cache by
