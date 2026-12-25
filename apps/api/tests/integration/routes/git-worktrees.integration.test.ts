@@ -255,7 +255,52 @@ describe('Git worktree routes', () => {
     });
 
     expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ code: ERROR_CODES.CONFLICT });
+    expect(await response.json()).toMatchObject({
+      code: ERROR_CODES.CONFLICT,
+      error: 'That path already exists and is not an empty folder. Choose another path.',
+    });
+  });
+
+  it.skipIf(!hasGit)(
+    'names the branch, not another worktree, when only its name exists',
+    async () => {
+      const { root, parent } = await createTempRepo();
+      await runFixtureGit(root, ['branch', 'feat/panel']);
+      const { app, chatId } = await createChatFixture(root);
+
+      const response = await sendJson(app, 'POST', {
+        chatId,
+        path: join(parent, 'feature'),
+        mode: 'new-branch',
+        branch: 'feat/panel',
+      });
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        code: ERROR_CODES.CONFLICT,
+        error:
+          'A branch with that name already exists. Use the existing branch or choose another name.',
+      });
+    }
+  );
+
+  it.skipIf(!hasGit)('says so when another worktree has the branch checked out', async () => {
+    const { root, parent } = await createTempRepo();
+    await runFixtureGit(root, ['worktree', 'add', '-b', 'feat/panel', join(parent, 'feature')]);
+    const { app, chatId } = await createChatFixture(root);
+
+    const response = await sendJson(app, 'POST', {
+      chatId,
+      path: join(parent, 'second'),
+      mode: 'existing-branch',
+      branch: 'feat/panel',
+    });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code: ERROR_CODES.CONFLICT,
+      error: 'That branch is already checked out in another worktree.',
+    });
   });
 
   it.skipIf(!hasGit)('removes a linked worktree and returns the remaining list', async () => {

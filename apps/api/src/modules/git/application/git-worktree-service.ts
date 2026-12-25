@@ -313,14 +313,22 @@ function mapWorktreeFailure(error: unknown, operation: string): never {
         commandDetail(error)
       );
     }
-    if (/already used by worktree|is already checked out|already exists/i.test(output)) {
-      throw new GitWriteError(
-        'That path or branch is already taken by another worktree.',
-        409,
-        ERROR_CODES.CONFLICT,
-        commandDetail(error)
-      );
-    }
+    const taken = takenMessage(output);
+    if (taken) throw new GitWriteError(taken, 409, ERROR_CODES.CONFLICT, commandDetail(error));
   }
   return mapWriteFailure(error, operation);
+}
+
+/** Which of the two names `git worktree add` was given is in use, and by what. */
+function takenMessage(output: string): string | undefined {
+  if (/already used by worktree|is already checked out/i.test(output)) {
+    return 'That branch is already checked out in another worktree.';
+  }
+  if (/a branch named .+ already exists/i.test(output)) {
+    return 'A branch with that name already exists. Use the existing branch or choose another name.';
+  }
+  if (/already exists/i.test(output)) {
+    return 'That path already exists and is not an empty folder. Choose another path.';
+  }
+  return undefined;
 }

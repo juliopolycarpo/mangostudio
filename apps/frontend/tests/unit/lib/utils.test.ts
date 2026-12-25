@@ -165,6 +165,24 @@ describe('resolveApiErrorMessage', () => {
     expect(resolveApiErrorMessage(new ApiError(null), localized)).toBe(localized);
   });
 
+  it('puts what Git printed under the localized label when a Git command failed', () => {
+    const failure = {
+      error: 'Commit failed.',
+      code: 'GIT_COMMAND_FAILED',
+      details: { stderr: 'lint: 2 errors\nhusky - pre-commit failed' },
+    };
+    expect(resolveApiErrorMessage(new ApiError(failure), localized)).toBe(
+      'Falha ao salvar\nlint: 2 errors\nhusky - pre-commit failed'
+    );
+    expect(resolveApiErrorMessage(new ApiError({ ...failure, details: {} }), localized)).toBe(
+      'Commit failed.'
+    );
+    // Other codes have a text of their own that says what to do.
+    expect(resolveApiErrorMessage(new ApiError({ ...failure, code: 'CONFLICT' }), localized)).toBe(
+      'Commit failed.'
+    );
+  });
+
   it('returns the localized fallback for plain Error values', () => {
     expect(resolveApiErrorMessage(new Error('fetch failed'), localized)).toBe(localized);
     expect(resolveApiErrorMessage(new Error(DEFAULT_API_ERROR_FALLBACK), localized)).toBe(

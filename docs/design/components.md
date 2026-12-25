@@ -610,9 +610,10 @@ then a `danger` button with the verb. No oversized icon disc. `children` adds co
 - **Face.** 360px wide (never wider than the screen), `surface-raised`, `stroke` border,
   `rounded-md`, `shadow-popover`. The type shows in the `ICON_LG` glyph only
   (`CircleCheck` in `success`, `CircleX` in `danger`, `Info` in `info`); the message stays
-  in `fg`. A `subtle` icon button dismisses it.
-- **Timing.** It dismisses after 4s. The clock stops while the pointer is over the toast
-  or focus is inside it, and resumes with the time that was left.
+  in `fg` and keeps its line breaks. A `subtle` icon button dismisses it.
+- **Timing.** It dismisses after 4s; a message over 66 characters gets 60ms per character,
+  up to 20s. The clock stops while the pointer is over the toast or focus is inside it, and
+  resumes with the time that was left.
 - **Accessibility.** The stack is a `region` named "Notifications" and a polite live
   region; an error toast is also `role="alert"`, so a toast is announced as well as seen.
 - An error that needs action belongs in a `Callout`, not a toast.

@@ -1,4 +1,4 @@
-import { normalizeApiErrorBody } from '@mangostudio/shared/errors';
+import { ERROR_CODES, normalizeApiErrorBody } from '@mangostudio/shared/errors';
 import { type ClassValue, clsx } from 'clsx';
 import { extendTailwindMerge } from 'tailwind-merge';
 
@@ -91,8 +91,14 @@ export async function unwrapApi<Result extends ApiResult>(
 /**
  * Picks the user-facing message for a failed request: the API's own error text
  * when the server sent one, otherwise the caller's localized label.
+ *
+ * For a Git command that failed, the API's text is only "Commit failed.", so the
+ * label comes first and what Git or its hook printed goes on the lines below it.
  */
 export function resolveApiErrorMessage(error: unknown, localizedFallback: string): string {
-  if (error instanceof ApiError) return error.serverMessage ?? localizedFallback;
-  return localizedFallback;
+  if (!(error instanceof ApiError)) return localizedFallback;
+  if (error.code === ERROR_CODES.GIT_COMMAND_FAILED && error.details?.stderr) {
+    return `${localizedFallback}\n${error.details.stderr}`;
+  }
+  return error.serverMessage ?? localizedFallback;
 }
