@@ -1063,7 +1063,9 @@ Hub-side, a dial-in environment never latches. Five failed attempts, or a protoc
 mismatch, latch a transport the hub dials; here nothing the hub does could produce the
 connection a latch would be holding back — not the Connect button, not a fixed runtime
 redialing. A paired environment nobody has dialed into reads as disconnected rather than
-failed, because that is what it is.
+failed, because that is what it is. Asking for one is refused without changing its status
+or publishing an environments event: open tabs answer that event by asking again, and with
+no latch or backoff each refusal would cause the next request.
 
 ### Version drift
 

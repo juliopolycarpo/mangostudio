@@ -669,7 +669,6 @@ export class RuntimeConnectionManager {
     const revision = ++entry.revision;
     const abort = new AbortController();
     entry.abort = abort;
-    entry.status = { state: 'connecting', ...this.#cachedPeer(entry) };
 
     let closedWhileOpening = false;
     let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -684,6 +683,12 @@ export class RuntimeConnectionManager {
         }
         entry.transportKind = definition.transportKind;
         entry.environmentName = definition.name;
+        // Announced only now that the transport is known: the hub cannot dial a
+        // dial-in machine, so asking for one is not an attempt anyone should see.
+        if (!isDialIn(definition.transportKind)) {
+          entry.status = { state: 'connecting', ...this.#cachedPeer(entry) };
+          this.#publish(userId);
+        }
         const deadlineMs = this.#connectDeadlinesMs[definition.transportKind];
         if (deadlineMs !== undefined) {
           deadline = setTimeout(() => {
@@ -746,21 +751,21 @@ export class RuntimeConnectionManager {
           throw refusal;
         }
         const refusal = normalizeUnavailable(error);
+        // The machine is as absent as it was before the caller asked. Publishing
+        // here would make every open tab ask again, and each answer publish the
+        // next event, with no backoff to end it.
+        if (isDialIn(entry.transportKind)) throw refusal;
         if (entry.revision === revision) {
           // The one place the full diagnostic is logged: once per real attempt,
           // not once per request that is refused while the backoff holds.
           connectLogger.warn('connect_failed', { environmentId, reason: refusal.reason, error });
           entry.lastRefusalReason = refusal.reason;
           const errorCode = statusErrorCode(error);
-          const dialIn = isDialIn(entry.transportKind);
           entry.connection = undefined;
-          entry.failureCount = dialIn ? 0 : entry.failureCount + 1;
-          entry.retryAfterMs = retryDeadline(entry.failureCount, errorCode, dialIn);
+          entry.failureCount += 1;
+          entry.retryAfterMs = retryDeadline(entry.failureCount, errorCode, false);
           entry.status = {
-            // A dial-in environment nobody has dialed into yet is not broken,
-            // it is waiting. `error` would put a red rail on a card whose only
-            // problem is that the runtime has not been started on that machine.
-            state: dialIn ? 'disconnected' : 'error',
+            state: 'error',
             errorCode,
             ...failureDetail(error),
             ...this.#cachedPeer(entry),
@@ -775,7 +780,6 @@ export class RuntimeConnectionManager {
         if (entry.abort === abort) entry.abort = undefined;
       });
     entry.connecting = connecting;
-    this.#publish(userId);
     return await connecting;
   }
 
@@ -796,9 +800,9 @@ export class RuntimeConnectionManager {
    */
   async connectInteractive(userId: string, environmentId: string): Promise<RuntimeConnectOutcome> {
     const attempt = this.connect(userId, environmentId, { force: true });
-    // `connect` installs the entry and repaints its status before its first
-    // await, so this reads the attempt this call just started — or, when it
-    // coalesced, the in-flight one whose phase is already on the status.
+    // `connect` installs the entry before its first await. `pullingImage` lives
+    // only on the status of an attempt in flight, so finding it here means this
+    // call joined one that is already downloading.
     const entry = this.#entries.get(connectionKey(userId, environmentId));
     if (!entry) return await attempt.then(() => 'connected' as const);
     if (entry.status.pullingImage) {
