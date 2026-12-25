@@ -61,7 +61,8 @@ export function PickOneRow({
   return (
     <label
       className={cn(
-        'relative flex w-full items-center gap-3 rounded-sm border border-stroke px-3 py-2 text-left transition-colors',
+        // `min-w-0`: in a grid, a row is otherwise as wide as its longest line.
+        'relative flex w-full min-w-0 items-center gap-3 rounded-sm border border-stroke px-3 py-2 text-left transition-colors',
         !disabled && 'cursor-pointer',
         'has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-focus',
         checked

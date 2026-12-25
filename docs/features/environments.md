@@ -64,7 +64,9 @@ The Node and Bun runtime statuses carry that answer as `autoSelection`: `reason`
 (`manager-default`, `well-known-directory` or `inherited-path`), the prepended `dir`, and the
 `installationPath` of the probed installation it lands on. It comes from the same resolution
 that builds a spawn's `PATH`, so the card's "Processes run …" line names the installation
-processes get rather than the one the inherited `PATH` happens to put first.
+processes get rather than the one the inherited `PATH` happens to put first. The probe searches
+`dir` as well, so a Node that nvm installed is listed even when the hub's own `PATH` lacks it (a hub
+that runs as a service, or was already up). The pages then count it as installed and show its version.
 
 A terminal shell runs the user's startup files after that environment is in place, and an `nvm
 use`, `fnm env` or `volta` line in them rewrites `PATH`. When a selection resolves to directories,

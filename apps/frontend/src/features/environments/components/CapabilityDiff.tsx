@@ -26,6 +26,7 @@ import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
 
+import { effectiveInstallation } from '../format';
 import { useToolIdentities } from '../identity/use-tool-identities';
 import { agentCliStatusesQueryOptions, runtimeStatusesQueryOptions } from '../queries';
 import { EnvironmentPageState } from './EnvironmentPageState';
@@ -109,8 +110,9 @@ function runtimeCell(column: Column, id: string): Cell {
   if (!column.permitted) return { state: 'not-permitted' };
   const status = column.runtimes.find((entry: RuntimeStatus) => entry.id === id);
   if (!status) return { state: column.runtimesFailed ? 'failed' : 'unknown' };
-  return status.effective
-    ? { state: 'present', detail: status.effective.version ?? undefined }
+  const { installation } = effectiveInstallation(status);
+  return installation
+    ? { state: 'present', detail: installation.version ?? undefined }
     : { state: 'absent' };
 }
 

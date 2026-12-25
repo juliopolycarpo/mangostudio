@@ -122,6 +122,51 @@ describe('buildSetupRows — node', () => {
     expect(rowFor('node', runtimes).status).toBe('done');
   });
 
+  /** What the runtime answers after nvm installed Node: off the hub's PATH, first for processes. */
+  function nodeInstalledByNvmOffPath(findings: RuntimeStatus['findings'] = []): RuntimeStatus {
+    const path = '/home/dev/.nvm/versions/node/v24.1.0/bin/node';
+    return runtimeStatus({
+      id: 'node',
+      installations: [installation({ path, version: '24.1.0', pathSource: 'nvm' })],
+      autoSelection: {
+        reason: 'manager-default',
+        dir: '/home/dev/.nvm/versions/node/v24.1.0/bin',
+        installationPath: path,
+      },
+      findings,
+    });
+  }
+
+  it('is done for a Node that processes run although the hub has it on no PATH', () => {
+    const row = rowFor('node', [nodeInstalledByNvmOffPath()], [], [NVM_NODE_INSTALL]);
+
+    expect(
+      row.status,
+      `(setup checklist node row, manager default off PATH): expected status: done | received: ${row.status}`
+    ).toBe('done');
+    expect(row.remedy).toEqual({ kind: 'none' });
+  });
+
+  it('is todo, with the update chain, when that Node is too old', () => {
+    const tooOld = nodeInstalledByNvmOffPath([
+      {
+        code: 'version-below-minimum',
+        params: {
+          path: '/home/dev/.nvm/versions/node/v24.1.0/bin/node',
+          version: '24.1.0',
+          minimumVersion: '26.0',
+        },
+        // The runtime marks it so for every Node that is not on PATH.
+        severity: 'info',
+      },
+    ]);
+
+    const row = rowFor('node', [tooOld], [], [NVM_NODE_INSTALL, NVM_NODE_SET_DEFAULT]);
+
+    expect(row.status).toBe('todo');
+    expect(row.remedy.kind).toBe('install');
+  });
+
   it('is todo, with the update chain, when the effective Node is flagged outdated', () => {
     const runtimes = [
       runtimeStatus({
