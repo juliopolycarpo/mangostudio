@@ -43,12 +43,15 @@ export async function getRepoRoot(
   }
 }
 
+/** Reads `git status`, limited to `pathspecs` when there are any. */
 export async function getRepoStatus(
   root: string,
   signal: AbortSignal | undefined,
-  selection: GitRuntimeSelection
+  selection: GitRuntimeSelection,
+  pathspecs: readonly string[] = []
 ) {
-  const result = await runGit(['status', '--porcelain=v2', '--branch', '-z'], {
+  const args = ['status', '--porcelain=v2', '--branch', '-z', '--', ...pathspecs];
+  const result = await runGit(args, {
     cwd: root,
     signal,
     ...selection,
