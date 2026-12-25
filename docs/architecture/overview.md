@@ -225,9 +225,11 @@ entry, the one the reverse proxy wrote (`lib/client-ip.ts`).
 
 ### Environment Installs
 
-Environment installation is a guarded local-only execution surface built from code-owned recipes,
-bounded downloads and output, user-scoped audit records, and raw SSE logs. See
-[`environment-installs.md`](./environment-installs.md) for its threat model and opt-in controls.
+The hub can install supported runtimes and agent CLIs on its own machine and on other environments.
+A request selects a code-owned recipe, never a command. Downloads and output are bounded, each user's
+runs are recorded, and the log is a raw SSE stream. Installs are off by default. Another environment
+needs its own `allowInstalls` opt-in, and the checks for the hub's own machine do not apply to it. See
+[`environment-installs.md`](./environment-installs.md) for the threat model and the guards.
 
 ## Provider Architecture
 

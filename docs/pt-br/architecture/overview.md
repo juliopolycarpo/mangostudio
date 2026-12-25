@@ -186,6 +186,15 @@ limpos sob demanda. Com `trustProxy` habilitado, o IP do chamador é a última e
 - Shapes de resposta são validados em testes de integração com `Value.Check`.
 - Uploads de attachment são validados por MIME type, magic bytes, tamanho e correção de UTF-8.
 
+### Instalações Em Ambientes
+
+O hub pode instalar runtimes suportados e CLIs de agentes na própria máquina e em outros ambientes. A
+requisição escolhe uma receita definida no código, nunca um comando. Downloads e saída têm limite, as
+execuções de cada usuário ficam registradas e o log é um stream SSE bruto. As instalações vêm
+desligadas. Outro ambiente precisa da própria autorização `allowInstalls`, e as verificações da máquina
+do hub não valem para ele. O modelo de ameaças e as proteções estão em
+[`environment-installs.md`](../../architecture/environment-installs.md) (em inglês).
+
 ## Arquitetura De Provedores
 
 Os provedores implementam a interface `AIProvider`. O provider registry mapeia tipos de provedor para implementações. Camadas principais de abstração:
