@@ -898,8 +898,8 @@ Each launch also used to pay the System32-stub relaunch described above, so the 
 savings compound with the direct-binary resolution rather than being independent of it.
 
 Those bytes come from the release of the hub's own version, on every channel:
-`resolveRuntimeRelease` takes the tag `v<version>` and asset names that carry the same
-version, canary sha included. Releases are immutable, so a version names one build and
+`releaseAssetUrl` takes the tag `v<version>`, and `runtimeAssetName` puts the same version,
+canary sha included, in the asset's name. Releases are immutable, so a version names one build and
 nothing has to be confirmed before an install beyond its checksum. The cache is keyed on the
 version as well, so two canary builds never share an entry.
 

@@ -2012,6 +2012,75 @@ describe('environment entity routes', () => {
     await manager.closeAll();
   });
 
+  // The hub cannot dial a paired machine, so no attempt of its own would replace
+  // the "updating" status of one that never comes back.
+  it('stops saying "updating" when the wait for a paired machine ends', async () => {
+    const bytes = new TextEncoder().encode('runtime-binary');
+    const digest = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+    const environmentId = 'paired-never-returns';
+    let leave = () => {};
+    const update = fakeUpdateHandlers({ restart: 'scheduled', onRestart: () => leave() });
+    const { app, repository, manager } = createTestApp({}, undefined, undefined, (runtimeManager) =>
+      createRuntimeLifecycleService({
+        manager: runtimeManager,
+        loadRuntimeAsset: () =>
+          Promise.resolve({
+            bytes,
+            digest,
+            fromArchive: false as const,
+            cached: true,
+            offlineCache: false,
+          }),
+      })
+    );
+    await repository.create({
+      id: environmentId,
+      userId: TEST_USER.id,
+      name: 'Paired machine',
+      transportKind: 'websocket',
+      config: {},
+      enabled: true,
+    });
+    await manager.adopt(TEST_USER.id, environmentId, async (onUnavailable) => {
+      const peer = await connectFakeRuntime(
+        provisionedFakeRuntime({ runtimeVersion: '0.0.1-old', update: update.handlers }),
+        { hubVersion: 'dev' }
+      );
+      leave = () => {
+        void peer.close();
+        onUnavailable();
+      };
+      return {
+        client: new RuntimeClient(peer.hub, onUnavailable),
+        close: () => peer.close(),
+      };
+    });
+    await manager.refreshManifest(TEST_USER.id, environmentId);
+
+    const started = await app.handle(
+      jsonRequest(`/environments/${environmentId}/runtime/install`, 'POST', { action: 'upgrade' })
+    );
+    expect(started.status).toBe(200);
+    const { runId } = (await started.json()) as { runId: string };
+    const label = () => manager.getStatus(TEST_USER.id, environmentId).updating;
+    const waitForLabel = async (expected: true | undefined) => {
+      for (let attempt = 0; attempt < 100 && label() !== expected; attempt += 1)
+        await Bun.sleep(20);
+      expect(label()).toBe(expected);
+    };
+    while (manager.getStatus(TEST_USER.id, environmentId).state !== 'disconnected') {
+      await Bun.sleep(20);
+    }
+    expect(label()).toBe(true);
+
+    const cancelled = await app.handle(
+      jsonRequest(`/environments/${environmentId}/runtime/runs/${runId}/cancel`, 'POST')
+    );
+    expect(cancelled.status).toBe(200);
+    await waitForLabel(undefined);
+    await manager.closeAll();
+  });
+
   // A `DENIED` is the runtime's guard refusing before any handler runs, so a
   // withdrawal that lands mid-transfer leaves the staged session in place. The
   // hub must not keep claiming a handoff for a commit that was refused, and
