@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -215,6 +215,48 @@ describe('revertMessageFileCheckpoints', () => {
     expect(existsSync(second)).toBe(false);
     expect(existsSync(third)).toBe(false);
     expect(await readText(first)).toBe('chained\n');
+  });
+
+  it('restores a file the turn moved below a directory of the same name', async () => {
+    const notes = await seedAndRead('notes', 'my notes\n');
+    const aside = join(tempDir, 'notes.tmp');
+    await executeMoveFile({ from: notes, to: aside }, turnContext());
+    await executeCreateFile({ path: join(notes, 'index.md'), content: 'index\n' }, turnContext());
+    await executeMoveFile({ from: aside, to: join(notes, 'old.md') }, turnContext());
+
+    expect(await revert()).toEqual({ revertedFiles: 3, uncheckpointedSources: [] });
+    expect(await readText(notes)).toBe('my notes\n');
+    expect(readdirSync(tempDir)).toEqual(['notes']);
+  });
+
+  it('restores a file whose content was deleted where a directory now is', async () => {
+    const source = await seedAndRead('b', 'original\n');
+    const target = join(tempDir, 'x');
+    await executeMoveFile({ from: source, to: target }, turnContext());
+    await executeReadFile({ path: target, maxLines: 10 }, turnContext());
+    await executeDeleteFile({ path: target }, turnContext());
+    await executeCreateFile({ path: join(target, 'deep'), content: 'deep\n' }, turnContext());
+    await executeCreateFile({ path: source, content: 'new\n' }, turnContext());
+
+    await revert();
+    expect(await readText(source)).toBe('original\n');
+    expect(readdirSync(tempDir)).toEqual(['b']);
+  });
+
+  it('restores a file that was a directory in between', async () => {
+    const path = await seedAndRead('a', 'original\n');
+    const inside = join(path, 'inside');
+    const moved = join(tempDir, 'moved');
+    await executeDeleteFile({ path }, turnContext());
+    await executeCreateFile({ path: inside, content: 'inside\n' }, turnContext());
+    await executeMoveFile({ from: inside, to: moved }, turnContext());
+    // The agent ran `rmdir a` in a shell command.
+    rmdirSync(path);
+    await executeCreateFile({ path, content: 'a file again\n' }, turnContext());
+
+    await revert();
+    expect(await readText(path)).toBe('original\n');
+    expect(readdirSync(tempDir)).toEqual(['a']);
   });
 
   it('ignores a row whose tool threw before completing the mutation', async () => {

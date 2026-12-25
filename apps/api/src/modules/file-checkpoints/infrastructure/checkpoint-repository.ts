@@ -6,6 +6,7 @@ import type {
   FileCheckpointRowSource,
   FileCheckpointSelect,
 } from '../../../db/types';
+import { pathWithAbove, separatorOf } from '../domain/nested-paths';
 import { checkpointBlobSize, deleteCheckpointBlobIfUnreferenced } from './checkpoint-blob-store';
 import { deleteMessageUncheckpointedSources } from './uncheckpointed-source-repository';
 
@@ -16,8 +17,11 @@ const MAX_CHECKPOINT_BYTES_PER_CHAT = 256 * 1024 * 1024;
  * The message's snapshot of what currently sits at `path`, or undefined when
  * nothing does. The last mutation to touch it wins. A move carried content away
  * from the path or put another file there, so the next mutation on it needs a
- * snapshot of its own. So does one after a revert, when a retried call writes for
- * the message again: a reverted row is never listed, whatever is added to it.
+ * snapshot of its own. So does one after a mutation above or below the path: the
+ * path was a directory then, or its parent was a file, and an undo in the wrong
+ * order finds the name taken. And so does one after a revert, when a retried call
+ * writes for the message again: a reverted row is never listed, whatever is added
+ * to it.
  */
 export async function findCheckpointRow(
   db: Kysely<Database>,
@@ -25,16 +29,27 @@ export async function findCheckpointRow(
   messageId: string,
   path: string
 ): Promise<FileCheckpointSelect | undefined> {
+  const separator = separatorOf(path);
+  // Every path below this one sorts between these two.
+  const belowFrom = path + separator;
+  const belowUntil = path + String.fromCharCode(separator.charCodeAt(0) + 1);
   const latest = await db
     .selectFrom('file_checkpoints')
     .selectAll()
     .where('chatId', '=', chatId)
     .where('messageId', '=', messageId)
     .where('revertedAt', 'is', null)
-    .where((eb) => eb.or([eb('path', '=', path), eb('movedTo', '=', path)]))
+    .where((eb) =>
+      eb.or(
+        (['path', 'movedTo'] as const).flatMap((column) => [
+          eb(column, 'in', pathWithAbove(path)),
+          eb.and([eb(column, '>=', belowFrom), eb(column, '<', belowUntil)]),
+        ])
+      )
+    )
     .orderBy('id', 'desc')
     .executeTakeFirst();
-  return latest?.movedTo === null ? latest : undefined;
+  return latest?.path === path && latest.movedTo === null ? latest : undefined;
 }
 
 /** Opens a manifest row, returning the id its after-hash will be recorded against. */
