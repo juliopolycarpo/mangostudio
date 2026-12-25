@@ -43,6 +43,11 @@ mangostudio setup --no-service --no-open
 
 `--no-open` imprime a URL em vez de abrir qualquer coisa.
 
+Um script não recebe a pergunta de onde guardar o segredo gerado: ele vai para
+`~/.mango/.env`. O `setup` nunca substitui um segredo que já está lá, e não
+guarda nenhum quando `BETTER_AUTH_SECRET` vem do ambiente. Se essa variável
+estiver definida mas vazia, ele para e avisa.
+
 ## O fluxo de configuração no navegador
 
 Na primeira vez que você entra, o MangoStudio abre a **Configuração** em vez da

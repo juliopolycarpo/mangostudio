@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -111,6 +111,98 @@ describe('ensureServeAuthSecret', () => {
     await expect(result).rejects.toThrow(/interactive terminal/);
     expect(existsSync(ENV_PATH)).toBe(false);
   });
+});
+
+describe('ensureServeAuthSecret without a terminal, for setup', () => {
+  const unattended = (lines: string[] = []) => ({
+    askStorageTarget: () => Promise.reject(new Error('asked a question with no terminal attached')),
+    generateSecret: () => VALID_SECRET,
+    isInteractive: () => false,
+    log: (message: string) => lines.push(message),
+    storeWithoutAsking: true,
+  });
+
+  it('stores a generated secret in .env beside what is there, without printing it', async () => {
+    writeFileSync(ENV_PATH, 'API_PORT=4111\n');
+    loadMissingAuthSecretConfig();
+    const lines: string[] = [];
+
+    await ensureServeAuthSecret(unattended(lines));
+
+    expect(readFileSync(ENV_PATH, 'utf8')).toBe(
+      `API_PORT=4111\nBETTER_AUTH_SECRET="${VALID_SECRET}"\n`
+    );
+    if (process.platform !== 'win32') expect(statSync(ENV_PATH).mode & 0o777).toBe(0o600);
+    expect(lines).toEqual([`Saved generated BETTER_AUTH_SECRET to ${ENV_PATH}.`]);
+  });
+
+  it('writes nothing when the deployment sets the secret by environment', async () => {
+    process.env.BETTER_AUTH_SECRET = 'deployment-secret-at-least-32-characters';
+    loadConfigForTest({
+      auth: { secret: process.env.BETTER_AUTH_SECRET, url: '' },
+      configFilePath: CONFIG_PATH,
+    });
+
+    await ensureServeAuthSecret(unattended());
+
+    expect(existsSync(ENV_PATH)).toBe(false);
+    expect(process.env.BETTER_AUTH_SECRET).toBe('deployment-secret-at-least-32-characters');
+  });
+
+  it.each(['', '   '])('refuses when the environment passes a blank secret (%j)', async (blank) => {
+    process.env.BETTER_AUTH_SECRET = blank;
+    loadConfigForTest({ auth: { secret: blank, url: '' }, configFilePath: CONFIG_PATH });
+
+    await expect(ensureServeAuthSecret(unattended())).rejects.toThrow(
+      /set in this environment but empty/
+    );
+    expect(existsSync(ENV_PATH)).toBe(false);
+  });
+});
+
+describe('ensureServeAuthSecret with a stored secret the loaded config does not show', () => {
+  const STORED = 'stored-secret-at-least-32-characters-long';
+  const cases = [
+    ['a blank variable over .env', ENV_PATH, `BETTER_AUTH_SECRET=${STORED}\n`, /hides it/],
+    [
+      'a later blank line in .env',
+      ENV_PATH,
+      `BETTER_AUTH_SECRET=${STORED}\nBETTER_AUTH_SECRET=\n`,
+      /hides it/,
+    ],
+    [
+      'a blank .env value over config.toml',
+      CONFIG_PATH,
+      `[auth]\nsecret = "${STORED}"\n`,
+      /hides it/,
+    ],
+    [
+      'a config.toml that does not parse',
+      CONFIG_PATH,
+      `[auth]\nsecret = "${STORED}"\nport = \n`,
+      /Cannot tell whether .*config\.toml already has an auth secret/,
+    ],
+  ] as const;
+
+  for (const interactive of [true, false]) {
+    it.each(cases)(
+      `keeps it: %s (${interactive ? 'terminal' : 'script'})`,
+      async (_name, path, content, refusal) => {
+        writeFileSync(path, content);
+        loadMissingAuthSecretConfig();
+
+        const result = ensureServeAuthSecret({
+          ...makeDeps('env'),
+          isInteractive: () => interactive,
+          storeWithoutAsking: true,
+        });
+
+        await expect(result).rejects.toThrow(refusal);
+        expect(readFileSync(path, 'utf8')).toBe(content);
+        expect(existsSync(ENV_PATH)).toBe(path === ENV_PATH);
+      }
+    );
+  }
 });
 
 function loadMissingAuthSecretConfig(): void {
