@@ -22,9 +22,12 @@ import { ICON_SM } from '@/lib/icon-sizes';
 import { isComposingKey } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
 
+import { toolParameterText } from '../lib/tool-text';
 import { StringListInput } from './StringListInput';
 
 interface ToolParameterFieldProps {
+  /** The tool the parameter belongs to. */
+  toolName: string;
   descriptor: ToolParameterDescriptor;
   value: unknown;
   onChange: (value: unknown) => void;
@@ -248,6 +251,7 @@ function PathListField({
 }
 
 export function ToolParameterField({
+  toolName,
   descriptor,
   value,
   onChange,
@@ -273,31 +277,7 @@ export function ToolParameterField({
     return { models, groups };
   }, [catalog.imageModels]);
 
-  const label = useMemo(() => {
-    if (descriptor.name === 'letAiDecideQuality') {
-      return t.settings.tools.letAiDecideQualityLabel;
-    }
-    if (descriptor.name === 'allowedPaths') {
-      return t.settings.tools.parameters.allowedPathsLabel;
-    }
-    if (descriptor.name === 'deniedPaths') {
-      return t.settings.tools.parameters.deniedPathsLabel;
-    }
-    return descriptor.label;
-  }, [descriptor.name, descriptor.label, t]);
-
-  const description = useMemo(() => {
-    if (descriptor.name === 'letAiDecideQuality') {
-      return t.settings.tools.letAiDecideQualityDescription;
-    }
-    if (descriptor.name === 'allowedPaths') {
-      return t.settings.tools.parameters.allowedPathsDescription;
-    }
-    if (descriptor.name === 'deniedPaths') {
-      return t.settings.tools.parameters.deniedPathsDescription;
-    }
-    return descriptor.description;
-  }, [descriptor.name, descriptor.description, t]);
+  const { label, description } = toolParameterText(toolName, descriptor, t.settings.tools);
 
   // A parameter's name is a field label like any other (14px/500), a weight step
   // under the tool's own 14px/600; the indented `stroke` rule carries the nesting,

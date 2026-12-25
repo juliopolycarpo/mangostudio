@@ -84,6 +84,13 @@ interface ToolSettingsMetadata {
 }
 ```
 
+O título, a descrição e os textos dos parâmetros aqui ficam em inglês, e as páginas de configurações
+só os usam para uma tool da qual não têm texto. O texto que o leitor vê está em `settings.tools` dos
+[dicionários](../architecture/i18n.md): `builtin` pelo nome da tool, `parameters` pelo nome do
+parâmetro e `parametersOf` para um parâmetro que tem outro sentido em uma tool.
+`tool-texts.test.ts` falha quando uma tool ou um parâmetro registrado não tem texto. O modelo lê
+`definition`, que continua em inglês.
+
 ## Tools Built-in
 
 As seções abaixo são exemplos selecionados, não uma referência exaustiva de schemas. O

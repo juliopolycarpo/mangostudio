@@ -70,6 +70,12 @@ interface ToolSettingsMetadata {
 }
 ```
 
+The title, the description and the parameter texts here are English, and the settings pages use them
+only for a tool they have no text for. The text a reader sees is in `settings.tools` of the
+[dictionaries](../architecture/i18n.md): `builtin` by tool name, `parameters` by parameter name, and
+`parametersOf` for a parameter that means something else on one tool. `tool-texts.test.ts` fails
+when a registered tool or parameter has no text. The model reads `definition`, which stays English.
+
 ## Built-in Tools
 
 The sections below are selected examples, not an exhaustive schema reference. The

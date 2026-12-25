@@ -554,42 +554,185 @@ export const messages: FeatureMessages<'settings'> = {
       saveError: 'Failed to save tool settings',
       noTools: 'No tools available.',
       autoModelOption: 'Auto (first available)',
-      letAiDecideQualityLabel: 'Let AI decide quality',
-      letAiDecideQualityDescription:
-        'When enabled, the AI can choose different image sizes per request.',
-      toolNames: {
-        readFile: 'Read file',
-        writeFile: 'Write file',
-        editFile: 'Edit file',
-        replaceRange: 'Replace range',
-        applyPatch: 'Apply patch',
-        createFile: 'Create file',
-        deleteFile: 'Delete file',
-        moveFile: 'Move file',
-        listDirectory: 'List directory',
-        glob: 'Glob',
-        grep: 'Grep',
+      /** By the tool's own name. A tool that is not here shows the English the hub sends. */
+      builtin: {
+        get_current_datetime: {
+          title: 'Current date and time',
+          description: 'Lets the model read the current date and time.',
+        },
+        generate_image: {
+          title: 'Image generation',
+          description: 'Lets text models generate images while they answer in a chat.',
+        },
+        read_file: {
+          title: 'Read file',
+          description: 'Lets the model read files from disk, as text or as raw bytes.',
+        },
+        write_file: {
+          title: 'Write file',
+          description: 'Lets the model write text content to files on disk.',
+        },
+        edit_file: {
+          title: 'Edit file',
+          description: 'Lets the model replace exact text in files read in this chat.',
+        },
+        replace_range: {
+          title: 'Replace range',
+          description: 'Lets the model replace line ranges in files read in this chat.',
+        },
+        apply_patch: {
+          title: 'Apply patch',
+          description:
+            'Lets the model apply context-anchored changes across multiple text files at once. Target files must remain exclusively writable by MangoStudio while it runs.',
+        },
+        create_file: {
+          title: 'Create file',
+          description: 'Lets the model create new text files without overwriting existing paths.',
+        },
+        delete_file: {
+          title: 'Delete file',
+          description: 'Lets the model delete regular files it has read in this chat.',
+        },
+        move_file: {
+          title: 'Move file',
+          description:
+            'Lets the model move or rename regular files without overwriting existing paths.',
+        },
+        list_directory: {
+          title: 'List directory',
+          description: 'Lets the model list files and directories on disk.',
+        },
+        glob: {
+          title: 'Glob',
+          description: 'Lets the model find files and directories by glob pattern.',
+        },
+        grep: {
+          title: 'Grep',
+          description: 'Lets the model search file contents with regular expressions.',
+        },
+        delegate_to_agent: {
+          title: 'Delegate to agent',
+          description: 'Lets primary agents delegate bounded work to configured subagents.',
+        },
+        skill: {
+          title: 'Skills',
+          description: 'Lets the model load installed Agent Skills and their bundled files.',
+        },
+        ask_user_question: {
+          title: 'Ask user questions',
+          description:
+            'Lets the model ask you multiple-choice questions in the middle of a task, on a card in the chat.',
+        },
+        todo_write: {
+          title: 'Write todo list',
+          description:
+            'Lets the model keep a task list for work with several steps, shown as a checklist in the chat.',
+        },
+        todo_read: {
+          title: 'Read todo list',
+          description: "Lets the model read back the chat's task list.",
+        },
+        bash: {
+          title: 'Bash shell',
+          description: 'Lets the model run commands with the Bash shell.',
+        },
+        zsh: { title: 'Zsh shell', description: 'Lets the model run commands with the Zsh shell.' },
+        powershell: {
+          title: 'PowerShell',
+          description: 'Lets the model run commands with PowerShell.',
+        },
       },
-      toolDescriptions: {
-        readFile: 'Lets the model read files from disk, as text or as raw bytes.',
-        writeFile: 'Lets the model write text content to files on disk.',
-        editFile: 'Lets the model replace exact text in files read in this chat.',
-        replaceRange: 'Lets the model replace line ranges in files read in this chat.',
-        applyPatch:
-          'Lets the model apply context-anchored changes across multiple text files at once. Target files must remain exclusively writable by MangoStudio while it runs.',
-        createFile: 'Lets the model create new text files without overwriting existing paths.',
-        deleteFile: 'Lets the model delete regular files it has read in this chat.',
-        moveFile: 'Lets the model move or rename regular files without overwriting existing paths.',
-        listDirectory: 'Lets the model list files and directories on disk.',
-        glob: 'Lets the model find files and directories by glob pattern.',
-        grep: 'Lets the model search file contents with regular expressions.',
-      },
+      /** By parameter name, the same for every tool that has it. */
       parameters: {
-        allowedPathsLabel: 'Allowed paths',
-        allowedPathsDescription: 'Paths the tool is allowed to access. Leave empty to allow all.',
-        deniedPathsLabel: 'Denied paths',
-        deniedPathsDescription:
-          'Paths the tool is denied from accessing. Leave empty to deny none.',
+        allowedPaths: {
+          label: 'Allowed paths',
+          description: 'Paths the tool is allowed to access. Leave empty to allow all.',
+        },
+        deniedPaths: {
+          label: 'Denied paths',
+          description: 'Paths the tool is denied from accessing. Leave empty to deny none.',
+        },
+        timezone: {
+          label: 'Default timezone',
+          description:
+            'IANA timezone used when the model does not name one, such as America/Sao_Paulo.',
+        },
+        locale: {
+          label: 'Default locale',
+          description: 'BCP 47 locale used when the model does not name one, such as en-US.',
+        },
+        letAiDecideQuality: {
+          label: 'Let AI decide quality',
+          description: 'When enabled, the AI can choose different image sizes per request.',
+        },
+        defaultQuality: {
+          label: 'Default image quality',
+          description: 'Quality used when the model does not request one.',
+        },
+        maxImagesPerCall: {
+          label: 'Maximum images per call',
+          description: 'Upper limit for a single tool call, even if the model asks for more.',
+        },
+        defaultModel: {
+          label: 'Default image model',
+          description: 'Auto uses the first available image model.',
+        },
+        maxResults: {
+          label: 'Maximum matches',
+          description: 'The most matches a single call returns.',
+        },
+        maxMatchesPerFile: {
+          label: 'Maximum matches per file',
+          description: 'Prevents a single file from filling the result list.',
+        },
+        maxFileSizeBytes: {
+          label: 'Maximum file size (bytes)',
+          description:
+            'A folder search skips and counts files larger than this to avoid slow scans. A file named directly is searched up to 10 MB.',
+        },
+        includeDotfiles: {
+          label: 'Include dotfiles',
+          description:
+            'When enabled, files and directories whose names start with "." are included.',
+        },
+        absolute: {
+          label: 'Return absolute paths',
+          description:
+            "When enabled, results are absolute paths instead of paths relative to the chat's folder.",
+        },
+        timeoutSeconds: {
+          label: 'Timeout (seconds)',
+          description: 'Maximum time this tool may run before execution is cancelled.',
+        },
+        maxOutputBytes: {
+          label: 'Maximum output (bytes)',
+          description: 'Upper bound on captured stdout and stderr, for each stream.',
+        },
+        allowedEnvVars: {
+          label: 'Forwarded secret variables',
+          description:
+            'Exact names of environment variables to pass to commands even when they look like secrets (e.g. GITHUB_TOKEN). One per line. Leave empty to withhold every auto-detected secret.',
+        },
+        deniedEnvVars: {
+          label: 'Blocked variables',
+          description:
+            'Exact names of environment variables to always withhold from commands, on top of the auto-detected secrets. One per line.',
+        },
+        checkpointWorkspaceWrites: {
+          label: 'Checkpoint workspace writes',
+          description:
+            'Before each command, snapshot the files git tracks or would track under the chat working directory (up to 500 files and 16 MiB), then record what the command changed so a revert can restore it. Adds a snapshot cost to every command. Files git ignores, paths outside the working directory, and git state itself are not covered. Changes are found by comparing files before and after the command, so a file another program edits while the command runs is recorded as the command’s and a revert undoes it too. When the workspace is not a git repository or is over the limits, the revert dialog keeps its shell warning.',
+        },
+      },
+      /** A parameter that means something else on one tool. */
+      parametersOf: {
+        generate_image: {
+          timeoutSeconds: {
+            label: 'Timeout (seconds)',
+            description:
+              'Maximum time for one call. Its images are made one after another and share this time.',
+          },
+        },
       },
       pathList: {
         add: 'Add',

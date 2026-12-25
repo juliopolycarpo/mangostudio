@@ -1173,46 +1173,196 @@ export const messages = {
       saveError: 'Falha ao salvar as configurações da ferramenta',
       noTools: 'Nenhuma ferramenta disponível.',
       autoModelOption: 'Automático (primeiro disponível)',
-      letAiDecideQualityLabel: 'IA decide a qualidade',
-      letAiDecideQualityDescription:
-        'Quando ativado, a IA pode escolher diferentes tamanhos de imagem por solicitação.',
-      toolNames: {
-        readFile: 'Ler arquivo',
-        writeFile: 'Escrever arquivo',
-        editFile: 'Editar arquivo',
-        replaceRange: 'Substituir trecho',
-        applyPatch: 'Aplicar patch',
-        createFile: 'Criar arquivo',
-        deleteFile: 'Excluir arquivo',
-        moveFile: 'Mover arquivo',
-        listDirectory: 'Listar diretório',
-        glob: 'Glob',
-        grep: 'Grep',
+      /** By the tool's own name. A tool that is not here shows the English the hub sends. */
+      builtin: {
+        get_current_datetime: {
+          title: 'Data e hora atuais',
+          description: 'Permite que o modelo consulte a data e a hora atuais.',
+        },
+        generate_image: {
+          title: 'Geração de imagens',
+          description: 'Permite que modelos de texto gerem imagens enquanto respondem em um chat.',
+        },
+        read_file: {
+          title: 'Ler arquivo',
+          description:
+            'Permite que o modelo leia arquivos do disco, como texto ou como bytes brutos.',
+        },
+        write_file: {
+          title: 'Escrever arquivo',
+          description: 'Permite que o modelo escreva conteúdo de texto em arquivos no disco.',
+        },
+        edit_file: {
+          title: 'Editar arquivo',
+          description: 'Permite que o modelo substitua texto exato em arquivos lidos neste chat.',
+        },
+        replace_range: {
+          title: 'Substituir trecho',
+          description:
+            'Permite que o modelo substitua trechos de linhas em arquivos lidos neste chat.',
+        },
+        apply_patch: {
+          title: 'Aplicar patch',
+          description:
+            'Permite que o modelo aplique alterações ancoradas por contexto em vários arquivos de texto de uma só vez. Os arquivos de destino devem permanecer graváveis exclusivamente pelo MangoStudio durante a execução.',
+        },
+        create_file: {
+          title: 'Criar arquivo',
+          description:
+            'Permite que o modelo crie novos arquivos de texto sem sobrescrever caminhos existentes.',
+        },
+        delete_file: {
+          title: 'Excluir arquivo',
+          description: 'Permite que o modelo exclua arquivos regulares lidos neste chat.',
+        },
+        move_file: {
+          title: 'Mover arquivo',
+          description:
+            'Permite que o modelo mova ou renomeie arquivos regulares sem sobrescrever caminhos existentes.',
+        },
+        list_directory: {
+          title: 'Listar diretório',
+          description: 'Permite que o modelo liste arquivos e diretórios no disco.',
+        },
+        glob: {
+          title: 'Encontrar arquivos (glob)',
+          description: 'Permite que o modelo encontre arquivos e diretórios por padrão glob.',
+        },
+        grep: {
+          title: 'Pesquisar em arquivos (grep)',
+          description:
+            'Permite que o modelo pesquise o conteúdo de arquivos com expressões regulares.',
+        },
+        delegate_to_agent: {
+          title: 'Delegar a um agente',
+          description:
+            'Permite que agentes principais deleguem tarefas delimitadas aos subagentes configurados.',
+        },
+        skill: {
+          title: 'Skills',
+          description:
+            'Permite que o modelo carregue as Agent Skills instaladas e os arquivos que as acompanham.',
+        },
+        ask_user_question: {
+          title: 'Fazer perguntas ao usuário',
+          description:
+            'Permite que o modelo faça perguntas de múltipla escolha no meio de uma tarefa, em um cartão no chat.',
+        },
+        todo_write: {
+          title: 'Escrever lista de tarefas',
+          description:
+            'Permite que o modelo mantenha uma lista de tarefas para trabalhos com várias etapas, exibida como checklist no chat.',
+        },
+        todo_read: {
+          title: 'Ler lista de tarefas',
+          description: 'Permite que o modelo releia a lista de tarefas do chat.',
+        },
+        bash: {
+          title: 'Shell Bash',
+          description: 'Permite que o modelo execute comandos com o shell Bash.',
+        },
+        zsh: {
+          title: 'Shell Zsh',
+          description: 'Permite que o modelo execute comandos com o shell Zsh.',
+        },
+        powershell: {
+          title: 'PowerShell',
+          description: 'Permite que o modelo execute comandos com o PowerShell.',
+        },
       },
-      toolDescriptions: {
-        readFile: 'Permite que o modelo leia arquivos do disco, como texto ou como bytes brutos.',
-        writeFile: 'Permite que o modelo escreva conteúdo de texto em arquivos no disco.',
-        editFile: 'Permite que o modelo substitua texto exato em arquivos lidos neste chat.',
-        replaceRange:
-          'Permite que o modelo substitua trechos de linhas em arquivos lidos neste chat.',
-        applyPatch:
-          'Permite que o modelo aplique alterações ancoradas por contexto em vários arquivos de texto de uma só vez. Os arquivos de destino devem permanecer graváveis exclusivamente pelo MangoStudio durante a execução.',
-        createFile:
-          'Permite que o modelo crie novos arquivos de texto sem sobrescrever caminhos existentes.',
-        deleteFile: 'Permite que o modelo exclua arquivos regulares lidos neste chat.',
-        moveFile:
-          'Permite que o modelo mova ou renomeie arquivos regulares sem sobrescrever caminhos existentes.',
-        listDirectory: 'Permite que o modelo liste arquivos e diretórios no disco.',
-        glob: 'Permite que o modelo encontre arquivos e diretórios por padrão glob.',
-        grep: 'Permite que o modelo pesquise o conteúdo de arquivos com expressões regulares.',
-      },
+      /** By parameter name, the same for every tool that has it. */
       parameters: {
-        allowedPathsLabel: 'Caminhos permitidos',
-        allowedPathsDescription:
-          'Caminhos que a ferramenta pode acessar. Deixe vazio para permitir todos.',
-        deniedPathsLabel: 'Caminhos negados',
-        deniedPathsDescription:
-          'Caminhos que a ferramenta não pode acessar. Deixe vazio para não negar nenhum.',
+        allowedPaths: {
+          label: 'Caminhos permitidos',
+          description: 'Caminhos que a ferramenta pode acessar. Deixe vazio para permitir todos.',
+        },
+        deniedPaths: {
+          label: 'Caminhos negados',
+          description:
+            'Caminhos que a ferramenta não pode acessar. Deixe vazio para não negar nenhum.',
+        },
+        timezone: {
+          label: 'Fuso horário padrão',
+          description:
+            'Fuso horário IANA usado quando o modelo não informa um, como America/Sao_Paulo.',
+        },
+        locale: {
+          label: 'Localidade padrão',
+          description: 'Localidade BCP 47 usada quando o modelo não informa uma, como pt-BR.',
+        },
+        letAiDecideQuality: {
+          label: 'IA decide a qualidade',
+          description:
+            'Quando ativado, a IA pode escolher diferentes tamanhos de imagem por solicitação.',
+        },
+        defaultQuality: {
+          label: 'Qualidade de imagem padrão',
+          description: 'Qualidade usada quando o modelo não pede uma.',
+        },
+        maxImagesPerCall: {
+          label: 'Máximo de imagens por chamada',
+          description: 'Limite de uma única chamada da ferramenta, mesmo que o modelo peça mais.',
+        },
+        defaultModel: {
+          label: 'Modelo de imagem padrão',
+          description: 'Automático usa o primeiro modelo de imagem disponível.',
+        },
+        maxResults: {
+          label: 'Máximo de resultados',
+          description: 'O maior número de resultados que uma única chamada retorna.',
+        },
+        maxMatchesPerFile: {
+          label: 'Máximo de resultados por arquivo',
+          description: 'Impede que um único arquivo ocupe toda a lista de resultados.',
+        },
+        maxFileSizeBytes: {
+          label: 'Tamanho máximo de arquivo (bytes)',
+          description:
+            'Uma pesquisa em pasta pula e conta os arquivos maiores que isso, para não ficar lenta. Um arquivo indicado diretamente é pesquisado até 10 MB.',
+        },
+        includeDotfiles: {
+          label: 'Incluir arquivos ocultos',
+          description: 'Quando ativado, inclui arquivos e diretórios cujo nome começa com ".".',
+        },
+        absolute: {
+          label: 'Retornar caminhos absolutos',
+          description:
+            'Quando ativado, os resultados são caminhos absolutos em vez de relativos à pasta do chat.',
+        },
+        timeoutSeconds: {
+          label: 'Tempo limite (segundos)',
+          description:
+            'Tempo máximo que esta ferramenta pode rodar antes de a execução ser cancelada.',
+        },
+        maxOutputBytes: {
+          label: 'Saída máxima (bytes)',
+          description: 'Limite do que é capturado de stdout e stderr, para cada um.',
+        },
+        allowedEnvVars: {
+          label: 'Variáveis secretas repassadas',
+          description:
+            'Nomes exatos de variáveis de ambiente que os comandos recebem mesmo quando parecem segredos (ex.: GITHUB_TOKEN). Uma por linha. Deixe vazio para reter todo segredo detectado.',
+        },
+        deniedEnvVars: {
+          label: 'Variáveis bloqueadas',
+          description:
+            'Nomes exatos de variáveis de ambiente que os comandos nunca recebem, além dos segredos detectados. Uma por linha.',
+        },
+        checkpointWorkspaceWrites: {
+          label: 'Registrar alterações na pasta de trabalho',
+          description:
+            'Antes de cada comando, registra os arquivos que o git rastreia ou rastrearia na pasta de trabalho do chat (até 500 arquivos e 16 MiB) e depois o que o comando alterou, para que uma reversão possa restaurar. Acrescenta o custo desse registro a cada comando. Não cobre arquivos ignorados pelo git, caminhos fora da pasta de trabalho nem o estado do próprio git. As alterações são encontradas comparando os arquivos antes e depois do comando, então um arquivo que outro programa editar durante a execução é registrado como do comando e também é desfeito na reversão. Quando a pasta não é um repositório git ou passa dos limites, o diálogo de reversão mantém o aviso sobre o shell.',
+        },
+      },
+      /** A parameter that means something else on one tool. */
+      parametersOf: {
+        generate_image: {
+          timeoutSeconds: {
+            label: 'Tempo limite (segundos)',
+            description:
+              'Tempo máximo de uma chamada. As imagens dela são feitas uma após a outra e dividem esse tempo.',
+          },
+        },
       },
       pathList: {
         add: 'Adicionar',

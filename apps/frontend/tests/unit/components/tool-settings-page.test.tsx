@@ -2,8 +2,9 @@
  * Unit tests for ToolSettingsPage component.
  */
 
-import { describe, expect, it, jest } from 'bun:test';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 
+import { ptBR } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 
 import { ToolSettingsPage } from '../../../src/features/settings/tools/components/ToolSettingsPage';
@@ -55,6 +56,8 @@ const TOOLS_RESPONSE = {
 };
 
 describe('ToolSettingsPage', () => {
+  afterEach(() => localStorage.removeItem('mangostudio:locale'));
+
   const fetchScenario = installFetchScenario();
 
   it('shows loading state', () => {
@@ -89,6 +92,50 @@ describe('ToolSettingsPage', () => {
     expect(screen.getByText('System')).toBeInTheDocument();
     expect(screen.getByText('Image')).toBeInTheDocument();
     expect(screen.getByText('Interaction')).toBeInTheDocument();
+  });
+
+  it('shows tools and their settings in Portuguese, and an unknown tool as the hub sent it', async () => {
+    localStorage.setItem('mangostudio:locale', 'pt-BR');
+    const timeout = {
+      name: 'timeoutSeconds',
+      label: 'Timeout (seconds)',
+      description: 'Maximum time.',
+      type: 'number',
+      required: true,
+    };
+    const tool = (name: string, title: string) => ({
+      ...TOOLS_RESPONSE.tools[0],
+      name,
+      title,
+      parameters: { timeoutSeconds: 30 },
+      parameterDescriptors: [timeout],
+    });
+    fetchScenario.respondWithJson('GET', '/api/settings/tools', {
+      body: {
+        tools: [
+          TOOLS_RESPONSE.tools[0],
+          tool('bash', 'Bash shell'),
+          tool('generate_image', 'Image generation'),
+          tool('newer_tool', 'Newer tool'),
+        ],
+      },
+    });
+
+    render(<ToolSettingsPage />);
+
+    expect(await screen.findByText('Data e hora atuais')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Fuso horário padrão' })).toHaveValue('UTC');
+    expect(screen.getByText('Shell Bash')).toBeInTheDocument();
+    expect(screen.getAllByRole('spinbutton', { name: 'Tempo limite (segundos)' })).toHaveLength(2);
+    // The same parameter name means something else on the image tool.
+    expect(
+      screen.getByText(ptBR.settings.tools.parameters.timeoutSeconds.description)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(ptBR.settings.tools.parametersOf.generate_image.timeoutSeconds.description)
+    ).toBeInTheDocument();
+    expect(screen.getByText('Newer tool')).toBeInTheDocument();
+    expect(screen.getByRole('spinbutton', { name: 'Timeout (seconds)' })).toBeInTheDocument();
   });
 
   it('uses localized names and descriptions for file mutation tools', async () => {

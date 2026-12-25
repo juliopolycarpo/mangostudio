@@ -1,6 +1,9 @@
 import type { ToolSettingsDescriptor } from '@mangostudio/shared/tool-settings';
 
 import { CheckboxRow } from '@/components/settings/CheckboxRow';
+import { settingsMessages } from '@/features/settings/settings-i18n';
+import { toolText } from '@/features/settings/tools/lib/tool-text';
+import { useI18n } from '@/hooks/use-i18n';
 
 interface AgentToolPickerProps {
   readonly label: string;
@@ -19,6 +22,7 @@ export function AgentToolPicker({
   disabled = false,
   onChange,
 }: AgentToolPickerProps) {
+  const { t } = useI18n(settingsMessages);
   const selected = new Set(selectedToolNames);
 
   return (
@@ -31,7 +35,7 @@ export function AgentToolPicker({
           {tools.map((tool) => (
             <CheckboxRow
               key={tool.name}
-              label={tool.title}
+              label={toolText(tool, t.settings.tools).title}
               description={tool.name}
               checked={selected.has(tool.name)}
               onChange={(checked) =>

@@ -68,6 +68,7 @@ describe('ToolParameterField', () => {
   it('shows the first option when the stored value matches none', () => {
     render(
       <ToolParameterField
+        toolName="read_file"
         descriptor={SELECT_DESCRIPTOR}
         value="retired"
         onChange={jest.fn()}
@@ -82,6 +83,7 @@ describe('ToolParameterField', () => {
     const onChange = jest.fn();
     render(
       <ToolParameterField
+        toolName="read_file"
         descriptor={SELECT_DESCRIPTOR}
         value="retired"
         onChange={onChange}
@@ -98,6 +100,7 @@ describe('ToolParameterField', () => {
     const onChange = jest.fn();
     render(
       <ToolParameterField
+        toolName="read_file"
         descriptor={MODEL_DESCRIPTOR}
         value="dall-e-2"
         onChange={onChange}
@@ -126,6 +129,7 @@ describe('ToolParameterField number editing', () => {
     const onChange = jest.fn();
     const view = render(
       <ToolParameterField
+        toolName="read_file"
         descriptor={descriptor}
         value={value}
         onChange={onChange}
@@ -197,6 +201,7 @@ describe('ToolParameterField number editing', () => {
     fireEvent.change(input, { target: { value: '100' } });
     rerender(
       <ToolParameterField
+        toolName="read_file"
         descriptor={NUMBER_DESCRIPTOR}
         value={90}
         onChange={onChange}
@@ -208,6 +213,7 @@ describe('ToolParameterField number editing', () => {
     expect(input.value).toBe('90');
     rerender(
       <ToolParameterField
+        toolName="read_file"
         descriptor={NUMBER_DESCRIPTOR}
         value={120}
         onChange={onChange}
@@ -243,6 +249,7 @@ describe('ToolParameterField list editing', () => {
           remote change
         </button>
         <ToolParameterField
+          toolName="read_file"
           descriptor={STRING_LIST_DESCRIPTOR}
           value={value}
           onChange={(next) => {
@@ -286,6 +293,7 @@ describe('ToolParameterField path list', () => {
     const onChange = jest.fn();
     render(
       <ToolParameterField
+        toolName="read_file"
         descriptor={{ name: 'allowedPaths', label: 'Allowed', type: 'path_list', required: false }}
         value={[{ path: '/srv/a', enabled: true }]}
         onChange={onChange}
@@ -309,6 +317,7 @@ describe('ToolParameterField path list', () => {
   it('names every control after the path it changes', () => {
     render(
       <ToolParameterField
+        toolName="read_file"
         descriptor={{ name: 'allowedPaths', label: 'Allowed', type: 'path_list', required: false }}
         value={[
           { path: '/srv/a', enabled: true },

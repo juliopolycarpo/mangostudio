@@ -3,7 +3,6 @@
  * switch that turns it on, and the parameters it exposes underneath.
  */
 
-import type { LoadedMessages, Messages } from '@mangostudio/shared/i18n';
 import type {
   ToolSettingsDescriptor,
   ToolSettingsListResponse,
@@ -21,6 +20,7 @@ import { changedFields, rebaseDraft } from '@/lib/rebase-draft';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { useUpdateToolSetting } from '../hooks/use-tool-settings';
+import { toolText } from '../lib/tool-text';
 import { toolSettingsKeys } from '../queries';
 import { ToolParameterField } from './ToolParameterField';
 
@@ -37,37 +37,13 @@ interface ToolSettingsRowProps {
   descriptor: ToolSettingsDescriptor;
 }
 
-/** The built-in file tools whose name and description the locale files carry. */
-const TOOL_TEXT_KEYS = {
-  read_file: 'readFile',
-  write_file: 'writeFile',
-  edit_file: 'editFile',
-  replace_range: 'replaceRange',
-  apply_patch: 'applyPatch',
-  create_file: 'createFile',
-  delete_file: 'deleteFile',
-  move_file: 'moveFile',
-  list_directory: 'listDirectory',
-  glob: 'glob',
-  grep: 'grep',
-} as const satisfies Record<string, keyof Messages['settings']['tools']['toolNames']>;
-
-function getTranslatedToolText(descriptor: ToolSettingsDescriptor, t: LoadedMessages<'settings'>) {
-  const s = t.settings.tools;
-  const key = Object.hasOwn(TOOL_TEXT_KEYS, descriptor.name)
-    ? TOOL_TEXT_KEYS[descriptor.name as keyof typeof TOOL_TEXT_KEYS]
-    : undefined;
-  if (!key) return { title: descriptor.title, description: descriptor.description };
-  return { title: s.toolNames[key], description: s.toolDescriptions[key] };
-}
-
 export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
   const { t } = useI18n(settingsMessages);
   const s = t.settings.tools;
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { mutateAsync, isPending: isMutationPending } = useUpdateToolSetting();
-  const translated = getTranslatedToolText(descriptor, t);
+  const text = toolText(descriptor, s);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
   const activeParameterSaveRef = useRef<Record<string, unknown> | null>(null);
@@ -263,14 +239,14 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
     <div>
       <SettingsRow
         as={descriptor.canDisable ? 'label' : 'div'}
-        label={<span className="font-semibold">{translated.title}</span>}
-        hint={translated.description}
+        label={<span className="font-semibold">{text.title}</span>}
+        hint={text.description}
       >
         {descriptor.canDisable ? (
           <ToggleSwitch
             checked={enabled}
             onChange={() => void handleToggle()}
-            aria-label={translated.title}
+            aria-label={text.title}
           />
         ) : (
           <span className="block text-right text-xs text-fg-muted">{s.cannotDisable}</span>
@@ -287,6 +263,7 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
             return (
               <ToolParameterField
                 key={pd.name}
+                toolName={descriptor.name}
                 descriptor={pd}
                 value={params[pd.name]}
                 onChange={(v) => handleParamChange(pd.name, v)}
