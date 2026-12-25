@@ -1,7 +1,7 @@
 import type { Environment, RuntimeRemoval } from '@mangostudio/shared/environments';
 import type { RuntimeCapabilityManifest } from '@mangostudio/shared/runtime-contract';
 import { Cable, Check, Pencil, Plus, Server, Trash2, Unplug, X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -117,6 +117,15 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
     removing && runtimeRemoval.data?.runtimeRemoval?.allowed === true
   );
   const busy = connect.isPending || disconnect.isPending || update.isPending || remove.isPending;
+  const editButton = useRef<HTMLButtonElement>(null);
+  const editEnded = useRef(false);
+  // The control that ended the edit is gone with it, which leaves the focus on the page body.
+  // Not before the save has settled: until then the button is disabled and takes no focus.
+  useEffect(() => {
+    if (editing || busy || !editEnded.current) return;
+    editEnded.current = false;
+    if (document.activeElement === document.body) editButton.current?.focus();
+  }, [editing, busy]);
   const state = environment.status.state;
   // An attempt can take minutes (a cold image pull may run for half an hour), so its button stops
   // it. The hub answers a Connect only when it settles, which makes a pending one an attempt too.
@@ -150,17 +159,21 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
     }
   };
 
+  const endEditing = () => {
+    editEnded.current = true;
+    setEditing(false);
+  };
+
   const saveName = async () => {
     const nextName = name.trim();
     if (!nextName || nextName === environment.name) {
-      setName(environment.name);
-      setEditing(false);
+      cancelEditing();
       return;
     }
     setActionError(null);
     try {
       await update.mutateAsync({ id: environment.id, updates: { name: nextName } });
-      setEditing(false);
+      endEditing();
     } catch (error) {
       setActionError(resolveApiErrorMessage(error, labels.updateFailed));
     }
@@ -168,7 +181,7 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
 
   const cancelEditing = () => {
     setName(environment.name);
-    setEditing(false);
+    endEditing();
   };
 
   const removeEnvironment = async () => {
@@ -205,6 +218,8 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
                 <span className="sr-only">{labels.nameLabel}</span>
                 <input
                   value={name}
+                  // eslint-disable-next-line jsx-a11y/no-autofocus -- "Edit name" opens this field at the other end of the card; focus also scrolls to it.
+                  autoFocus
                   onChange={(event) => setName(event.target.value)}
                   onKeyDown={(event) => {
                     if (isComposingKey(event.nativeEvent)) return;
@@ -348,6 +363,7 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
         {!environment.virtual && !editing ? (
           <>
             <Button
+              ref={editButton}
               variant="subtle"
               size="sm"
               onClick={() => {

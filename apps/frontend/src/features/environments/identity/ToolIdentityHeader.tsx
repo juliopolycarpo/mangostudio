@@ -69,7 +69,7 @@ export function ToolIdentityHeader({
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         {actions}
         <ToolIdentityMenu identity={identity} defaultName={defaultName} />
       </div>
