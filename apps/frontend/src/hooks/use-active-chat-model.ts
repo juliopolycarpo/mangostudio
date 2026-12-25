@@ -9,6 +9,8 @@ interface UseActiveChatModelParams {
   /** Whether the hub has answered with a catalog yet (`useModelCatalog().isResolved`). */
   readonly isCatalogResolved: boolean;
   readonly currentTextModel?: string | null;
+  /** Replies tie a chat to their provider; before the first one, any model may be picked. */
+  readonly hasTurns: boolean;
   /** `chat.model`, which a chat created through the API may carry. */
   readonly currentChatModel?: string | null;
   /** The model of the selected agent, when it sets one. */
@@ -23,6 +25,7 @@ export function useActiveChatModel({
   catalog,
   isCatalogResolved,
   currentTextModel,
+  hasTurns,
   currentChatModel,
   agentModel,
   lastUsedModel,
@@ -49,10 +52,10 @@ export function useActiveChatModel({
     !isCatalogResolved || (!(currentTextModel || currentChatModel) && isChoicePending);
 
   const lockedProvider = useMemo((): ProviderType | null => {
-    if (!currentTextModel) return null;
+    if (!currentTextModel || !hasTurns) return null;
     const modelOption = activeModels.find((model) => model.modelId === currentTextModel);
     return modelOption?.provider ?? null;
-  }, [activeModels, currentTextModel]);
+  }, [activeModels, currentTextModel, hasTurns]);
 
   // Whose settings the next turn uses. Unlike `lockedProvider` it is known for
   // a chat with no model stored yet, which runs on the first active model.

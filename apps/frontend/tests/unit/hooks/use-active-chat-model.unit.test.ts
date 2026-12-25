@@ -21,7 +21,7 @@ const CATALOG = {
 
 function activeModel(sources: Partial<Parameters<typeof useActiveChatModel>[0]>) {
   return renderHook(() =>
-    useActiveChatModel({ catalog: CATALOG, isCatalogResolved: true, ...sources })
+    useActiveChatModel({ catalog: CATALOG, isCatalogResolved: true, hasTurns: false, ...sources })
   ).result.current;
 }
 
@@ -43,6 +43,23 @@ describe('useActiveChatModel', () => {
     expect(
       activeModel({ isChoicePending: true, currentTextModel: 'first-model' }).isModelResolving
     ).toBe(false);
+  });
+});
+
+describe('the provider lock', () => {
+  const providers = ['deepseek', 'openai'] as const;
+  const catalog = {
+    ...CATALOG,
+    textModels: CATALOG.textModels.map((model, index) => ({
+      ...model,
+      provider: providers[index],
+    })),
+  };
+
+  it('starts with the first reply, not with the model picked before it', () => {
+    const picked = { catalog, currentTextModel: 'first-model' };
+    expect(activeModel({ ...picked, hasTurns: false }).lockedProvider).toBeNull();
+    expect(activeModel({ ...picked, hasTurns: true }).lockedProvider).toBe('deepseek');
   });
 });
 

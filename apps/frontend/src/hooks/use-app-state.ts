@@ -23,10 +23,11 @@ export function useAppState() {
   const navigate = useNavigate();
   const optimistic = useOptimisticMessages();
   const currentChat = chats.currentChat;
+  const currentChatHasTurns = useChatHasTurns(chats.currentChatId);
   const runnerSelection = useRunnerSelection({
     currentChatId: chats.currentChatId,
     currentChat,
-    currentChatHasTurns: useChatHasTurns(chats.currentChatId),
+    currentChatHasTurns,
     updateChat: chats.updateChat,
     defaultWorkdir: settings.workspaceSettings.defaultWorkdir,
     addRecentWorkdir: settings.addRecentWorkdir,
@@ -39,6 +40,7 @@ export function useAppState() {
     catalog: catalog.catalog,
     isCatalogResolved: catalog.isResolved,
     currentTextModel: chats.currentChatId ? currentChat?.textModel : newChatModel,
+    hasTurns: currentChatHasTurns,
     currentChatModel: currentChat?.model,
     agentModel: runnerSelection.selectedAgent?.model,
     lastUsedModel: lastUsed.lastUsedModel,
