@@ -45,6 +45,9 @@ export function TerminalIndexPage() {
   const activeId = openIds[environmentId] ?? null;
   const showSession = (id: string | null) =>
     setOpenIds((current) => ({ ...current, [environmentId]: id }));
+  // The session "New terminal" just opened, until the user shows or hides a
+  // row: only that one takes the keyboard.
+  const [justOpenedId, setJustOpenedId] = useState<string | null>(null);
   const [closingId, setClosingId] = useState<string | null>(null);
 
   const {
@@ -100,7 +103,10 @@ export function TerminalIndexPage() {
     openMutation.mutate(
       { environmentId },
       {
-        onSuccess: (session) => showSession(session.id),
+        onSuccess: (session) => {
+          showSession(session.id);
+          setJustOpenedId(session.id);
+        },
         onError: (error) => toast(openFailureMessage(t, error), 'error'),
       }
     );
@@ -196,7 +202,10 @@ export function TerminalIndexPage() {
                       type="button"
                       variant="subtle"
                       size="sm"
-                      onClick={() => showSession(open ? null : session.id)}
+                      onClick={() => {
+                        setJustOpenedId(null);
+                        showSession(open ? null : session.id);
+                      }}
                     >
                       {open ? t.terminal.page.hide : t.terminal.page.openHere}
                     </Button>
@@ -232,7 +241,12 @@ export function TerminalIndexPage() {
 
       {activeId ? (
         <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-stroke">
-          <LazyTerminalView key={activeId} sessionId={activeId} onExit={refreshTerminals} />
+          <LazyTerminalView
+            key={activeId}
+            sessionId={activeId}
+            takesFocus={activeId === justOpenedId}
+            onExit={refreshTerminals}
+          />
         </div>
       ) : null}
     </div>

@@ -36,6 +36,11 @@ function writeDimLine(term: Terminal, text: string): void {
 export interface TerminalViewProps {
   readonly sessionId: string;
   readonly onExit?: (exit: TerminalExit) => void;
+  /**
+   * Puts the keyboard in this terminal. For one the user just asked for; a
+   * terminal that is only shown again must leave the focus where it is.
+   */
+  readonly takesFocus?: boolean;
   /** Test seams; production callers never pass these. */
   readonly createSocket?: (url: string) => WebSocket;
   readonly resolveUrl?: (sessionId: string) => string;
@@ -52,7 +57,13 @@ export interface TerminalViewProps {
  * @example
  * <TerminalView sessionId={session.id} onExit={refetchSessions} />
  */
-export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: TerminalViewProps) {
+export function TerminalView({
+  sessionId,
+  onExit,
+  takesFocus = false,
+  createSocket,
+  resolveUrl,
+}: TerminalViewProps) {
   const { t } = useI18n();
   const { resolvedTheme, config } = useTheme();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -225,6 +236,12 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Theme and font size update in the effects below without remounting.
   }, []);
+
+  // Its own effect, after the mount: the refreshed session list can mount a new
+  // terminal before the caller hears that its request was the one that opened it.
+  useEffect(() => {
+    if (takesFocus) termRef.current?.focus();
+  }, [takesFocus]);
 
   useEffect(() => {
     ackAccountingRef.current = createAckAccounting({

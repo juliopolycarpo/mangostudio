@@ -16,10 +16,20 @@ import { flushAsyncRender, render, screen, waitFor, within } from '../../support
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { restoreRouter, routerWithLinkStub } from '../../support/mocks/router';
 
-function TerminalViewStub({ sessionId, onExit }: { sessionId: string; onExit?: () => void }) {
+function TerminalViewStub({
+  sessionId,
+  takesFocus,
+  onExit,
+}: {
+  sessionId: string;
+  takesFocus?: boolean;
+  onExit?: () => void;
+}) {
   return (
     <>
-      <div data-testid="terminal-view-stub">{sessionId}</div>
+      <div data-testid="terminal-view-stub" data-takes-focus={String(takesFocus)}>
+        {sessionId}
+      </div>
       <button type="button" onClick={() => onExit?.()}>
         End process
       </button>
@@ -260,6 +270,45 @@ describe('/terminal route', () => {
 
     expect(rows[1]).not.toHaveClass('bg-fill-selected');
     expect(within(rows[1]).getByRole('button', { name: 'Open here' })).toBeEnabled();
+  });
+
+  it('gives the keyboard to a terminal it just opened, not to one shown with Open here', async () => {
+    const user = userEvent.setup();
+    const opened = {
+      id: 'term-1',
+      environmentId: 'local',
+      chatId: null,
+      title: 'Terminal 1',
+      shell: 'bash',
+      cwd: null,
+      cols: 80,
+      rows: 24,
+      status: 'running',
+      attached: false,
+      createdAt: 1,
+      lastActivityAt: 1,
+    };
+    const expectTakesFocus = (takesFocus: boolean) =>
+      waitFor(() =>
+        expect(screen.getByTestId('terminal-view-stub').dataset.takesFocus).toBe(String(takesFocus))
+      );
+    mockLocalEnvironment();
+    render(<TerminalIndexPage />);
+    await screen.findByText('No terminals are open for this environment');
+
+    fetchScenario.respondWithJson('GET', '/api/terminals?environmentId=local', {
+      body: { sessions: [opened] },
+    });
+    fetchScenario.respondWithJson('POST', '/api/terminals', {
+      status: 201,
+      body: { session: opened },
+    });
+    await user.click(screen.getByRole('button', { name: 'New terminal' }));
+    await expectTakesFocus(true);
+
+    await user.click(screen.getByRole('button', { name: 'Hide' }));
+    await user.click(screen.getByRole('button', { name: 'Open here' }));
+    await expectTakesFocus(false);
   });
 
   it('offers a retry when the list cannot be read', async () => {
