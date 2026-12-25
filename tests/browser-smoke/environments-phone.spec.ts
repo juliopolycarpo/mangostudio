@@ -85,3 +85,32 @@ for (const locale of ['en', 'pt-BR'] as const) {
     await context.close();
   });
 }
+
+test('Edit name puts the caret in a visible field and gives the focus back', async ({
+  browser,
+}) => {
+  const context = await contextWithPairedEnvironment(browser, 'edit-name');
+  const page = await context.newPage();
+  // Short enough that the button at the foot of the card and its name at the top do not both fit.
+  await page.setViewportSize({ width: 375, height: 500 });
+  await page.goto('/environments');
+  const card = page.locator('[data-environment-id="workshop"]');
+  const edit = card.getByRole('button', { name: 'Edit name' });
+  const field = card.getByLabel('Environment name');
+
+  await edit.click();
+  await expect(field).toBeFocused();
+  await expect(field).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await expect(edit).toBeFocused();
+  await expect(edit).toBeInViewport({ ratio: 1 });
+
+  await page.keyboard.press('Enter');
+  await expect(field).toBeFocused();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' two');
+  await page.keyboard.press('Enter');
+  await expect(card.getByRole('heading', { name: 'Workshop two' })).toBeVisible();
+  await expect(edit).toBeFocused();
+  await context.close();
+});
