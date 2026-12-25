@@ -27,6 +27,7 @@ import {
   useConnectEnvironmentMutation,
   useDisconnectEnvironmentMutation,
   useEnvironmentEntitiesQuery,
+  useEnvironmentUsageQuery,
   useRemoveEnvironmentMutation,
   useRuntimeLifecycleQuery,
   useRuntimeSlotBytesQuery,
@@ -39,6 +40,7 @@ import { DirectUrlPanel } from './DirectUrlPanel';
 import { EntityPanel } from './EntityPanel';
 import { ENVIRONMENT_STATE_TONE } from './environment-status-tone';
 import { EnvironmentPageState } from './EnvironmentPageState';
+import { EnvironmentUsageNote, isEnvironmentUsed } from './EnvironmentUsageNote';
 import { InstallTrustToggle } from './InstallTrustToggle';
 import { RuntimeLifecyclePanel } from './RuntimeLifecyclePanel';
 import { RuntimePairingPanel } from './RuntimePairingPanel';
@@ -116,6 +118,7 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
     environment.id,
     removing && runtimeRemoval.data?.runtimeRemoval?.allowed === true
   );
+  const usage = useEnvironmentUsageQuery(environment.id, removing);
   const busy = connect.isPending || disconnect.isPending || update.isPending || remove.isPending;
   const editButton = useRef<HTMLButtonElement>(null);
   const editEnded = useRef(false);
@@ -198,6 +201,11 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
         setRemoveError(labels.runtimeNoLongerRemovable);
         void runtimeRemoval.refetch();
         return;
+      }
+      if (error instanceof ApiError && error.details?.reason === 'still-used') {
+        // A chat or server took the environment after the dialog had read its uses.
+        const { data } = await usage.refetch();
+        if (isEnvironmentUsed(data)) return;
       }
       setRemoveError(resolveApiErrorMessage(error, labels.removeFailed));
     }
@@ -401,11 +409,16 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
           confirmLabel={labels.remove}
           cancelLabel={labels.cancel}
           isPending={remove.isPending}
+          confirmDisabled={isEnvironmentUsed(usage.data)}
           onCancel={() => setRemoving(false)}
           onConfirm={() => void removeEnvironment()}
         >
-          <RuntimeKeptNote removal={runtimeRemoval.data?.runtimeRemoval} />
-          {runtimeRemoval.data?.runtimeRemoval?.allowed ? (
+          {isEnvironmentUsed(usage.data) ? (
+            <EnvironmentUsageNote usage={usage.data} />
+          ) : (
+            <RuntimeKeptNote removal={runtimeRemoval.data?.runtimeRemoval} />
+          )}
+          {runtimeRemoval.data?.runtimeRemoval?.allowed && !isEnvironmentUsed(usage.data) ? (
             <label className="flex cursor-pointer items-start gap-2 rounded-sm bg-control px-3 py-2 text-left text-sm text-fg">
               <Checkbox
                 checked={removeRuntime}

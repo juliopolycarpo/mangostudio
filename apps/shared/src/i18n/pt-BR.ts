@@ -3808,7 +3808,19 @@ export const messages = {
       save: 'Salvar',
       cancel: 'Cancelar',
       nameLabel: 'Nome do ambiente',
-      removeConfirm: 'Remover {name}? Chats que usam este ambiente precisam ser movidos antes.',
+      removeConfirm: 'Remover {name}? O MangoStudio esquece como acessar este ambiente.',
+      usage: {
+        title: 'Ele ainda está em uso e não pode ser removido.',
+        chats: 'Chats ({count})',
+        servers: 'Servidores MCP ({count})',
+        more: 'e mais {count}',
+        chatWithoutMessages: 'sem mensagens',
+        startedChats:
+          'Um chat com mensagens fica no ambiente dele, porque os arquivos, o histórico de desfazer e a sessão do agente estão lá. Exclua o chat para liberar o ambiente.',
+        emptyChats: 'Um chat sem mensagens também pode ser aberto e receber outro ambiente.',
+        serversHint: 'Edite um servidor para dar outro ambiente a ele, ou exclua-o.',
+        openServers: 'Abrir servidores MCP',
+      },
       removeDialogTitle: 'Remover ambiente',
       removeRuntimeBytes:
         'Também apagar o binário do runtime naquela máquina ({bytes}). As respostas em runtime.json e o log de auditoria permanecem.',

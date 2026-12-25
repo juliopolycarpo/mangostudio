@@ -2,6 +2,7 @@ import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 import type {
   CreateEnvironmentBody,
   Environment,
+  EnvironmentUsage,
   RuntimeRemoval,
   ToolchainSelection,
   UpdateEnvironmentBody,
@@ -56,6 +57,8 @@ export interface EnvironmentService {
   find(userId: string, id: string): Promise<Environment | null>;
   create(userId: string, input: CreateEnvironmentBody): Promise<Environment>;
   update(userId: string, id: string, input: UpdateEnvironmentBody): Promise<Environment>;
+  /** The chats and MCP servers that keep the environment from being removed. */
+  usage(userId: string, id: string): Promise<EnvironmentUsage>;
   /** Removes an environment and returns what may be left of its token. */
   remove(
     userId: string,
@@ -465,6 +468,11 @@ export function createEnvironmentService(
       }
     },
 
+    async usage(userId, id) {
+      await requireRecord(userId, id);
+      return await repository.usage(userId, id);
+    },
+
     async remove(userId, id, options = {}) {
       if (id === LOCAL_ENVIRONMENT_ID) {
         throw new EnvironmentServiceError('The Local environment cannot be removed.', 409);
@@ -595,7 +603,8 @@ function refuseUnremovable(id: string, result: 'ok' | 'removed' | 'referenced' |
   if (result === 'referenced') {
     throw new EnvironmentServiceError(
       `Environment "${id}" is still used by one or more chats or MCP servers.`,
-      409
+      409,
+      { reason: 'still-used', environmentId: id }
     );
   }
   if (result === 'missing') {

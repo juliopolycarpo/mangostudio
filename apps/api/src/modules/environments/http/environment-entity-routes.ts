@@ -3,6 +3,7 @@ import {
   EnvironmentIdSchema,
   EnvironmentListSchema,
   EnvironmentSchema,
+  EnvironmentUsageSchema,
   RuntimeLifecycleCancelResponseSchema,
   RuntimeLifecycleInstallBodySchema,
   RuntimeLifecycleStartResponseSchema,
@@ -154,6 +155,20 @@ export function createEnvironmentEntityRoutes(
             error: `Environment "${params.id}" was not found.`,
             code: ERROR_CODES.NOT_FOUND,
           });
+        }
+      )
+      .get(
+        '/environments/:id/usage',
+        {
+          params: environmentParams,
+          response: { 200: EnvironmentUsageSchema, ...ENVIRONMENT_ERRORS },
+        },
+        async ({ params, user, set }) => {
+          try {
+            return await service.usage(user?.id ?? '', params.id);
+          } catch (error) {
+            return environmentError(error, set);
+          }
         }
       )
       .put(

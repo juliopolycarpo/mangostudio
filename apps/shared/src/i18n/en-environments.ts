@@ -423,7 +423,19 @@ export const messages: FeatureMessages<'environments'> = {
       save: 'Save',
       cancel: 'Cancel',
       nameLabel: 'Environment name',
-      removeConfirm: 'Remove {name}? Chats using it must be moved first.',
+      removeConfirm: 'Remove {name}? MangoStudio forgets how to reach it.',
+      usage: {
+        title: 'It is still in use and cannot be removed yet.',
+        chats: 'Chats ({count})',
+        servers: 'MCP servers ({count})',
+        more: 'and {count} more',
+        chatWithoutMessages: 'no messages yet',
+        startedChats:
+          'A chat with messages stays on its environment, because its files, its undo history and its agent session are there. Delete the chat to free the environment.',
+        emptyChats: 'A chat without messages can also be opened and given another environment.',
+        serversHint: 'Edit a server to give it another environment, or delete it.',
+        openServers: 'Open MCP servers',
+      },
       removeDialogTitle: 'Remove environment',
       removeRuntimeBytes:
         'Also delete the runtime binary on that machine ({bytes}). The answers in runtime.json and the audit log stay.',

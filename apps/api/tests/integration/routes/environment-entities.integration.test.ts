@@ -8,10 +8,14 @@ import { RemoteError } from '@mangostudio/protocol';
 import type {
   CreateEnvironmentBody,
   Environment,
+  EnvironmentUsage,
   RuntimeLifecycleView,
   UpdateEnvironmentBody,
 } from '@mangostudio/shared/environments';
-import { RuntimeLifecycleViewSchema } from '@mangostudio/shared/environments';
+import {
+  EnvironmentUsageSchema,
+  RuntimeLifecycleViewSchema,
+} from '@mangostudio/shared/environments';
 import {
   RUNTIME_UPDATE_EXIT_CODE,
   type RuntimeUpdateCommitResult,
@@ -62,7 +66,7 @@ import {
   setRuntimeTokenStoreForTests,
 } from '../../../src/services/runtime-client/runtime-token-secrets';
 import { DiagnosticWarnCapture, expectHubLogEntry } from '../../support/diagnostic-warn-capture';
-import { insertTestChat, insertTestUser } from '../../support/factories';
+import { insertTestChat, insertTestMessage, insertTestUser } from '../../support/factories';
 import { connectFakeRuntime, type FakeRuntimeConnection } from '../../support/fake-runtime-host';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { jsonRequest } from '../../support/harness/json-request';
@@ -593,6 +597,73 @@ describe('environment entity routes', () => {
       error: 'Environment "active-box" is still used by one or more chats or MCP servers.',
     });
     expect(await repository.find(TEST_USER.id, 'active-box')).not.toBeNull();
+  });
+
+  it('names the chats and MCP servers that keep an environment from being removed', async () => {
+    const { app, repository } = createTestApp();
+    const environment = {
+      userId: TEST_USER.id,
+      name: 'Active box',
+      transportKind: 'stdio' as const,
+      config: {},
+      enabled: true,
+    };
+    await repository.create({ ...environment, id: 'active-box' });
+    await repository.create({ ...environment, id: 'other-box' });
+    await insertTestUser(TEST_USER);
+    for (let index = 1; index <= 7; index += 1) {
+      await insertTestChat(TEST_USER.id, {
+        id: `chat-${index}`,
+        title: `Chat ${index}`,
+        environmentId: 'active-box',
+        updatedAt: index,
+      });
+    }
+    await insertTestMessage('chat-7');
+    await insertTestMessage('chat-1');
+    await insertTestChat(TEST_USER.id, { id: 'elsewhere', environmentId: 'other-box' });
+    await getDb()
+      .insertInto('mcp_servers')
+      .values({
+        id: 'mcp-1',
+        userId: TEST_USER.id,
+        environmentId: 'active-box',
+        name: 'Files',
+        slug: 'files',
+        transport: 'stdio',
+        command: 'files-mcp',
+        argsJson: '[]',
+        envJson: '{}',
+        url: null,
+        enabled: 0,
+        timeoutMs: null,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .execute();
+
+    const response = await app.handle(jsonRequest('/environments/active-box/usage', 'GET'));
+    const usage = (await response.json()) as EnvironmentUsage;
+
+    expect(response.status).toBe(200);
+    expect(Value.Check(EnvironmentUsageSchema, usage)).toBe(true);
+    expect(usage).toEqual({
+      chats: {
+        total: 7,
+        withoutMessages: 5,
+        named: [7, 6, 5, 4, 3].map((index) => ({
+          id: `chat-${index}`,
+          title: `Chat ${index}`,
+          hasMessages: index === 7,
+        })),
+      },
+      mcpServers: { total: 1, named: [{ id: 'mcp-1', name: 'Files' }] },
+    });
+
+    const refusal = await app.handle(jsonRequest('/environments/active-box', 'DELETE'));
+    expect(await refusal.json()).toMatchObject({ details: { reason: 'still-used' } });
+    const unknown = await app.handle(jsonRequest('/environments/no-such-box/usage', 'GET'));
+    expect(unknown.status).toBe(404);
   });
 
   it('drops a live connection when the transport it was opened from changes', async () => {

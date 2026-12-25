@@ -30,6 +30,16 @@ version manager is. Each row is a finding with the remedy that clears it:
 Nothing here adds an endpoint. The section reads the same queries the Toolchains, Agents and
 This machine tabs already own, so the checklist cannot disagree with `mangostudio doctor`.
 
+## Removing an environment
+
+An environment that a chat or an MCP server uses cannot be removed: `DELETE /api/environments/:id`
+answers 409 with `reason: "still-used"`, and `GET /api/environments/:id/usage` names the first five of
+each with the totals. The removal dialog lists them and opens a chat from its name.
+
+A chat with messages keeps its environment. Its folder, the file checkpoints behind undo and its
+vendor session belong to that machine, so the way to free the environment is to delete the chat. A chat
+without messages can be given another environment in its header, and an MCP server in its form.
+
 ## Toolchain selection
 
 Every environment carries a selection, `{ node: 'auto' | <path>, bun: 'auto' | <path> }`,
