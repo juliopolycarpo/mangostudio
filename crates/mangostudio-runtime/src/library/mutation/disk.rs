@@ -81,7 +81,7 @@ impl MutationFs for NativeMutationFs {
         destination: &Path,
         _purpose: CopyPurpose,
     ) -> io::Result<()> {
-        copy_entry(source, destination)
+        copy_entry(source, destination, LinkText::FullPath)
     }
 
     fn exists(&self, path: &Path) -> io::Result<bool> {
@@ -192,12 +192,54 @@ fn remove_link_or_file(path: &Path, metadata: &fs::Metadata) -> io::Result<()> {
     }
 }
 
+/// What a copied link says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LinkText {
+    /// The path the source link leads to. For the copied path itself, whose
+    /// copy lies somewhere else, so a relative text would lead elsewhere.
+    FullPath,
+    /// The text of the source link. For a link inside the copied tree: one to
+    /// a neighbour leads to the copy of that neighbour.
+    Own,
+}
+
+/// Recreates the link at `source`. Windows needs to know whether it leads to a
+/// folder; a target that is not there, such as one outside a backed up tree,
+/// leaves the kind of the source link.
+fn copy_link(
+    source: &Path,
+    metadata: &fs::Metadata,
+    destination: &Path,
+    link_text: LinkText,
+) -> io::Result<()> {
+    let own = fs::read_link(source)?;
+    let full_path = source.parent().unwrap_or(Path::new("")).join(&own);
+    let directory = fs::metadata(&full_path)
+        .map_or_else(|_| is_directory_link(metadata), |target| target.is_dir());
+    let text = match link_text {
+        LinkText::Own => &own,
+        LinkText::FullPath => &full_path,
+    };
+    make_symlink(text, destination, directory)
+}
+
+#[cfg(windows)]
+fn is_directory_link(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::FileTypeExt;
+    metadata.file_type().is_symlink_dir()
+}
+
+/// Links have one kind here.
+#[cfg(not(windows))]
+fn is_directory_link(_metadata: &fs::Metadata) -> bool {
+    false
+}
+
 /// One step of `cp`'s recursive copy. The source is inspected with
-/// `lstat` (`dereference: false`): a symlink is recreated as a symlink,
-/// its relative target resolved against the link's own directory as
-/// `verbatimSymlinks: false` does. Anything that is neither a file, a
-/// directory nor a symlink is refused, as `cp` refuses a FIFO or socket.
-fn copy_entry(source: &Path, destination: &Path) -> io::Result<()> {
+/// `lstat` (`dereference: false`): a symlink is recreated as a symlink, see
+/// [`copy_link`]. Anything that is neither a file, a directory nor a symlink
+/// is refused, as `cp` refuses a FIFO or socket.
+fn copy_entry(source: &Path, destination: &Path, link_text: LinkText) -> io::Result<()> {
     let metadata = fs::symlink_metadata(source)?;
     if fs::symlink_metadata(destination).is_ok() {
         return Err(io::Error::new(
@@ -209,19 +251,13 @@ fn copy_entry(source: &Path, destination: &Path) -> io::Result<()> {
         ));
     }
     if metadata.is_symlink() {
-        let target = fs::read_link(source)?;
-        let absolute = if target.has_root() {
-            target
-        } else {
-            source.parent().unwrap_or(Path::new("")).join(target)
-        };
-        return make_symlink(&absolute, destination, absolute.is_dir());
+        return copy_link(source, &metadata, destination, link_text);
     }
     if metadata.is_dir() {
         fs::create_dir(destination)?;
         for entry in fs::read_dir(source)? {
             let name = entry?.file_name();
-            copy_entry(&source.join(&name), &destination.join(&name))?;
+            copy_entry(&source.join(&name), &destination.join(&name), LinkText::Own)?;
         }
         return fs::set_permissions(destination, metadata.permissions());
     }

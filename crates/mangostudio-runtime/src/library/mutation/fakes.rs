@@ -236,6 +236,27 @@ impl ResourceHasher for ScriptedHasher {
     }
 }
 
+/// A file link; answers its text, `text` with the separators of this system.
+/// Windows cannot open a link written with `/`.
+pub(crate) fn link_file(text: &str, link: &Path) -> String {
+    let text = text.replace('/', std::path::MAIN_SEPARATOR_STR);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&text, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(&text, link).unwrap();
+    text
+}
+
+/// A folder link; see [`link_file`].
+pub(crate) fn link_directory(text: &str, link: &Path) -> String {
+    let text = text.replace('/', std::path::MAIN_SEPARATOR_STR);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&text, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&text, link).unwrap();
+    text
+}
+
 /// A scratch home with the directories a mutation test writes into, a
 /// backup root beside them, and the store, fakes and path environment an
 /// engine takes.

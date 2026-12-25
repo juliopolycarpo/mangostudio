@@ -787,3 +787,44 @@ fn undo_spares_a_skill_that_a_folder_inside_it_is_linked_from() {
     assert_eq!(report.skipped[0].reason_paths, [linked.to_string_lossy()]);
     assert!(linked.join("SKILL.md").exists());
 }
+
+#[test]
+fn undo_puts_the_links_inside_a_skill_back_with_their_own_text() {
+    use crate::library::mutation::fakes::{link_directory, link_file};
+    let home = Home::new("undo-inner-links");
+    let destination = home.skill(&home.path(&[".claude", "skills", "gh"]), "body");
+    let shared = home.path(&[".claude", "skills", "shared"]);
+    let inner = link_file("SKILL.md", &destination.join("AGENTS.md"));
+    let mut entry = removal_set(&home, "set", &destination);
+    // A backup is taken of whatever is there, so a link that leaves the skill
+    // comes back as well, although nothing beside the backup answers to it.
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("a.md"), "a").unwrap();
+    let outer = link_directory("../shared", &destination.join("refs"));
+    std::fs::remove_dir_all(entry.backup_path.as_deref().unwrap()).unwrap();
+    entry.backup_path = Some(
+        home.store
+            .backup_existing(&destination.to_string_lossy(), "claude-skills", "gh", "set")
+            .unwrap(),
+    );
+    write(&home, "set", vec![entry]);
+    std::fs::remove_dir_all(&destination).unwrap();
+
+    let report = run(&home, "set").unwrap();
+
+    assert_eq!(report.restored.len(), 1, "received {report:?}");
+    for (link, text) in [("AGENTS.md", inner), ("refs", outer)] {
+        assert_eq!(
+            std::fs::read_link(destination.join(link))
+                .unwrap()
+                .as_os_str(),
+            text.as_str(),
+            "expected {link} to keep its own text"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(destination.join("refs").join("a.md")).unwrap(),
+        "a",
+        "expected the folder link to open as a folder"
+    );
+}

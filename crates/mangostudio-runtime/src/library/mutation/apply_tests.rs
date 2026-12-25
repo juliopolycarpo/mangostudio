@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::library::mutation::disk::CopyPurpose;
-use crate::library::mutation::fakes::{FsOp, Home};
+use crate::library::mutation::fakes::{FsOp, Home, link_file};
 use crate::library::mutation::undo::execute_undo;
 use crate::library::mutation::writer::TransferredFile;
 
@@ -1034,5 +1034,126 @@ fn an_invalid_hash_verification_re_reads_the_destination() {
         home.manifest(result.backup_id.as_deref().unwrap())["entries"][0]["writtenContentHash"],
         home.hash(&destination, ResourceKind::Directory),
         "expected the re-read digest | received the empty placeholder"
+    );
+}
+
+/// A skill whose `AGENTS.md` is a link to its own `SKILL.md`.
+fn linked_skill(home: &Home, at: &std::path::Path, body: &str) -> std::path::PathBuf {
+    let skill = home.skill(at, body);
+    link_file("SKILL.md", &skill.join("AGENTS.md"));
+    skill
+}
+
+fn assert_link_text(skill: &std::path::Path, step: &str) {
+    let text = std::fs::read_link(skill.join("AGENTS.md")).unwrap();
+    assert_eq!(
+        text.as_os_str(),
+        "SKILL.md",
+        "expected the link inside the skill to keep its own text after {step}"
+    );
+}
+
+#[test]
+fn a_relative_link_inside_a_skill_is_copied_as_it_is() {
+    let home = Home::new("apply-inner-link");
+    let source = linked_skill(&home, &home.scratch.join("source"), "body");
+    let hash = home.hash(&source, ResourceKind::Directory);
+    let result = run(
+        &home,
+        &[skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            &hash,
+        )],
+    );
+    assert!(
+        result.failed.is_empty(),
+        "expected the skill with a link inside to copy | received {result:?}"
+    );
+    assert_link_text(&skills(&home, "gh"), "a copy");
+}
+
+#[test]
+fn a_rolled_back_copy_leaves_the_links_of_the_old_skill_alone() {
+    let home = Home::new("apply-inner-link-rollback");
+    let destination = linked_skill(&home, &skills(&home, "gh"), "old");
+    let source = home.skill(&home.scratch.join("source"), "new");
+    let result = run(
+        &home,
+        &[skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            "not-the-hash",
+        )],
+    );
+    assert_eq!(
+        (result.failed[0].reason, result.partial),
+        ("verification-failed", false),
+        "received {result:?}"
+    );
+    assert_link_text(&destination, "a rollback");
+}
+
+/// The path a link had in the source can lead outside the skill in the copy.
+#[test]
+fn a_link_that_leaves_the_copied_skill_fails_the_copy() {
+    let home = Home::new("apply-escaping-link");
+    let source = home.skill(&home.scratch.join("source"), "body");
+    let hash = home.hash(&source, ResourceKind::Directory);
+    for beside in [
+        home.scratch.join("shared.md"),
+        home.path(&[".claude", "skills", "shared.md"]),
+    ] {
+        std::fs::write(beside, "outside").unwrap();
+    }
+    link_file("../shared.md", &source.join("AGENTS.md"));
+    let result = run(
+        &home,
+        &[skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            &hash,
+        )],
+    );
+    assert_eq!(
+        result.failed.first().map(|failure| failure.reason),
+        Some("verification-failed"),
+        "expected a link out of the skill to be refused | received {result:?}"
+    );
+    assert!(!skills(&home, "gh").exists());
+}
+
+/// The source folder itself can be a link. Its text only reads right where
+/// that link is, so the copy leads to the same folder by its full path.
+#[test]
+fn copying_a_skill_that_is_itself_a_link_still_leads_to_its_content() {
+    let home = Home::new("apply-linked-source");
+    let real = home.skill(&home.path(&["dotfiles", "gh"]), "body");
+    let source = home.path(&["linked"]);
+    super::super::fakes::link_directory("dotfiles/gh", &source);
+    let hash = home.hash(&real, ResourceKind::Directory);
+    let result = run(
+        &home,
+        &[skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            &hash,
+        )],
+    );
+    assert!(
+        result.failed.is_empty(),
+        "expected a linked source to copy | received {result:?}"
+    );
+    assert_eq!(
+        home.hash(&skills(&home, "gh"), ResourceKind::Directory),
+        hash
     );
 }
