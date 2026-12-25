@@ -54,12 +54,15 @@ export function useBackupUndo(): BackupUndoController {
         // reported against the wrong set is worse than none at all.
         return next.set(backupTargetKey(result), { status: 'done', result });
       });
-      // Resources are back on disk or gone from it, so the matrix is out of
-      // date, and each set's size and pinning can move with it.
-      void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
     },
     onError: (_error, target) => {
       setStates((current) => new Map(current).set(backupTargetKey(target), { status: 'failed' }));
+    },
+    // Resources are back on disk or gone from it, so the matrix is out of date,
+    // and each set's size and pinning can move with it. An undo that failed can
+    // have done part of that before it stopped.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
     },
   });
 

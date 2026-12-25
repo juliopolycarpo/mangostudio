@@ -360,6 +360,9 @@ export const messages: FeatureMessages<'library'> = {
         'location-unreadable':
           '{paths} cannot be read, so MangoStudio cannot tell whether it links to this copy. Make it readable and undo again.',
         'backup-missing': 'The backup is no longer available.',
+        'destination-moved':
+          'This place now leads to {paths}. Put it back as it was and undo again.',
+        'undo-failed': 'Could not be undone: {detail}',
         'link-not-restored':
           'This was a link, and it is not back: what it led to is gone, or the system did not allow creating it. Put that content back, or on Windows turn on Developer Mode, and undo again.',
       },

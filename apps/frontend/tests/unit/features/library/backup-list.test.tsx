@@ -297,6 +297,41 @@ describe('BackupList', () => {
     });
   });
 
+  it('says why a copy could not be restored, with the error of the machine', async () => {
+    await renderList([set()], {
+      undo: {
+        body: {
+          ...undone,
+          skipped: [
+            {
+              locationId: 'claude-skills',
+              destinationPath: '~/.claude/skills/gh',
+              reason: 'destination-moved',
+              reasonPaths: ['~/dotfiles/gh'],
+            },
+            {
+              locationId: 'codex-skills',
+              destinationPath: '~/.codex/skills/gh',
+              reason: 'undo-failed',
+              detail: 'Permission denied (os error 13)',
+            },
+          ],
+        } satisfies PropagationUndo,
+      },
+    });
+
+    await userEvent.click(within(rowFor(REMOVAL_ID)).getByTestId('restore-backup'));
+
+    const reasons = en.library.result.undoSkipReason;
+    const result = await within(rowFor(REMOVAL_ID)).findByTestId('restore-backup-result');
+    expect(result).toHaveTextContent(
+      reasons['destination-moved'].replace('{paths}', '~/dotfiles/gh')
+    );
+    expect(result).toHaveTextContent(
+      reasons['undo-failed'].replace('{detail}', 'Permission denied (os error 13)')
+    );
+  });
+
   /*
     Reported against the row the manifest names, not the last row clicked. The
     undo response carries the id it acted on, and a result rendered on the wrong
@@ -313,6 +348,19 @@ describe('BackupList', () => {
     expect(
       within(rowFor(PROPAGATION_ID)).queryByTestId('restore-backup-result')
     ).not.toBeInTheDocument();
+  });
+
+  // An undo that failed can have changed files first, on the machine it stopped on.
+  it('reads the backups again after a failed restore', async () => {
+    await renderList([set()], { undo: { body: { error: 'nope', code: 'INTERNAL' }, status: 500 } });
+    const reads = () =>
+      scenario.fetchMock.mock.calls.filter(([, init]) => (init?.method ?? 'GET') === 'GET').length;
+    const before = reads();
+
+    await userEvent.click(within(rowFor(REMOVAL_ID)).getByTestId('restore-backup'));
+
+    await within(rowFor(REMOVAL_ID)).findByTestId('restore-backup-error');
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
   });
 
   it('reports a failed restore instead of leaving the row unchanged', async () => {

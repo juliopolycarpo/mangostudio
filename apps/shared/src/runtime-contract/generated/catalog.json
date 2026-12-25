@@ -10437,6 +10437,14 @@
                     {
                       "type": "string",
                       "const": "location-unreadable"
+                    },
+                    {
+                      "type": "string",
+                      "const": "destination-moved"
+                    },
+                    {
+                      "type": "string",
+                      "const": "undo-failed"
                     }
                   ]
                 },
@@ -10446,6 +10454,10 @@
                     "type": "string",
                     "minLength": 1
                   }
+                },
+                "detail": {
+                  "type": "string",
+                  "minLength": 1
                 }
               }
             }

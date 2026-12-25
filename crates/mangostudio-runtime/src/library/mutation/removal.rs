@@ -312,9 +312,7 @@ pub(crate) fn execute_removal(
             );
         }
     }
-    if let Err(error) = context.store.prune(Some(&backup_id)) {
-        eprintln!("[library] Backup retention after removal \"{backup_id}\" failed: {error}");
-    }
+    context.store.prune_after_change(&backup_id);
     RemovalResult {
         backup_id: Some(backup_id),
         backups: handles,

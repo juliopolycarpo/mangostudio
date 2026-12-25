@@ -23,10 +23,10 @@ export function UndoSkipped({ skipped }: { readonly skipped: PropagationUndo['sk
         {formatMessage(l.undoSkipped, { count: String(skipped.length) })}
       </InlineNote>
       <ul className="space-y-0.5">
-        {skipped.map(({ destinationPath, reason, reasonPaths = [] }) => (
+        {skipped.map(({ destinationPath, reason, reasonPaths = [], detail = '' }) => (
           <li key={destinationPath} className="break-words text-fg-muted text-xs">
             {destinationPath} —{' '}
-            {formatMessage(l.undoSkipReason[reason], { paths: reasonPaths.join(', ') })}
+            {formatMessage(l.undoSkipReason[reason], { paths: reasonPaths.join(', '), detail })}
           </li>
         ))}
       </ul>

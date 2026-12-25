@@ -711,7 +711,7 @@ impl BackupStore {
 
     /// `pruneBackupSets(currentBackupId)`, or the standalone sweep when
     /// `current` is `None` (`pruneBackupSetsAgainstBounds`). Returns the ids it
-    /// removed, newest first.
+    /// removed, newest first, and logs a set that could not be deleted.
     pub(crate) fn prune(&self, current: Option<&str>) -> Result<Vec<String>, StoreError> {
         let sets = self.collect_sets()?;
         if sets.is_empty() {
@@ -719,19 +719,29 @@ impl BackupStore {
         }
         self.assert_retention_count()?;
         let retained = self.select_retained(&sets, current);
-        // Every eviction is attempted, as `Promise.all` starts them all; the
-        // first failure is what the caller hears about.
-        let mut first_error = None;
+        // Every eviction is attempted. One that fails is tried again by the
+        // next sweep, and stops neither the others nor the caller.
         let mut removed = Vec::new();
         for set in sets.into_iter().filter(|set| !retained.contains(&set.id)) {
             match self.fs.remove_all(&fs_path(&set.path)) {
                 Ok(()) => removed.push(set.id),
                 Err(error) => {
-                    first_error.get_or_insert(io(error));
+                    eprintln!(
+                        "[library] Could not delete the old backup \"{}\": {error}",
+                        set.path
+                    );
                 }
             }
         }
-        first_error.map_or(Ok(removed), Err)
+        Ok(removed)
+    }
+
+    /// Retention after a change that landed. The change stands whatever
+    /// happens here, so a failure is only logged.
+    pub(crate) fn prune_after_change(&self, backup_id: &str) {
+        if let Err(error) = self.prune(Some(backup_id)) {
+            eprintln!("[library] Backup retention after \"{backup_id}\" failed: {error}");
+        }
     }
 
     /// `listBackupSets`: read-only. A count too small to keep anything is

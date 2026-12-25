@@ -372,10 +372,6 @@ impl MutationService {
                 Ok(report) => encode(&report),
                 Err(UndoError::Missing(message)) => Err(RemoteError::new(codes::INTERNAL, message)
                     .with_detail("kind", LIBRARY_BACKUP_MISSING_KIND)),
-                Err(UndoError::Refused(error)) => {
-                    Err(RemoteError::new(codes::INTERNAL, error.message)
-                        .with_detail("kind", "path_access"))
-                }
                 Err(UndoError::Interrupted(interrupt, partial)) => {
                     let error = match interrupt {
                         Interrupt::Cancelled => cancelled(),

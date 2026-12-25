@@ -81,7 +81,7 @@ impl MutationFs for NativeMutationFs {
         destination: &Path,
         _purpose: CopyPurpose,
     ) -> io::Result<()> {
-        copy_entry(source, destination)
+        copy_entry(source, destination, LinkText::FullPath)
     }
 
     fn exists(&self, path: &Path) -> io::Result<bool> {
@@ -163,7 +163,8 @@ impl MutationFs for NativeMutationFs {
     }
 }
 
-/// `rm(path, { recursive: true, force: true })`.
+/// `rm(path, { recursive: true, force: true })`, which also takes a tree whose
+/// folders its owner made read-only.
 pub(crate) fn remove_all(path: &Path) -> io::Result<()> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -171,7 +172,13 @@ pub(crate) fn remove_all(path: &Path) -> io::Result<()> {
         Err(error) => return Err(error),
     };
     let result = if metadata.is_dir() {
-        fs::remove_dir_all(path)
+        match fs::remove_dir_all(path) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                unlock_folders(path);
+                fs::remove_dir_all(path)
+            }
+            other => other,
+        }
     } else {
         remove_link_or_file(path, &metadata)
     };
@@ -180,6 +187,46 @@ pub(crate) fn remove_all(path: &Path) -> io::Result<()> {
         other => other,
     }
 }
+
+/// Lets the owner empty every folder of the tree at `path`, itself included.
+/// A folder that refuses stays as it is, and the removal reports it. Links are
+/// neither entered nor changed: the listing gives an entry's own type, and the
+/// mode is set without following one that replaced a folder since.
+#[cfg(unix)]
+fn unlock_folders(path: &Path) {
+    use nix::sys::stat::{FchmodatFlags, Mode, fchmodat};
+    use std::os::unix::fs::PermissionsExt;
+
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if !metadata.is_dir() {
+        return;
+    }
+    let mode = metadata.permissions().mode() & 0o7777;
+    if mode & 0o700 != 0o700 {
+        let unlocked = Mode::from_bits_truncate((mode | 0o700) as nix::libc::mode_t);
+        let _ = fchmodat(
+            nix::fcntl::AT_FDCWD,
+            path,
+            unlocked,
+            FchmodatFlags::NoFollowSymlink,
+        );
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            unlock_folders(&entry.path());
+        }
+    }
+}
+
+/// Windows has no folder permission bits; the standard library's removal
+/// ignores the read-only attribute.
+#[cfg(not(unix))]
+fn unlock_folders(_path: &Path) {}
 
 /// A file, or a symlink — which on Windows must be removed as whatever kind
 /// of link it is (a directory symlink is not a file there).
@@ -192,12 +239,54 @@ fn remove_link_or_file(path: &Path, metadata: &fs::Metadata) -> io::Result<()> {
     }
 }
 
+/// What a copied link says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LinkText {
+    /// The path the source link leads to. For the copied path itself, whose
+    /// copy lies somewhere else, so a relative text would lead elsewhere.
+    FullPath,
+    /// The text of the source link. For a link inside the copied tree: one to
+    /// a neighbour leads to the copy of that neighbour.
+    Own,
+}
+
+/// Recreates the link at `source`. Windows needs to know whether it leads to a
+/// folder; a target that is not there, such as one outside a backed up tree,
+/// leaves the kind of the source link.
+fn copy_link(
+    source: &Path,
+    metadata: &fs::Metadata,
+    destination: &Path,
+    link_text: LinkText,
+) -> io::Result<()> {
+    let own = fs::read_link(source)?;
+    let full_path = source.parent().unwrap_or(Path::new("")).join(&own);
+    let directory = fs::metadata(&full_path)
+        .map_or_else(|_| is_directory_link(metadata), |target| target.is_dir());
+    let text = match link_text {
+        LinkText::Own => &own,
+        LinkText::FullPath => &full_path,
+    };
+    make_symlink(text, destination, directory)
+}
+
+#[cfg(windows)]
+fn is_directory_link(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::FileTypeExt;
+    metadata.file_type().is_symlink_dir()
+}
+
+/// Links have one kind here.
+#[cfg(not(windows))]
+fn is_directory_link(_metadata: &fs::Metadata) -> bool {
+    false
+}
+
 /// One step of `cp`'s recursive copy. The source is inspected with
-/// `lstat` (`dereference: false`): a symlink is recreated as a symlink,
-/// its relative target resolved against the link's own directory as
-/// `verbatimSymlinks: false` does. Anything that is neither a file, a
-/// directory nor a symlink is refused, as `cp` refuses a FIFO or socket.
-fn copy_entry(source: &Path, destination: &Path) -> io::Result<()> {
+/// `lstat` (`dereference: false`): a symlink is recreated as a symlink, see
+/// [`copy_link`]. Anything that is neither a file, a directory nor a symlink
+/// is refused, as `cp` refuses a FIFO or socket.
+fn copy_entry(source: &Path, destination: &Path, link_text: LinkText) -> io::Result<()> {
     let metadata = fs::symlink_metadata(source)?;
     if fs::symlink_metadata(destination).is_ok() {
         return Err(io::Error::new(
@@ -209,19 +298,13 @@ fn copy_entry(source: &Path, destination: &Path) -> io::Result<()> {
         ));
     }
     if metadata.is_symlink() {
-        let target = fs::read_link(source)?;
-        let absolute = if target.has_root() {
-            target
-        } else {
-            source.parent().unwrap_or(Path::new("")).join(target)
-        };
-        return make_symlink(&absolute, destination, absolute.is_dir());
+        return copy_link(source, &metadata, destination, link_text);
     }
     if metadata.is_dir() {
         fs::create_dir(destination)?;
         for entry in fs::read_dir(source)? {
             let name = entry?.file_name();
-            copy_entry(&source.join(&name), &destination.join(&name))?;
+            copy_entry(&source.join(&name), &destination.join(&name), LinkText::Own)?;
         }
         return fs::set_permissions(destination, metadata.permissions());
     }
@@ -573,6 +656,66 @@ mod tests {
         std::fs::create_dir_all(scratch.join("tree").join("x")).unwrap();
         remove_all(&scratch.join("tree")).unwrap();
         assert!(!scratch.join("tree").exists());
+    }
+
+    /// Read-only folders go; what a link inside the tree leads to keeps its
+    /// content and its permissions.
+    #[cfg(unix)]
+    #[test]
+    fn remove_all_unlocks_the_folders_of_the_tree_and_nothing_a_link_leads_to() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = crate::test_support::scratch_dir("library-remove-read-only");
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let lock = |path: &Path, mode| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap()
+        };
+        let outside = scratch.join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("kept.md"), "kept").unwrap();
+        lock(&outside, 0o555);
+        let tree = scratch.join("tree");
+        let inner = tree.join("refs").join("inner");
+        fs::create_dir_all(&inner).unwrap();
+        fs::write(inner.join("a.md"), "a").unwrap();
+        make_symlink(&outside, &tree.join("refs").join("link"), true).unwrap();
+        for folder in [&inner, &tree.join("refs"), &tree] {
+            lock(folder, 0o555);
+        }
+
+        let removed = remove_all(&tree);
+
+        let (left, outside_mode) = (tree.exists(), mode(&outside));
+        let kept = fs::read_to_string(outside.join("kept.md"));
+        lock(&outside, 0o755);
+        if left {
+            for folder in [&tree, &tree.join("refs"), &inner] {
+                lock(folder, 0o755);
+            }
+        }
+        assert!(
+            removed.is_ok() && !left,
+            "expected a tree with read-only folders to go | received {removed:?}"
+        );
+        assert_eq!((outside_mode, kept.unwrap().as_str()), (0o555, "kept"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn remove_all_takes_read_only_folders_and_files() {
+        let scratch = crate::test_support::scratch_dir("library-remove-read-only");
+        let refs = scratch.join("tree").join("refs");
+        fs::create_dir_all(&refs).unwrap();
+        fs::write(refs.join("a.md"), "a").unwrap();
+        for path in [refs.join("a.md"), refs.clone()] {
+            let mut permissions = fs::metadata(&path).unwrap().permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(&path, permissions).unwrap();
+        }
+        let removed = remove_all(&scratch.join("tree"));
+        assert!(
+            removed.is_ok() && !scratch.join("tree").exists(),
+            "expected a tree with read-only entries to go | received {removed:?}"
+        );
     }
 
     #[cfg(unix)]
