@@ -8,7 +8,11 @@
  * rather than a 404 the user has to interpret.
  */
 
-import type { ChatAttachment } from '@mangostudio/shared/chat';
+import {
+  CHAT_ATTACHMENT_MAX_SIZE_BYTES,
+  CHAT_ATTACHMENT_MAX_SIZE_MB,
+  type ChatAttachment,
+} from '@mangostudio/shared/chat';
 import { useCallback, useRef, useState } from 'react';
 
 import { useI18n } from '@/hooks/use-i18n';
@@ -22,7 +26,10 @@ export interface ComposerAttachmentUploads {
   /** The open chat's last failure; one from another chat waits there. */
   readonly error: string | null;
   readonly clearError: () => void;
-  /** Uploads every file and hands the finished attachments to the caller. */
+  /**
+   * Uploads every file and hands the finished attachments to the caller. An empty
+   * file or one over the limit is not sent; `error` names it.
+   */
   readonly upload: (files: readonly File[]) => void;
   /**
    * Counts `work` as in flight under `name` and hands over what it resolves to.
@@ -36,6 +43,11 @@ interface ChatUpload {
   readonly name: string;
 }
 
+interface ChatNotice {
+  readonly chatId: string | null;
+  readonly message: string;
+}
+
 export function useComposerAttachments(
   chatId: string | null,
   onUploaded: (attachments: ChatAttachment[]) => void
@@ -44,10 +56,10 @@ export function useComposerAttachments(
   const labels = t.chat.input;
   // Both name the chat they belong to: an upload outlives a chat switch.
   const [inFlight, setInFlight] = useState<readonly ChatUpload[]>([]);
-  const [failure, setFailure] = useState<{
-    readonly chatId: string | null;
-    readonly message: string;
-  } | null>(null);
+  const [failure, setFailure] = useState<ChatNotice | null>(null);
+  // Kept beside `failure`: a refusal shows at once, and must still be there when
+  // an upload chosen with it fails later.
+  const [refusal, setRefusal] = useState<ChatNotice | null>(null);
   // Read at call time so an upload started before a re-render still reports
   // into the current list rather than a captured one.
   const onUploadedRef = useRef(onUploaded);
@@ -67,13 +79,32 @@ export function useComposerAttachments(
   );
 
   const upload = useCallback(
-    (files: readonly File[]) => {
-      if (files.length === 0) return;
+    (chosen: readonly File[]) => {
+      if (chosen.length === 0) return;
+      setRefusal(null);
       if (!chatId) {
         setFailure({ chatId, message: labels.attachNeedsChat });
         return;
       }
       setFailure(null);
+      const tooLarge = chosen.filter((file) => file.size > CHAT_ATTACHMENT_MAX_SIZE_BYTES);
+      const empty = chosen.filter((file) => file.size === 0);
+      const refusals = [
+        ...(tooLarge.length > 0
+          ? [
+              formatMessage(labels.attachTooLarge, {
+                name: joinNames(tooLarge),
+                size: String(CHAT_ATTACHMENT_MAX_SIZE_MB),
+              }),
+            ]
+          : []),
+        ...(empty.length > 0
+          ? [formatMessage(labels.attachEmpty, { name: joinNames(empty) })]
+          : []),
+      ];
+      if (refusals.length > 0) setRefusal({ chatId, message: refusals.join(' ') });
+
+      const files = chosen.filter((file) => !tooLarge.includes(file) && !empty.includes(file));
       const names = files.map((file) => file.name);
 
       void Promise.allSettled(
@@ -103,17 +134,27 @@ export function useComposerAttachments(
         }
       });
     },
-    [attach, chatId, labels.attachFailed, labels.attachNeedsChat]
+    [attach, chatId, labels]
   );
 
-  const clearError = useCallback(() => setFailure(null), []);
+  const clearError = useCallback(() => {
+    setFailure(null);
+    setRefusal(null);
+  }, []);
+  const notices = [refusal, failure].flatMap((notice) =>
+    notice?.chatId === chatId ? [notice.message] : []
+  );
   return {
     uploading: inFlight.filter((entry) => entry.chatId === chatId).map((entry) => entry.name),
-    error: failure !== null && failure.chatId === chatId ? failure.message : null,
+    error: notices.length > 0 ? notices.join(' ') : null,
     clearError,
     upload,
     attach,
   };
+}
+
+function joinNames(files: readonly File[]): string {
+  return files.map((file) => file.name).join(', ');
 }
 
 /**

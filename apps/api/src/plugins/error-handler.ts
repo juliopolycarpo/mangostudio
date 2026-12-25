@@ -35,6 +35,25 @@ function isFileTypeRejection(errors: unknown): boolean {
   );
 }
 
+/**
+ * The limit an uploaded file broke, such as `20 MB`, or undefined when no file
+ * was too large.
+ *
+ * Elysia reports `t.File({ maxSize })` only as a sentence that repeats `maxSize`
+ * as the route wrote it (`20m`, or a number of bytes).
+ */
+function exceededFileLimit(errors: unknown): string | undefined {
+  if (!Array.isArray(errors)) return undefined;
+  for (const entry of errors as readonly { readonly message?: unknown }[]) {
+    const match = /^Expect file size to be less than (\d+)([km]?)$/.exec(String(entry?.message));
+    if (!match) continue;
+    const unitBytes = { k: 1024, m: 1024 ** 2 }[match[2] ?? ''] ?? 1;
+    const kilobytes = (Number(match[1]) * unitBytes) / 1024;
+    return kilobytes >= 1024 ? `${kilobytes / 1024} MB` : `${kilobytes} KB`;
+  }
+  return undefined;
+}
+
 export const errorHandler = new Elysia({ name: 'error-handler' })
   // Seated before the `.onError` arms so it also covers what they return.
   //
@@ -66,6 +85,13 @@ export const errorHandler = new Elysia({ name: 'error-handler' })
       // a server fault, and not the same mistake as a malformed body.
       if (isFileTypeRejection(error.errors)) {
         return status(422, { error: 'Unsupported file type', code: ERROR_CODES.VALIDATION });
+      }
+      const fileLimit = exceededFileLimit(error.errors);
+      if (fileLimit) {
+        return status(422, {
+          error: `The file is larger than the ${fileLimit} limit.`,
+          code: ERROR_CODES.VALIDATION,
+        });
       }
       return status(422, { error: 'Invalid request body', code: ERROR_CODES.VALIDATION });
     }

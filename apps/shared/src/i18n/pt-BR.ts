@@ -109,6 +109,8 @@ export const messages = {
       attachUploading: 'Enviando {name}…',
       sendWaitsForUpload: 'Você poderá enviar quando o upload terminar.',
       attachFailed: 'Não foi possível anexar {name}.',
+      attachTooLarge: 'Não foi possível anexar {name}: o limite é de {size} MB por arquivo.',
+      attachEmpty: 'Não foi possível anexar {name}: arquivos vazios não são aceitos.',
       attachNeedsChat: 'Abra um chat antes de anexar arquivos.',
       showControls: 'Mostrar controles do chat',
       hideControls: 'Ocultar controles do chat',

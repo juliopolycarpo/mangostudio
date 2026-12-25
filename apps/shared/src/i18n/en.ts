@@ -121,6 +121,8 @@ export const messages: CoreMessages = {
       attachUploading: 'Uploading {name}…',
       sendWaitsForUpload: 'You can send once the upload finishes.',
       attachFailed: 'Could not attach {name}.',
+      attachTooLarge: 'Could not attach {name}: the limit is {size} MB per file.',
+      attachEmpty: 'Could not attach {name}: empty files are not accepted.',
       attachNeedsChat: 'Open a chat before attaching files.',
       showControls: 'Show chat controls',
       hideControls: 'Hide chat controls',

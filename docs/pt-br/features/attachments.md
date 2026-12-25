@@ -36,6 +36,9 @@ Repository (attachment-repository.ts)
     └─ insertChatAttachment() → linha na tabela chat_attachments
 ```
 
+Antes da requisição, o compositor recusa um arquivo vazio ou maior que 20 MB, informa o nome dele e
+envia os demais. O hub verifica de novo: o schema da rota responde 422 com uma frase que informa o limite.
+
 ## Detalhes De Validação
 
 `validateChatAttachmentFile()` em `attachment-validation.ts`:

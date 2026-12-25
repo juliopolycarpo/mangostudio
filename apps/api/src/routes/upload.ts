@@ -39,7 +39,7 @@ export const uploadRoutes = (app: Elysia) =>
         '/',
         {
           body: t.Object({
-            image: t.File({ type: 'image/*', maxSize: '20m' }),
+            image: t.File({ type: 'image/*', maxSize: CHAT_ATTACHMENT_MAX_SIZE }),
           }),
           response: {
             200: t.Object({ imageUrl: t.String() }),

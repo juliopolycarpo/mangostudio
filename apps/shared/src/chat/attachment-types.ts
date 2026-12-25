@@ -27,6 +27,9 @@ export const ATTACHMENT_PDF_EXTENSIONS = { 'application/pdf': ['pdf'] } as const
 /** Largest file the hub stores, in megabytes. */
 export const CHAT_ATTACHMENT_MAX_SIZE_MB = 20;
 
+/** {@link CHAT_ATTACHMENT_MAX_SIZE_MB} in bytes, to compare with a file's `size`. */
+export const CHAT_ATTACHMENT_MAX_SIZE_BYTES = CHAT_ATTACHMENT_MAX_SIZE_MB * 1024 * 1024;
+
 const BY_MIME: Record<string, readonly string[]> = {
   ...ATTACHMENT_IMAGE_EXTENSIONS,
   ...ATTACHMENT_PDF_EXTENSIONS,

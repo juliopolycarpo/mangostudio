@@ -4,6 +4,7 @@ import {
   ATTACHMENT_IMAGE_EXTENSIONS,
   ATTACHMENT_PDF_EXTENSIONS,
   ATTACHMENT_TEXT_EXTENSIONS,
+  CHAT_ATTACHMENT_MAX_SIZE_BYTES,
   CHAT_ATTACHMENT_MAX_SIZE_MB,
   type ChatAttachmentKind,
 } from '@mangostudio/shared/chat';
@@ -21,8 +22,8 @@ const ACCEPTED_EXTENSIONS: ReadonlySet<string> = new Set([
   ...ATTACHMENT_PDF_EXTENSIONS[PDF_MIME],
 ]);
 
+/** The limit in the unit `t.File({ maxSize })` reads. */
 export const CHAT_ATTACHMENT_MAX_SIZE = `${CHAT_ATTACHMENT_MAX_SIZE_MB}m` as const;
-const CHAT_ATTACHMENT_MAX_SIZE_BYTES = CHAT_ATTACHMENT_MAX_SIZE_MB * 1024 * 1024;
 
 export class InvalidAttachmentError extends Error {
   constructor(message: string) {
