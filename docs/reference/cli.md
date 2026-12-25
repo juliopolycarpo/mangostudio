@@ -793,6 +793,11 @@ MangoStudio doctor
 1 warning(s), 0 failure(s).
 ```
 
+The command exits with 1 when a check fails, and with 0 when there are only
+warnings. The rows for runtimes, version managers, agent CLIs and library
+folders are never failures: the hub runs without them, so a missing or broken
+one is a warning.
+
 ### ChatGPT connector checks
 
 When at least one ChatGPT connector exists (or with `--all`), doctor also runs

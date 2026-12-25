@@ -13,7 +13,8 @@ const FAIL_CODES: ReadonlySet<RuntimeFindingCode> = new Set<RuntimeFindingCode>(
 ]);
 
 /**
- * The severity `mango doctor` and the web page both show for a finding.
+ * The severity the web page shows for a finding. `mango doctor` starts from it too, and shows a
+ * failure as a warning, because the hub needs none of these tools.
  *
  * @example
  * findingSeverity({ code: 'not-found', params: { runtime: 'node' } }); // 'fail'

@@ -28,12 +28,9 @@ export async function collectLibraryDoctorSection(
   const writable = present.filter((location) => location.writable);
 
   const allWritable = writable.length === present.length && present.length > 0;
+  // Never a failure: a machine where no agent has kept a skill yet has none of these folders.
   const locationStatus: CheckStatus =
-    present.length === supported.length && writable.length === present.length
-      ? 'ok'
-      : present.length === 0
-        ? 'fail'
-        : 'warn';
+    present.length === supported.length && writable.length === present.length ? 'ok' : 'warn';
 
   const rows: CheckResult[] = [
     allWritable
