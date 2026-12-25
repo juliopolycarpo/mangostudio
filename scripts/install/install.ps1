@@ -451,6 +451,35 @@ function Test-PathListContains([string[]]$Entries, [string]$Candidate) {
   return $false
 }
 
+# The entries of a PATH value. An older installer glued $BinDir onto the only entry of a PATH,
+# as in C:\ToolsC:\Users\ada\mangostudio\bin; such an entry comes back as the two it was.
+# Wrap a call in @(): PowerShell hands a single entry over as a plain string.
+function Get-PathEntries([AllowNull()][string]$Value, [string]$BinDir) {
+  foreach ($entry in @(Split-PathList $Value)) {
+    $before = $entry.Length - $BinDir.Length
+    if ($before -gt 0 -and $BinDir -match '^[A-Za-z]:\\' -and
+      $entry.EndsWith($BinDir, [StringComparison]::OrdinalIgnoreCase)) {
+      $entry.Substring(0, $before)
+      $entry.Substring($before)
+    } else {
+      $entry
+    }
+  }
+}
+
+# $Value with $BinDir as an entry of its own, once.
+function Join-PathWith([AllowNull()][string]$Value, [string]$BinDir) {
+  $entries = @(Get-PathEntries $Value $BinDir)
+  if (-not (Test-PathListContains $entries $BinDir)) { $entries += $BinDir }
+  return $entries -join ';'
+}
+
+# $Value without $BinDir.
+function Join-PathWithout([AllowNull()][string]$Value, [string]$BinDir) {
+  $entries = @(Get-PathEntries $Value $BinDir | Where-Object { -not (Test-PathListContains @($_) $BinDir) })
+  return $entries -join ';'
+}
+
 function Add-UserPath([string]$BinDir) {
   # Trade-off, left as-is: [Environment]::SetEnvironmentVariable('Path', ...,
   # User) rewrites the registry value as REG_SZ, expanding any %VAR%
@@ -462,33 +491,21 @@ function Add-UserPath([string]$BinDir) {
   # the PATH update at all.
   $target = [System.EnvironmentVariableTarget]::User
   $userPath = [Environment]::GetEnvironmentVariable('Path', $target)
-  $userParts = Split-PathList $userPath
-  $changed = $false
+  $newPath = Join-PathWith $userPath $BinDir
+  $env:Path = Join-PathWith $env:Path $BinDir
 
-  if (-not (Test-PathListContains $userParts $BinDir)) {
-    [Environment]::SetEnvironmentVariable('Path', (($userParts + $BinDir) -join ';'), $target)
-    $changed = $true
-  }
-
-  $processParts = Split-PathList $env:Path
-  if (-not (Test-PathListContains $processParts $BinDir)) {
-    $env:Path = (($processParts + $BinDir) -join ';')
-  }
-
-  return $changed
+  if ($newPath -ceq (@(Split-PathList $userPath) -join ';')) { return $false }
+  [Environment]::SetEnvironmentVariable('Path', $newPath, $target)
+  return $true
 }
 
 function Remove-UserPath([string]$BinDir) {
   $target = [System.EnvironmentVariableTarget]::User
   $userPath = [Environment]::GetEnvironmentVariable('Path', $target)
-  $userParts = Split-PathList $userPath
-  $normalizedTarget = Normalize-PathEntry $BinDir
-  $filtered = @($userParts | Where-Object {
-      -not [StringComparer]::OrdinalIgnoreCase.Equals((Normalize-PathEntry $_), $normalizedTarget)
-    })
+  $newPath = Join-PathWithout $userPath $BinDir
 
-  if ($filtered.Count -eq $userParts.Count) { return $false }
-  [Environment]::SetEnvironmentVariable('Path', ($filtered -join ';'), $target)
+  if ($newPath -ceq (@(Split-PathList $userPath) -join ';')) { return $false }
+  [Environment]::SetEnvironmentVariable('Path', $newPath, $target)
   return $true
 }
 
@@ -1273,6 +1290,15 @@ function Test-DirectoryEmpty([string]$Dir) {
 # name, and the root itself only once it is empty: MANGOSTUDIO_INSTALL_DIR may
 # name a directory other programs use.
 function Invoke-Uninstall([string]$InstallRoot, [string]$BinDir) {
+  $entries = @(Get-ChildItem -LiteralPath $InstallRoot -Force -ErrorAction SilentlyContinue)
+  $versions = @($entries | Where-Object { (Test-InstalledVersion $_.FullName) -or (Test-PrunePending $_.FullName) })
+  # Before anything goes: Windows cannot delete a running program, and an uninstall that stopped
+  # there would have removed the `mangostudio stop` that is needed next.
+  $running = @($versions | Where-Object { Test-VersionRunning $_.FullName })
+  if ($running.Count -gt 0) {
+    Fail "MangoStudio $($running[0].Name) is in use, so nothing was removed. Run 'mangostudio stop', then uninstall again."
+  }
+
   $cmdPath = Get-BinCmdPath $BinDir
   if (Test-DirectlyInRoot $InstallRoot (Get-ShimVersionDir $cmdPath)) {
     Remove-Item -LiteralPath $cmdPath -Force
@@ -1289,8 +1315,6 @@ function Invoke-Uninstall([string]$InstallRoot, [string]$BinDir) {
 
   $originFile = Join-Path $InstallRoot 'install-origin.json'
   $recorded = Get-Prop (Read-OriginRecord $originFile) 'version'
-  $entries = @(Get-ChildItem -LiteralPath $InstallRoot -Force -ErrorAction SilentlyContinue)
-  $versions = @($entries | Where-Object { (Test-InstalledVersion $_.FullName) -or (Test-PrunePending $_.FullName) })
   if ($versions.Count -eq 0 -and -not $recorded) {
     Write-Host "No MangoStudio install found in $InstallRoot; nothing in it was removed."
     return
