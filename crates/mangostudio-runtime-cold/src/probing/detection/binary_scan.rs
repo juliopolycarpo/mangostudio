@@ -223,6 +223,9 @@ pub struct BinaryScanOptions {
     /// candidate still waiting is reported as [`RuntimeFindingCode::ProbeTimeout`]
     /// without ever being probed.
     pub total_timeout_ms: u64,
+    /// Directories searched after the definition's well-known ones, for a place only this
+    /// machine's own files can name (nvm's default version).
+    pub extra_dirs: Vec<String>,
 }
 
 impl Default for BinaryScanOptions {
@@ -231,6 +234,7 @@ impl Default for BinaryScanOptions {
             max_concurrency: 4,
             probe_timeout_ms: None,
             total_timeout_ms: 5_000,
+            extra_dirs: Vec::new(),
         }
     }
 }
@@ -345,6 +349,7 @@ fn append_directory(
 fn iterate_binary_candidates(
     definition: &RuntimeDefinition,
     path_env: &PathEnv,
+    extra_dirs: &[String],
 ) -> Vec<BinaryCandidate> {
     let mut candidates = Vec::new();
 
@@ -375,13 +380,14 @@ fn iterate_binary_candidates(
             );
         }
     }
-    for directory in (definition.well_known_dirs)(path_env) {
+    let well_known = (definition.well_known_dirs)(path_env);
+    for directory in well_known.iter().chain(extra_dirs) {
         append_directory(
             &mut candidates,
             &mut seen,
             &names,
             &path_env.platform,
-            &directory,
+            directory,
             RuntimeOrigin::WellKnown,
             None,
         );
@@ -702,7 +708,7 @@ pub async fn scan_runtime(
     // into this scan's own total budget rather than getting free time
     // before the clock the probe phase is measured against even starts.
     let deadline = TokioInstant::now() + Duration::from_millis(options.total_timeout_ms);
-    let candidates = iterate_binary_candidates(definition, path_env);
+    let candidates = iterate_binary_candidates(definition, path_env, &options.extra_dirs);
     // Each existence check is individually raced against what remains of
     // the scan's own `deadline` — not the whole pass wrapped in one
     // `tokio::time::timeout`, which would discard every candidate already
@@ -1643,6 +1649,7 @@ mod tests {
             max_concurrency: 1,
             total_timeout_ms: 100,
             probe_timeout_ms: Some(100),
+            ..Default::default()
         };
 
         let result = scan_runtime(&node_definition(), deps, options).await;
@@ -1828,6 +1835,7 @@ mod tests {
             max_concurrency: 2,
             total_timeout_ms: 100,
             probe_timeout_ms: Some(100),
+            ..Default::default()
         };
 
         scan_runtime(&node_definition(), deps, options).await;
@@ -1956,6 +1964,7 @@ mod tests {
             max_concurrency: 2,
             total_timeout_ms: 100,
             probe_timeout_ms: Some(100),
+            ..Default::default()
         };
 
         let result = scan_runtime(&node_definition(), deps, options).await;

@@ -76,6 +76,30 @@ fn health_for(
     }
 }
 
+/// Lowers `installed-but-not-on-path` to detail when `auto` runs that installation anyway: the
+/// processes MangoStudio starts have it, so nothing needs the user's attention. Call it once
+/// [`RuntimeStatus::auto_selection`] is set.
+///
+/// ```ignore
+/// status.auto_selection = toolchain::auto_selection(&path_env, id, &installations, &fs);
+/// settle_off_path_finding(&mut status);
+/// ```
+pub fn settle_off_path_finding(status: &mut RuntimeStatus) {
+    let runs = status
+        .auto_selection
+        .as_ref()
+        .is_some_and(|auto| auto.installation_path.is_some());
+    if status.effective.is_some() || !runs {
+        return;
+    }
+    for finding in &mut status.findings {
+        if finding.code == RuntimeFindingCode::InstalledButNotOnPath {
+            finding.severity = Some(RuntimeFindingSeverity::Info);
+        }
+    }
+    status.health = health_for(status.installations.len(), 0, &status.findings);
+}
+
 /// Builds the published [`RuntimeStatus`] for `definition` from `scan`.
 #[must_use]
 pub fn analyze_runtime_scan(

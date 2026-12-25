@@ -3957,7 +3957,7 @@ export const messages = {
     findings: {
       'not-found': '{runtime} não foi encontrado no PATH nem nos locais conhecidos.',
       'installed-but-not-on-path':
-        '{runtime} está instalado em {path}, mas não está no PATH e o shell não consegue executá-lo.',
+        '{runtime} está instalado em {path}, mas a pasta dele não está no PATH com que o MangoStudio foi iniciado.',
       'shadowed-by-earlier-path':
         'Digitar o comando roda {shadowedPath} (PATH #{shadowedPathIndex}), não {effectivePath} (PATH #{effectivePathIndex}).',
       'multiple-versions':
@@ -3969,7 +3969,7 @@ export const messages = {
       'not-executable': '{path} existe, mas não respondeu a uma consulta de versão.',
       'outdated-lts': 'A versão {version} está em {ltsStatus} e deixará de receber correções.',
       'managed-but-not-on-path':
-        'O alias {defaultAlias} do {manager} não está no PATH, então o Node dele não roda em shells novos.',
+        'O alias {defaultAlias} do {manager} não está no PATH com que o MangoStudio foi iniciado.',
       'probe-timeout': 'A verificação de {path} excedeu o tempo limite e o resultado é incerto.',
       'cli-not-installed':
         'Nenhum comando do {targetId} foi encontrado, então o MangoStudio não o chama.',

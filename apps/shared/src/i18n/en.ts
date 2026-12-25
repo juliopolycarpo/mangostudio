@@ -1304,7 +1304,7 @@ export const messages: CoreMessages = {
     findings: {
       'not-found': '{runtime} was not found on PATH or in any well-known location.',
       'installed-but-not-on-path':
-        '{runtime} is installed at {path} but not on PATH, so your shell cannot run it.',
+        '{runtime} is installed at {path}, but its folder is not on the PATH that MangoStudio started with.',
       'shadowed-by-earlier-path':
         'Typing the command runs {shadowedPath} (PATH #{shadowedPathIndex}), not {effectivePath} (PATH #{effectivePathIndex}).',
       'multiple-versions':
@@ -1315,7 +1315,7 @@ export const messages: CoreMessages = {
       'not-executable': '{path} exists but did not answer a version query.',
       'outdated-lts': 'Version {version} is {ltsStatus} and will stop receiving fixes.',
       'managed-but-not-on-path':
-        'The {manager} alias {defaultAlias} is not on PATH, so its Node does not run in new shells.',
+        'The {manager} alias {defaultAlias} is not on the PATH that MangoStudio started with.',
       'probe-timeout': 'Probing {path} timed out, so its result is unknown.',
       'cli-not-installed': 'No command for {targetId} was found, so MangoStudio cannot invoke it.',
       'config-home-missing':

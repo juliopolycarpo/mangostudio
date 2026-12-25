@@ -46,6 +46,25 @@ describe('RuntimeCard', () => {
     expect(within(effective).getByText(/from nvm/)).toBeInTheDocument();
   });
 
+  it('shows the Node that processes run when the hub has none on PATH', () => {
+    const path = '/home/dev/.nvm/versions/node/v24.1.0/bin/node';
+    const status = runtimeStatus({
+      id: 'node',
+      installations: [
+        installation({ path, version: '24.1.0', pathSource: 'nvm' }),
+        installation({ path: '/opt/node/bin/node', version: '20.11.0' }),
+      ],
+      autoSelection: { reason: 'manager-default', installationPath: path },
+    });
+
+    render(<RuntimeCard status={status} recipes={[]} />);
+
+    expect(within(screen.getByTestId('effective-installation')).getByText('24.1.0')).toBeVisible();
+    expect(screen.queryByText(en.environments.runtimes.noEffective)).not.toBeInTheDocument();
+    // It leads the card, so the list of the others does not repeat it.
+    expect(screen.getAllByText('24.1.0')).toHaveLength(1);
+  });
+
   it('states the consequence of a shadowing finding with both paths and positions', () => {
     const status = runtimeStatus({
       id: 'node',

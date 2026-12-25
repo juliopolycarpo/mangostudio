@@ -62,15 +62,18 @@ export interface SetupRow {
 const OUTDATED_NODE_CODES = new Set(['outdated-lts', 'version-below-minimum']);
 
 /**
- * Whether the effective Node is flagged stale. Findings are per-status, not
- * per-installation: an old *non-effective* Node also emits these codes, but
- * with `severity: 'info'` — detail a card still lists, never a reason to fail
- * a row that already has a current, effective binary.
+ * Whether the Node that runs is flagged stale. Findings are per-status, not
+ * per-installation: an old Node that is not on PATH also emits these codes, but
+ * with `severity: 'info'` — detail a card still lists, and a reason to fail
+ * the row only when it is about the one processes get.
  */
 function isNodeOutdated(status: RuntimeStatus | undefined): boolean {
   if (!status) return false;
+  const runs = effectiveInstallation(status).installation?.rawPath;
   return status.findings.some(
-    (finding) => OUTDATED_NODE_CODES.has(finding.code) && finding.severity !== 'info'
+    (finding) =>
+      OUTDATED_NODE_CODES.has(finding.code) &&
+      (finding.severity !== 'info' || (runs !== undefined && finding.params?.path === runs))
   );
 }
 

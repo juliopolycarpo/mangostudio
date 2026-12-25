@@ -1131,13 +1131,13 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
       {
         label: 'nvm',
         status: 'warn',
-        detail: 'The nvm alias default is not on PATH, so its Node does not run in new shells.',
+        detail: 'The nvm alias default is not on the PATH that MangoStudio started with.',
       },
       {
         label: 'nvm',
         status: 'warn',
         detail:
-          'The nvm alias default is not on PATH, so its Node does not run in new shells.; Version 20.1.0 is superseded LTS and will stop receiving fixes.',
+          'The nvm alias default is not on the PATH that MangoStudio started with.; Version 20.1.0 is superseded LTS and will stop receiving fixes.',
       },
       {
         label: 'fnm',

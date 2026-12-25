@@ -277,7 +277,7 @@ export function groupInstallations(
   });
 }
 
-/** Installations outside PATH sort last; they can never be the one that runs. */
+/** Installations outside PATH sort last: one of them runs only when PATH has none. */
 function pathIndexRank(installation: RuntimeInstallation): number {
   return installation.pathIndex ?? Number.MAX_SAFE_INTEGER;
 }
@@ -295,10 +295,19 @@ export interface EffectiveInstallation {
  * Array order is never the authority: the `effective` flag is, and after
  * aliases collapse the grouped view is what carries it. The status's own
  * `effective` field stays the fallback for a payload that flags nothing.
+ *
+ * With nothing on the hub's own PATH, the answer is what MangoStudio puts there for the processes
+ * it starts (`autoSelection`): a Node that nvm installed while the hub runs, or one a hub started
+ * as a service cannot see, is installed and used.
  */
 export function effectiveInstallation(status: RuntimeStatus): EffectiveInstallation {
   const groups = groupInstallations(status.installations);
-  const group = groups.find((candidate) => candidate.effective);
+  const automaticPath = status.autoSelection?.installationPath;
+  const group =
+    groups.find((candidate) => candidate.effective) ??
+    (status.effective
+      ? undefined
+      : groups.find((candidate) => candidate.canonical.path === automaticPath));
   return { groups, group, installation: group?.canonical ?? status.effective };
 }
 

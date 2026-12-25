@@ -231,7 +231,7 @@ export function RuntimeCard({ status, recipes, environmentId, children }: Runtim
         <section className="space-y-2">
           <MicroLabel as="p">{e.runtimes.otherInstallations}</MicroLabel>
           <InstallationList
-            groups={groups.filter((group) => !group.effective)}
+            groups={groups.filter((group) => group !== effectiveGroup)}
             toolchain={
               runtimeId
                 ? {

@@ -142,11 +142,7 @@ pub fn auto_selection(
     installations: &[RuntimeInstallation],
     fs: &dyn ToolchainFs,
 ) -> Option<RuntimeAutoSelection> {
-    let name = match runtime {
-        RuntimeId::Node => "node",
-        RuntimeId::Bun => "bun",
-        _ => return None,
-    };
+    let name = toolchain_name(runtime)?;
     let Some(resolved) = resolve(host, name, "auto", fs) else {
         let effective = installations.iter().find(|entry| entry.effective)?;
         return Some(RuntimeAutoSelection {
@@ -171,6 +167,31 @@ pub fn auto_selection(
         dir: Some(resolved.dir),
         installation_path,
     })
+}
+
+/// The directory `auto` puts in front of `PATH` for `runtime`, if any. The probe searches it too:
+/// nvm's default lives in a folder named after a version, which no fixed list of directories has.
+///
+/// # Example
+///
+/// ```
+/// use mangostudio_runtime_cold::commands::toolchain::{auto_directory, NativeToolchainFs};
+/// use mangostudio_runtime_cold::probing::detection::path_env::PathEnv;
+/// use mangostudio_runtime_cold::probing::detection::types::RuntimeId;
+/// assert_eq!(auto_directory(&PathEnv::default(), RuntimeId::Git, &NativeToolchainFs), None);
+/// ```
+pub fn auto_directory(host: &PathEnv, runtime: RuntimeId, fs: &dyn ToolchainFs) -> Option<String> {
+    let name = toolchain_name(runtime)?;
+    resolve(host, name, "auto", fs).map(|resolved| resolved.dir)
+}
+
+/// The name a toolchain selection has for `runtime`; `None` for a runtime without one.
+fn toolchain_name(runtime: RuntimeId) -> Option<&'static str> {
+    match runtime {
+        RuntimeId::Node => Some("node"),
+        RuntimeId::Bun => Some("bun"),
+        _ => None,
+    }
 }
 
 /// Prepends the selected Node and Bun directories to an environment snapshot.

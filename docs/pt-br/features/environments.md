@@ -63,7 +63,10 @@ Os status de runtime de Node e Bun trazem essa resposta como `autoSelection`: `r
 (`manager-default`, `well-known-directory` ou `inherited-path`), o `dir` colocado na frente e o
 `installationPath` da instalação detectada em que ele cai. Vem da mesma resolução que monta o
 `PATH` de um processo, então a linha "Os processos rodam …" do cartão nomeia a instalação que os
-processos recebem, e não a que o `PATH` herdado coloca primeiro.
+processos recebem, e não a que o `PATH` herdado coloca primeiro. A detecção também procura em
+`dir`, então um Node que o nvm instalou aparece mesmo quando não está no `PATH` do hub (um hub que
+roda como serviço, ou que já estava de pé). As páginas passam a contá-lo como instalado e mostram a
+versão.
 
 ## O que o scanner sabe
 

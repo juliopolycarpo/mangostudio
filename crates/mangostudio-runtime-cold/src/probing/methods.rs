@@ -32,7 +32,9 @@ use super::detection::auth_signal::{self, AuthSignalResult, probe_auth_file, pro
 use super::detection::binary_scan::{
     BinaryScanDeps, BinaryScanOptions, RuntimeDefinition, RuntimeScanResult, scan_runtime,
 };
-use super::detection::duplicate_analysis::{RuntimeAnalysisOptions, analyze_runtime_scan};
+use super::detection::duplicate_analysis::{
+    RuntimeAnalysisOptions, analyze_runtime_scan, settle_off_path_finding,
+};
 use super::detection::fnm::{FnmDetectionOptions, detect_fnm};
 use super::detection::node_release_schedule::NODE_RELEASE_SCHEDULE;
 use super::detection::nvm::{NvmDetectionOptions, NvmFileSystem, detect_nvm};
@@ -265,7 +267,20 @@ async fn handle_probe_runtimes(
             Arc::clone(&path_env),
             cancel.clone(),
         ));
-        scan_runtime(definition, deps, build_binary_scan_options(&params.budget))
+        let mut options = build_binary_scan_options(&params.budget);
+        let path_env = Arc::clone(&path_env);
+        let id = definition.id;
+        async move {
+            // What `auto` runs is an installation whether or not this process's PATH has it: a
+            // hub that runs as a service, or was up before nvm was installed, does not.
+            options.extra_dirs = mangostudio_runtime_core::blocking::run_blocking(move || {
+                toolchain::auto_directory(&path_env, id, &toolchain::NativeToolchainFs)
+            })
+            .await
+            .into_iter()
+            .collect();
+            scan_runtime(definition, deps, options).await
+        }
     }));
     // Runs alongside every scan above, not after it — see
     // `crate::probing::host::probe_winget_ownership`'s own doc comment for
@@ -341,6 +356,7 @@ async fn handle_probe_runtimes(
                 )
             })
             .await;
+            settle_off_path_finding(&mut status);
         }
         statuses.push(status);
     }
@@ -1045,6 +1061,60 @@ mod tests {
         assert_eq!(statuses[0]["id"], "bun");
         assert_eq!(statuses[0]["effective"]["version"], "1.2.3");
         assert_eq!(statuses[0]["health"], "ok");
+    }
+
+    /// Node installed by nvm while the hub runs: its folder is on no PATH the hub has.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn probe_runtimes_lists_the_nvm_default_that_is_not_on_path() {
+        let dir = scratch_dir("runtimes-nvm-default");
+        let bin = dir.join("nvm/versions/node/v24.1.0/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        fake_binary_on_path(&bin, "node", "v24.1.0");
+        std::fs::create_dir_all(dir.join("nvm/alias")).unwrap();
+        std::fs::write(dir.join("nvm/alias/default"), "v24.1.0\n").unwrap();
+        let empty = dir.join("empty-path");
+        std::fs::create_dir(&empty).unwrap();
+        let mut env = params_with_path(&empty);
+        env.insert("NVM_DIR".into(), dir.join("nvm").to_string_lossy().into());
+
+        let result = handle_probe_runtimes(
+            ProbeRuntimesParams {
+                ids: Some(vec![RuntimeId::Node]),
+                path_env: Some(PathEnvOverride { env: Some(env) }),
+                ..Default::default()
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let status = &result["statuses"][0];
+        // This machine may have a Node in /usr/local/bin too, so look for ours by its folder.
+        let listed = status["installations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["rawPath"] == json!(bin.join("node")))
+            .unwrap_or_else(|| {
+                panic!("expected nvm's default Node to be listed | received: {status}")
+            });
+        assert_eq!(
+            (&listed["version"], &listed["effective"]),
+            (&json!("v24.1.0"), &json!(false))
+        );
+        assert_eq!(
+            (
+                &status["autoSelection"]["reason"],
+                &status["autoSelection"]["installationPath"]
+            ),
+            (&json!("manager-default"), &listed["path"]),
+            "expected the automatic choice to name the listed Node | received: {status}"
+        );
+        assert_eq!(
+            status["health"], "ok",
+            "expected no warning about a Node that processes run | received: {status}"
+        );
     }
 
     #[cfg(unix)]
