@@ -57,6 +57,10 @@ export function ListboxOptions({
       // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The custom listbox renders rich options a native select cannot contain.
       role="listbox"
       aria-label={ariaLabel}
+      // A press moves focus to the row it lands on, and choosing removes that
+      // row, which drops focus to `body`: behind the dialog the control is in.
+      // Only the focus move is cancelled; the click still arrives.
+      onMouseDown={(event) => event.preventDefault()}
     >
       {options.map((option, index) => {
         const isSelected = option.value === value;
@@ -77,7 +81,9 @@ export function ListboxOptions({
             onMouseEnter={() => onActivate(index)}
             className={cn(
               'flex min-h-8 w-full items-start justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-fg transition-colors',
-              'disabled:cursor-not-allowed disabled:opacity-50',
+              // Browsers keep a press on a disabled button to themselves, so it has to
+              // land on the listbox for the handler above to hold the focus.
+              'disabled:pointer-events-none disabled:opacity-50',
               index === activeIndex && !option.disabled && 'bg-fill-hover',
               isSelected && 'bg-fill-selected'
             )}

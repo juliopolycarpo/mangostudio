@@ -108,6 +108,18 @@ describe('Select', () => {
     expect(onChange).toHaveBeenCalledWith('auto');
   });
 
+  // happy-dom moves no focus on a press, so this holds the cancelled default;
+  // `tests/browser-smoke/listbox-focus.spec.ts` holds what a browser does with it.
+  it('cancels the focus move of a press on a row', () => {
+    render(<Select value="ask" options={OPTIONS} onChange={jest.fn()} ariaLabel="Behaviour" />);
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Behaviour' }));
+    // `fireEvent` answers false for an event whose default was cancelled.
+    const moved = fireEvent.mouseDown(screen.getByRole('option', { name: /Compact/ }));
+
+    expect(moved, '(press on a row): expected default: cancelled | received: kept').toBe(false);
+  });
+
   // Opening by pointer used to leave the cursor nowhere, so on a list longer
   // than the panel the selected row could open already scrolled out of sight.
   it('opens with the cursor on the current selection when clicked', () => {
