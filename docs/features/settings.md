@@ -123,6 +123,10 @@ saved. Such a copy counts as the agent's own prompt; clear it once to follow the
 The enabled rule files are added to whichever agent runs the chat. "First prompt" means the first
 user message of the chat, image requests included.
 
+A custom rule's path must be absolute or start with `~`, and name a readable `.md` file. The path
+is saved either way; the Prompts page shows why the hub cannot use it, from
+`POST /api/settings/rule-files/preview`, once the field is left.
+
 Rule files are not added to:
 
 - external agents (Claude Code, Codex and the others), which read their own instruction files;

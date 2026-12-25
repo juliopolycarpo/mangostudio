@@ -70,6 +70,7 @@ export function PromptSettings({
     removeRule: s.removeRule,
     rulePathLabel: s.rulePathLabel,
     rulePathPlaceholder: s.rulePathPlaceholder,
+    rulePathProblem: s.rulePathProblem,
   };
   const hasCustomRules = promptSettings.customRules.length > 0;
   const addRuleButton = (

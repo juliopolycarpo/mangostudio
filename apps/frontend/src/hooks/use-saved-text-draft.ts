@@ -20,6 +20,7 @@ const TEXT_SAVE_PAUSE_MS = 300;
 export function useSavedTextDraft(saved: string, save: (text: string) => unknown) {
   const [draft, setDraft] = useState<string>();
   const [failed, setFailed] = useState(false);
+  const [focused, setFocused] = useState(false);
   // Refs beside the state: the leave handlers and the save's answer read them
   // without waiting for a render.
   const draftRef = useRef<string | undefined>(undefined);
@@ -69,6 +70,8 @@ export function useSavedTextDraft(saved: string, save: (text: string) => unknown
 
   return {
     failed,
+    /** The field has focus, so its text is not yet what the user means to keep. */
+    focused,
     /** Forget the draft, for a control that replaces the text (Reset to default). */
     drop,
     props: {
@@ -80,9 +83,11 @@ export function useSavedTextDraft(saved: string, save: (text: string) => unknown
       },
       onFocus: () => {
         focusedRef.current = true;
+        setFocused(true);
       },
       onBlur: () => {
         focusedRef.current = false;
+        setFocused(false);
         void send();
         dropIfDone();
       },

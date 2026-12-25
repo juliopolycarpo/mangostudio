@@ -125,6 +125,7 @@ export const messages: FeatureMessages<'settings'> = {
       removeRule: 'Remove',
       rulePathLabel: 'Path',
       rulePathPlaceholder: 'e.g. ~/my-projects/rules.md',
+      rulePathProblem: 'This file is not sent: {reason}',
     },
     editConflict: {
       title: 'This was changed somewhere else',

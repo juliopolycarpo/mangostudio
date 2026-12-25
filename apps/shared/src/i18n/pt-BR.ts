@@ -741,6 +741,7 @@ export const messages = {
       removeRule: 'Remover',
       rulePathLabel: 'Caminho',
       rulePathPlaceholder: 'ex. ~/meus-projetos/regras.md',
+      rulePathProblem: 'Este arquivo não é enviado: {reason}',
     },
     editConflict: {
       title: 'Isto foi alterado em outro lugar',
