@@ -24,7 +24,7 @@ import { CHATS_TOPIC } from '@mangostudio/shared/realtime';
 import type { StreamChunk } from '@mangostudio/shared/streaming';
 import type { MessagePart, ReasoningEffort } from '@mangostudio/shared/types';
 import { hashKey, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import { useToast } from '@/components/ui/Toast';
 import {
@@ -273,19 +273,9 @@ export function useTextGeneration({
   const stream = useChatStream({ currentChatId });
   const { appendOptimisticMessages, updateOptimisticMessage, removeOptimisticMessages } =
     optimistic;
-  const activeTurnRef = useRef<{ readonly chatId: string; readonly messageId: string } | null>(
-    null
-  );
-  /**
-   * Set while a chat is being created for a turn that has not started: it tells
-   * a second send that one is already on its way, and a stop aborts it so the
-   * turn never starts. Not `stream.abortControllerRef`, which says a stream is
-   * being read and holds transcript re-reads back.
-   */
-  const chatCreationRef = useRef<AbortController | null>(null);
-  /** The turn a stop has already been handed to the server for — see `handleStop`. */
-  const stopRequestedRef = useRef<string | null>(null);
-  const isStreamedHere = currentChatId !== null && stream.streamingChatId === currentChatId;
+  // Keyed by chat, so everything below answers for the open chat alone.
+  const isTurnHere = stream.turnOf(currentChatId) !== undefined;
+  const isStreamedHere = currentChatId !== null && isTurnHere;
   const runningReplyId = useRunningReplyId(currentChatId, isStreamedHere);
   const [pendingContextAction, setPendingContextAction] = useState<'compact' | 'new-chat' | null>(
     null
@@ -311,17 +301,17 @@ export function useTextGeneration({
   // Chats that are not open are only marked stale, and read when they are opened.
   // The todos and the Revert buttons change with the turns too, and a revert publishes.
   useRealtimeInvalidation(CHATS_TOPIC, 'transcripts', async (signal) => {
-    const streamingChatId = stream.streamingChatIdRef.current;
+    const streamedChatIds = stream.streamedChatIds();
     await Promise.all(
       [
         { all: messageKeys.lists(), ofChat: messageKeys.list },
         { all: chatFileCheckpointKeys.all, ofChat: chatFileCheckpointKeys.detail },
         { all: chatTodoKeys.all, ofChat: chatTodoKeys.detail },
       ].map(({ all, ofChat }) => {
-        const streamedHash = streamingChatId && hashKey(ofChat(streamingChatId));
+        const streamedHashes = new Set(streamedChatIds.map((chatId) => hashKey(ofChat(chatId))));
         return invalidateForSignal(queryClient, signal, {
           queryKey: all,
-          predicate: (query) => query.queryHash !== streamedHash,
+          predicate: (query) => !streamedHashes.has(query.queryHash),
         });
       })
     );
@@ -358,13 +348,15 @@ export function useTextGeneration({
       recovery,
       review,
     }: RunTurnOptions): Promise<boolean> => {
-      if (stream.abortControllerRef.current || chatCreationRef.current) return true;
       // Before anything is created or shown: the composer already refuses this,
       // and this is the backstop for any other way a turn can be started.
       if (isModelResolving && !getExternalRunnerTargetId?.()) return true;
-      setModelUnavailable(null);
-      stream.clearFallbackNotice();
-      stream.setIsGenerating(true);
+      // One turn per chat. Other chats' turns are no reason to refuse this one.
+      const turn = stream.beginTurn(chats.currentChatId);
+      if (!turn) return true;
+      // Both notices are one chat's: another chat's send leaves them standing.
+      setModelUnavailable((refused) => (refused?.chatId === chats.currentChatId ? null : refused));
+      stream.clearFallbackNotice(chats.currentChatId);
 
       let activeChatId = chats.currentChatId;
       let createdChatDuringRequest = false;
@@ -375,13 +367,11 @@ export function useTextGeneration({
       let activeEnvironmentId = chats.currentChat?.environmentId ?? null;
       let boundAgentSelection: { agentId: string; agentName?: string } | null = null;
       if (!activeChatId) {
-        const creation = new AbortController();
-        chatCreationRef.current = creation;
         // The composer cleared on submit and nothing was sent. The text goes
         // back to whichever chat is open now: the new one once it exists, none
         // when it was never created.
         const giveMessageBack = () => {
-          stream.setIsGenerating(false);
+          stream.endTurn(turn);
           returnToComposer(activeChatId, prompt);
         };
         try {
@@ -390,6 +380,7 @@ export function useTextGeneration({
           activeChatTitle = newChat.title;
           activeEnvironmentId = newChat.environmentId ?? null;
           createdChatDuringRequest = true;
+          stream.assignTurn(turn, newChat.id);
           moveNewChatDraft(newChat.id);
           if (onChatCreated) {
             boundAgentSelection = await onChatCreated(newChat.id);
@@ -404,10 +395,8 @@ export function useTextGeneration({
           giveMessageBack();
           toast(resolveApiErrorMessage(error, t.chat.newChatFailed), 'error');
           return false;
-        } finally {
-          chatCreationRef.current = null;
         }
-        if (creation.signal.aborted) {
+        if (turn.controller.signal.aborted) {
           giveMessageBack();
           return false;
         }
@@ -467,8 +456,7 @@ export function useTextGeneration({
         optimisticAiMsg,
       ]);
 
-      const controller = new AbortController();
-      stream.beginStream(activeChatId, controller);
+      const { controller } = turn;
       let streamState = createTextGenerationStreamState({
         userMessageId: optimisticUserMsgId,
         aiMessageId: optimisticAiMsgId,
@@ -563,7 +551,7 @@ export function useTextGeneration({
             }
 
             if (chunk.type === 'assistant_message_id') {
-              activeTurnRef.current = { chatId: activeChatId, messageId: chunk.messageId };
+              turn.messageId = chunk.messageId;
               if (recovery) {
                 void queryClient.invalidateQueries({ queryKey: messageKeys.list(activeChatId) });
               }
@@ -677,7 +665,7 @@ export function useTextGeneration({
           // A vendor turn record outlives `isGenerating`: it is the second
           // piece of evidence `isRunning` reads, so it has to be sealed here
           // too or the row stays `working` until the re-read below lands.
-          connectionLost = !stopRequestedRef.current;
+          connectionLost = !turn.stopRequested;
           streamState = settleUnfinishedExternalTurn(
             streamState,
             connectionLost ? 'runtime-disconnected' : 'cancelled-by-user'
@@ -760,10 +748,7 @@ export function useTextGeneration({
       } finally {
         streamUpdates.flush();
         streamUpdates.dispose();
-        activeTurnRef.current = null;
-        stopRequestedRef.current = null;
-        stream.endStream();
-        stream.setIsGenerating(false);
+        stream.endTurn(turn);
         // Realtime normally refreshes mounted Git panels; keep this as the
         // degradation path when the socket is unavailable or reconnecting.
         void invalidateGitState(queryClient, activeChatId);
@@ -889,38 +874,26 @@ export function useTextGeneration({
     [queryClient, t, toast]
   );
 
+  /** Stops the open chat's reply, never another chat's. */
   const handleStop = useCallback(() => {
-    const isOpenChatStreamed = stream.streamingChatIdRef.current === currentChatId;
-    if (currentChatId && runningReplyId && !isOpenChatStreamed) {
-      void stopFollowedReply(currentChatId, runningReplyId);
+    const turn = stream.turnOf(currentChatId);
+    if (!turn) {
+      if (currentChatId && runningReplyId) void stopFollowedReply(currentChatId, runningReplyId);
       return;
     }
 
-    const activeTurn = activeTurnRef.current;
-    if (!activeTurn) {
-      chatCreationRef.current?.abort();
-      stream.handleStop();
+    // Nothing for the server to cancel yet. And a second press on the same turn
+    // is the hard kill: the first hands the stop to the server and waits for it
+    // to close the stream, which is what lets the cancelled turn settle its own
+    // cards — but the server closes it only once the turn has unwound, and a
+    // tool or a vendor that is slow to honour the cancel holds that up. Without
+    // this the user's only way out of that wait is a reload.
+    const { chatId, messageId, controller } = turn;
+    if (!chatId || !messageId || turn.stopRequested) {
+      controller.abort();
       return;
     }
-
-    // A second press on the same turn is the hard kill. The first hands the
-    // stop to the server and waits for it to close the stream, which is what
-    // lets the cancelled turn settle its own cards — but the server closes it
-    // only once the turn has unwound, and a tool or a vendor that is slow to
-    // honour the cancel holds that up. Without this the user's only way out of
-    // that wait is a reload.
-    if (stopRequestedRef.current === activeTurn.messageId) {
-      stream.handleStop();
-      return;
-    }
-    stopRequestedRef.current = activeTurn.messageId;
-
-    // Captured, not read again in the handler below. That call settles whenever
-    // the network lets it, by which time the ref may hold the controller of a
-    // turn the user has since sent — `runTurn`'s `finally` clears it and the
-    // next send installs its own. Aborting this one is a no-op if the stream it
-    // belongs to has already ended, which is exactly the intent.
-    const cancelledStream = stream.abortControllerRef.current;
+    turn.stopRequested = true;
 
     // Cancel, then keep reading. `/recovery/cancel` returns as soon as the turn
     // is told to stop, and a cancelled turn is not finished talking: the
@@ -929,11 +902,11 @@ export function useTextGeneration({
     // call has already resolved. Aborting the fetch here dropped exactly those,
     // leaving the open tab pulsing until a reload. The server closes the stream
     // once the cancelled turn unwinds, and this request ends with it.
-    void cancelInterruptedTurn(activeTurn.chatId, activeTurn.messageId).catch((error: unknown) => {
+    void cancelInterruptedTurn(chatId, messageId).catch((error: unknown) => {
       console.warn('[turn-recovery] Failed to persist turn cancellation', error);
       // Nothing told the turn to stop, so nothing is going to close this
       // stream. Tearing the reader down is the only stop left.
-      cancelledStream?.abort();
+      controller.abort();
     });
   }, [currentChatId, runningReplyId, stopFollowedReply, stream]);
 
@@ -993,8 +966,11 @@ export function useTextGeneration({
   }, [chats, contextSettings, getActiveModel, queryClient, syncContextInfo]);
 
   return {
-    /** This page is sending or reading a turn, or the open chat is answering one started elsewhere. */
-    isGenerating: stream.isGenerating || runningReplyId !== null,
+    /**
+     * The open chat is answering: a turn this page is sending or reading, or one
+     * started elsewhere. Another chat's turn does not count.
+     */
+    isGenerating: isTurnHere || runningReplyId !== null,
     /** The open chat's reply is being read here as it is written, not followed. */
     isReplyStreamedHere: isStreamedHere,
     handleRespond,
