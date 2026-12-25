@@ -325,7 +325,7 @@ function planRemoval(preview: RemovalPreview, request: RemovalApplyRequest): Rem
           `"${entry.resourceKey}" cannot be removed from "${location.locationId}" (${location.blockedReason ?? location.operation}).`
         );
       }
-      if (location.path === null || location.contentHash === undefined) {
+      if (location.path === null) {
         throw validationError(
           `The preview has no readable copy of "${entry.resourceKey}" at "${location.locationId}".`
         );
@@ -345,7 +345,8 @@ function planRemoval(preview: RemovalPreview, request: RemovalApplyRequest): Rem
         // says that location stores trees.
         kind: definition.layout === 'directory-of-dirs' ? 'directory' : 'file',
         expectedPath: location.path,
-        expectedContentHash: location.contentHash,
+        // A link into a folder outside its location is offered without a hash.
+        expectedContentHash: location.contentHash ?? '',
         lastCopy: false,
       });
     }
@@ -369,12 +370,35 @@ function planRemoval(preview: RemovalPreview, request: RemovalApplyRequest): Rem
     markLastCopy(operations, entry);
   }
 
+  assertSharingCopiesRemoved(preview, operations);
   operations.sort(
     (left, right) =>
       compareText(left.resourceKey, right.resourceKey) ||
       compareText(left.locationId, right.locationId)
   );
   return { operations, kept, lastCopyResourceKeys };
+}
+
+/**
+ * Refuses to keep a copy that cannot outlive one of the removals: the response
+ * would list it as kept while its file is gone.
+ */
+function assertSharingCopiesRemoved(
+  preview: RemovalPreview,
+  operations: readonly PlannedRemoval[]
+): void {
+  const keyOf = (environmentId: string, copy: { resourceKey: string; locationId: string }) =>
+    `${copy.resourceKey}\u001f${placementKey(environmentId, copy.locationId)}`;
+  const removed = new Set(operations.map((operation) => keyOf(operation.environmentId, operation)));
+  for (const { resourceKey, locations } of preview.entries) {
+    for (const { environmentId, locationId, removesWith = [] } of locations) {
+      const kept = removesWith.find((copy) => !removed.has(keyOf(environmentId, copy)));
+      if (!kept || !removed.has(keyOf(environmentId, { resourceKey, locationId }))) continue;
+      throw validationError(
+        `Removing "${resourceKey}" from "${locationId}" on "${environmentId}" would also take the copy of "${kept.resourceKey}" at "${kept.locationId}", which is the same file. Remove both or keep both.`
+      );
+    }
+  }
 }
 
 /** Flags this entry's planned removals so the response can say which copy was the last. */

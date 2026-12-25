@@ -22,7 +22,7 @@ import { act, flushAsyncRender, screen, waitFor, within } from '../../../support
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { createFakeUndoEndpoint } from './fake-undo-endpoint';
-import { location, preview, previewEntry, sourceGroup } from './fixtures';
+import { destination, location, preview, previewEntry, sourceGroup } from './fixtures';
 
 const scenario = installFetchScenario();
 
@@ -280,6 +280,55 @@ describe('PropagationWizard result', () => {
 
     expect(within(local).getByTestId('undo-result')).toBeInTheDocument();
     expect(within(local).queryByText(en.library.result.undoError)).not.toBeInTheDocument();
+  });
+});
+
+describe('PropagationWizard with two resources that are one file', () => {
+  /** `gh-old` links to `gh` at the destination; each resource has one version. */
+  const aliased = (oldVersion: string) =>
+    preview(
+      ['a3f9c1', oldVersion].map((contentHash, index) => {
+        const slugs = ['gh', 'gh-old'];
+        return previewEntry({
+          resourceKey: `skill:${slugs[index]}`,
+          ref: { kind: 'skill', slug: slugs[index] ?? '' },
+          sourceGroups: [sourceGroup({ contentHash })],
+          destinations: [
+            destination({
+              outcomes: [{ winnerContentHash: contentHash, operation: 'overwrite' }],
+              alsoChanges: [
+                {
+                  resourceKey: `skill:${slugs[1 - index]}`,
+                  locationId: 'agents-skills',
+                  path: '/home/dev/.agents/skills',
+                },
+              ],
+            }),
+          ],
+        });
+      })
+    );
+
+  it.each([
+    { versions: 'different', oldVersion: '7c21e8', refused: true },
+    { versions: 'equal', oldVersion: 'a3f9c1', refused: false },
+  ])('refuses to apply $versions versions: $refused', async ({ oldVersion, refused }) => {
+    respondWithPreview(aliased(oldVersion));
+    const user = userEvent.setup();
+    await renderWithRouter(
+      <PropagationWizard
+        resourceKeys={['skill:gh', 'skill:gh-old']}
+        locationIds={['agents-skills']}
+        onClose={() => undefined}
+      />
+    );
+    await user.click(await screen.findByTestId('destination-row'));
+    await user.click(screen.getByTestId('continue-button'));
+
+    expect(screen.getByTestId<HTMLButtonElement>('apply-button').disabled).toBe(refused);
+    expect(screen.queryByTestId('clashing-resources')?.textContent ?? '').toBe(
+      refused ? en.library.review.clashing.replace('{resources}', 'Skill gh, Skill gh-old') : ''
+    );
   });
 });
 

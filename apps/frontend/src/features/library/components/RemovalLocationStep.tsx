@@ -26,7 +26,7 @@ import { formatMessage, formatRelativeTime } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
 
-import { hashPrefix } from '../format';
+import { hashPrefix, resourceKeyLabel } from '../format';
 import {
   eliminatesSelectedContentGroup,
   isRemovable,
@@ -200,9 +200,24 @@ function RemovalRow({
           </InlineNote>
         )}
 
+        {location.removesWith && (
+          <InlineNote tone="info" data-testid="removes-with">
+            {formatMessage(l.removal.removesWith, {
+              paths: location.removesWith
+                // A location says enough for another copy of this resource only.
+                .map(({ path, resourceKey }) =>
+                  resourceKey === entry.resourceKey
+                    ? path
+                    : `${path} (${resourceKeyLabel(resourceKey, l.kinds)})`
+                )
+                .join(', '),
+            })}
+          </InlineNote>
+        )}
+
         {location.blockedReason && (
           <span className="block">
-            <BlockedReason reason={location.blockedReason} />
+            <BlockedReason reason={location.blockedReason} paths={location.reasonPaths} />
           </span>
         )}
       </span>

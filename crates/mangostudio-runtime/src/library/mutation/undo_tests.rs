@@ -38,6 +38,7 @@ fn removal_set_in_location(
         backup_path: Some(backup_path),
         written_content_hash: home.hash(destination, ResourceKind::Directory),
         resource_key: Some("skill:gh".into()),
+        link_target: None,
     }
 }
 
@@ -52,6 +53,7 @@ fn write(home: &Home, backup_id: &str, entries: Vec<BackupEntry>) {
             environment_id: None,
             pinned: None,
             last_copy_resource_keys: None,
+            shared_with: None,
         })
         .unwrap();
 }
@@ -180,6 +182,7 @@ fn undo_checks_the_registry_write_policy_before_removing_resources() {
                 backup_path: None,
                 written_content_hash: home.hash(&path, kind),
                 resource_key: None,
+                link_target: None,
             }],
         );
 
@@ -414,6 +417,7 @@ fn a_fifo_at_a_file_destination_is_refused_before_hashing() {
             backup_path: None,
             written_content_hash: hash,
             resource_key: None,
+            link_target: None,
         }],
     );
     std::fs::remove_file(&destination).unwrap();
@@ -539,4 +543,247 @@ fn an_unknown_location_is_refused_rather_than_guessed() {
         Err(UndoError::Refused(error)) if error.reason == WriteFailure::UnsupportedLocation
             && error.message.contains("not-a-location")
     ));
+}
+
+/// Applies `body` from Claude's copy to another location, as propagation does.
+fn applied(home: &Home, location_id: &str, slug: &str, kind: ResourceKind, to: &[&str]) -> String {
+    applied_with(home, home.hasher.as_ref(), location_id, slug, kind, to)
+}
+
+fn applied_with(
+    home: &Home,
+    hasher: &dyn ResourceHasher,
+    location_id: &str,
+    slug: &str,
+    kind: ResourceKind,
+    to: &[&str],
+) -> String {
+    use crate::library::mutation::apply::{ApplyContext, ApplyOperation, execute_apply};
+    use crate::library::mutation::writer::DirectorySource;
+    let source = match kind {
+        ResourceKind::File => home.path(&[".claude", "CLAUDE.md"]),
+        ResourceKind::Directory => home.path(&[".claude", "skills", slug]),
+    };
+    let root = home.path(to);
+    let operation = ApplyOperation {
+        resource_key: format!("test:{slug}"),
+        location_id: location_id.into(),
+        slug: slug.into(),
+        operation: "create".into(),
+        kind,
+        expected_content_hash: home.hash(&source, kind),
+        destination_root: root.to_string_lossy().into_owned(),
+        directory: (kind == ResourceKind::Directory)
+            .then(|| DirectorySource::Path(source.to_string_lossy().into_owned())),
+        contents: (kind == ResourceKind::File)
+            .then(|| std::sync::Arc::new(std::fs::read(&source).unwrap())),
+        adaptation: None,
+    };
+    let result = execute_apply(
+        &[operation],
+        &ApplyContext {
+            store: &home.store,
+            hasher,
+            env: &home.env,
+            environment_id: None,
+            backup_id: None,
+            interrupted: &never,
+        },
+    );
+    assert!(result.failed.is_empty(), "received {result:?}");
+    result.backup_id.unwrap()
+}
+
+fn assert_left_alone(report: &UndoResult) {
+    assert_eq!(
+        report.skipped.first().map(|skipped| skipped.reason),
+        Some("shared-copy"),
+        "expected the only copy to be left alone | received {report:?}"
+    );
+}
+
+/// The user copies Claude's file to Codex and then links Claude's to it. The
+/// date of a link says nothing: `cp -a` and `rsync -a` keep an old one.
+#[cfg(unix)]
+#[test]
+fn undo_spares_a_file_that_a_link_with_an_old_date_leads_to() {
+    let home = Home::new("undo-linked-since");
+    let claude = home.path(&[".claude", "CLAUDE.md"]);
+    let codex = home.path(&[".codex", "AGENTS.md"]);
+    std::fs::write(&claude, "the only copy").unwrap();
+    let set = applied(
+        &home,
+        "codex-instructions",
+        "global",
+        ResourceKind::File,
+        &[".codex", "AGENTS.md"],
+    );
+    std::fs::remove_file(&claude).unwrap();
+    std::os::unix::fs::symlink("../.codex/AGENTS.md", &claude).unwrap();
+    let touched = std::process::Command::new("touch")
+        .args(["-h", "-t", "202001010000"])
+        .arg(&claude)
+        .status()
+        .unwrap();
+    assert!(touched.success());
+    assert_left_alone(&run(&home, &set).unwrap());
+    assert_eq!(std::fs::read_to_string(&codex).unwrap(), "the only copy");
+}
+
+#[cfg(unix)]
+#[test]
+fn undo_spares_a_skill_whose_source_folder_became_a_link_to_it() {
+    let home = Home::new("undo-folder-linked-since");
+    let claude = home.path(&[".claude", "skills"]);
+    home.skill(&claude.join("gh"), "the only copy");
+    let set = applied(
+        &home,
+        "agents-skills",
+        "gh",
+        ResourceKind::Directory,
+        &[".agents", "skills"],
+    );
+    std::fs::remove_dir_all(&claude).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", &claude).unwrap();
+    assert_left_alone(&run(&home, &set).unwrap());
+    assert!(claude.join("gh").join("SKILL.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn undo_still_works_through_a_link_that_was_there_at_the_apply() {
+    let home = Home::new("undo-linked-before");
+    std::fs::write(home.path(&[".claude", "CLAUDE.md"]), "body").unwrap();
+    let codex = home.path(&[".codex", "AGENTS.md"]);
+    let mango = home.path(&[".mango", "AGENTS.md"]);
+    for path in [&codex, &mango] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    }
+    std::os::unix::fs::symlink("../.codex/AGENTS.md", &mango).unwrap();
+    let set = applied(
+        &home,
+        "codex-instructions",
+        "global",
+        ResourceKind::File,
+        &[".codex", "AGENTS.md"],
+    );
+    let report = run(&home, &set).unwrap();
+    assert_eq!(report.removed.len(), 1, "received {report:?}");
+    assert!(!codex.exists());
+}
+
+/// An apply of the skill `gh` from Claude to `~/.agents/skills`.
+#[cfg(unix)]
+fn applied_skill(home: &Home) -> (std::path::PathBuf, String) {
+    applied_skill_with(home, home.hasher.as_ref())
+}
+
+#[cfg(unix)]
+fn applied_skill_with(home: &Home, hasher: &dyn ResourceHasher) -> (std::path::PathBuf, String) {
+    let claude = home.path(&[".claude", "skills"]);
+    home.skill(&claude.join("gh"), "the only copy");
+    let to = [".agents", "skills"];
+    let kind = ResourceKind::Directory;
+    let set = applied_with(home, hasher, "agents-skills", "gh", kind, &to);
+    (claude, set)
+}
+
+/// The folder the apply wrote to opens but does not list, so the link to it
+/// is unknown.
+#[cfg(unix)]
+#[test]
+fn undo_spares_a_copy_while_its_own_folder_cannot_be_listed() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new("undo-unlisted-folder");
+    let (claude, set) = applied_skill(&home);
+    let agents = home.path(&[".agents", "skills"]);
+    std::fs::remove_dir_all(&claude).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", &claude).unwrap();
+    let mode = |mode| {
+        std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o311);
+    if std::fs::read_dir(&agents).is_ok() {
+        return; // This user reads everything.
+    }
+    let report = run(&home, &set).unwrap();
+    mode(0o755);
+    let skipped = report.skipped.first();
+    assert_eq!(
+        skipped.map(|row| (
+            row.reason,
+            row.reason_paths
+                .contains(&home.text(&[".agents", "skills"]))
+        )),
+        Some(("location-unreadable", true)),
+        "received {report:?}"
+    );
+    assert!(claude.join("gh").join("SKILL.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn undo_ignores_an_unreadable_location_of_another_kind() {
+    let home = Home::new("undo-unreadable-other-kind");
+    let (_, set) = applied_skill(&home);
+    let cursor = home.path(&[".cursor"]);
+    std::fs::create_dir_all(&cursor).unwrap();
+    std::os::unix::fs::symlink("commands", cursor.join("commands")).unwrap();
+    let report = run(&home, &set).unwrap();
+    assert_eq!(report.removed.len(), 1, "received {report:?}");
+}
+
+/// The user links Claude's folder to the new copy while the apply verifies it,
+/// before the set is recorded.
+#[cfg(unix)]
+struct HasherWhileTheUserLinks {
+    source: std::path::PathBuf,
+    copy: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl ResourceHasher for HasherWhileTheUserLinks {
+    fn hash_at(
+        &self,
+        path: &str,
+        kind: ResourceKind,
+    ) -> Result<String, crate::library::mutation::hashing::HashError> {
+        if self.copy.exists() && !self.source.is_symlink() {
+            std::fs::remove_dir_all(&self.source).unwrap();
+            std::os::unix::fs::symlink("../.agents/skills", &self.source).unwrap();
+        }
+        crate::library::mutation::disk::NativeHasher.hash_at(path, kind)
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn undo_spares_a_copy_that_was_linked_while_the_apply_was_recording() {
+    let home = Home::new("undo-linked-during-apply");
+    let hasher = HasherWhileTheUserLinks {
+        source: home.path(&[".claude", "skills"]),
+        copy: home.path(&[".agents", "skills", "gh"]),
+    };
+    let (claude, set) = applied_skill_with(&home, &hasher);
+    assert!(claude.is_symlink(), "expected the link to be made in time");
+    assert_left_alone(&run(&home, &set).unwrap());
+    assert!(claude.join("gh").join("SKILL.md").exists());
+}
+
+/// `pack` is copied to `~/.agents` and its source deleted. `review`, inside the
+/// copy, is then linked from another location.
+#[test]
+fn undo_spares_a_skill_that_a_folder_inside_it_is_linked_from() {
+    let home = Home::new("undo-nested-link");
+    let source = home.skill(&home.path(&[".claude", "skills", "pack"]), "pack");
+    home.skill(&source.join("parts").join("review"), "the only copy");
+    let to = [".agents", "skills"];
+    let set = applied(&home, "agents-skills", "pack", ResourceKind::Directory, &to);
+    std::fs::remove_dir_all(&source).unwrap();
+    let review = [".agents", "skills", "pack", "parts", "review"];
+    let linked = home.link_folder(&review, &[".claude", "skills", "review"]);
+    let report = run(&home, &set).unwrap();
+    assert_left_alone(&report);
+    assert_eq!(report.skipped[0].reason_paths, [linked.to_string_lossy()]);
+    assert!(linked.join("SKILL.md").exists());
 }

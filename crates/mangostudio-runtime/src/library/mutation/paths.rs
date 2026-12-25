@@ -202,7 +202,7 @@ pub(crate) fn resolve_planned_resource_path(path: &str, kind: ResourceKind) -> O
     resolve_like_node(crate::health::node_platform(), path, kind, &native_segment)
 }
 
-fn native_segment(candidate: &str) -> std::io::Result<SegmentEntry> {
+pub(crate) fn native_segment(candidate: &str) -> std::io::Result<SegmentEntry> {
     let metadata = match std::fs::symlink_metadata(candidate) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

@@ -14,6 +14,7 @@ import {
   type ResourceKind,
 } from '@mangostudio/shared/library';
 import { getLibraryLocation } from '@mangostudio/shared/library/host';
+import type { RuntimeLibrarySharing } from '@mangostudio/shared/runtime-contract';
 
 import { previewLibraryRemoval } from '../../../../src/modules/library/application/removal-preview';
 
@@ -83,6 +84,8 @@ interface PreviewHarness {
     }
   >;
   readonly environmentIds?: string[];
+  /** What every runtime reports about shared files; `null` for one that predates it. */
+  readonly sharing?: Partial<RuntimeLibrarySharing> | null;
   readonly directoryHashDomain?: number;
 }
 
@@ -121,6 +124,9 @@ function preview(
             locationIds.map((id) => [id, machine.statuses?.[id] ?? status(id)] as const)
           ),
           directoryHashDomain: machine.directoryHashDomain ?? directoryHashDomainVersion(),
+          ...(harness.sharing !== null && {
+            sharing: { copies: [], folders: [], unreadable: [], ...harness.sharing },
+          }),
         });
       },
       enabledLocationIds: () => Promise.resolve(new Set(harness.enabledLocationIds ?? locationIds)),
@@ -548,5 +554,125 @@ describe('previewLibraryRemoval across machines', () => {
     });
 
     expect(result.staleStagedRemovals[0]?.environmentId).toBe('local');
+  });
+});
+
+describe('previewLibraryRemoval with copies that are one file', () => {
+  const agents = { locationId: 'agents-skills', slug: 'gh' } as const;
+  const claude = { locationId: 'claude-skills', slug: 'gh' } as const;
+  const both: LibraryLocationId[] = ['agents-skills', 'claude-skills'];
+  /** `~/.claude/skills/gh -> ../../.agents/skills/gh`: the scan calls the link invalid. */
+  const linkedSkill: PreviewHarness = {
+    resources: [
+      resource([
+        instance('agents-skills', 'a'),
+        instance('claude-skills', 'a', {
+          valid: false,
+          invalidReason: 'path-escape',
+          contentHash: undefined,
+        } as Partial<LibraryInstance>),
+      ]),
+    ],
+    sharing: {
+      copies: [
+        { ...agents, link: false, removes: [claude], changes: [claude] },
+        { ...claude, link: true, removes: [], changes: [agents] },
+      ],
+    },
+  };
+  const summary = (entry: RemovalPreviewEntry) =>
+    entry.locations.map(({ locationId, blockedReason, operation, removesWith }) => [
+      locationId,
+      blockedReason ?? operation,
+      removesWith?.map((copy) => copy.locationId),
+    ]);
+
+  it('offers a link on its own, and its target with the link', async () => {
+    const entry = firstEntry(await preview(['skill:gh'], both, linkedSkill));
+
+    expect(summary(entry)).toEqual([
+      ['agents-skills', 'remove', ['claude-skills']],
+      ['claude-skills', 'remove', undefined],
+    ]);
+    expect(entry.wouldRemoveLastCopy).toBe(true);
+  });
+
+  it('names the location that blocks a file it links to while switched off', async () => {
+    const entry = firstEntry(
+      await preview(['skill:gh'], both, { ...linkedSkill, enabledLocationIds: ['agents-skills'] })
+    );
+
+    expect(locationAt(entry, 'agents-skills')).toMatchObject({
+      blockedReason: 'shared-copy',
+      removesWith: [
+        {
+          resourceKey: 'skill:gh',
+          locationId: 'claude-skills',
+          path: '/home/test/claude-skills',
+        },
+      ],
+    });
+  });
+
+  it('says that a resource outside the request uses the file', async () => {
+    const neighbour = { locationId: 'agents-skills', slug: 'gh-old' } as const;
+    const both = ['skill:gh', 'skill:gh-old'];
+    const harness: PreviewHarness = {
+      resources: [
+        resource([instance('agents-skills', 'a')]),
+        {
+          ...resource([instance('agents-skills', 'a')]),
+          key: 'skill:gh-old',
+          ref: { kind: 'skill', slug: 'gh-old' },
+        },
+      ],
+      sharing: {
+        copies: [
+          { ...agents, link: false, removes: [neighbour], changes: [neighbour] },
+          { ...neighbour, link: true, removes: [], changes: [agents] },
+        ],
+      },
+    };
+    const alone = firstEntry(await preview(['skill:gh'], ['agents-skills'], harness));
+    const together = await preview(both, ['agents-skills'], harness);
+
+    expect(locationAt(alone, 'agents-skills')).toMatchObject({
+      blockedReason: 'shared-resource',
+      removesWith: [{ resourceKey: 'skill:gh-old' }],
+    });
+    expect(
+      together.entries.map((entry) => locationAt(entry, 'agents-skills').operation),
+      'selecting both resources is the way forward'
+    ).toEqual(['remove', 'remove']);
+  });
+
+  it('blocks a copy while a location of its own kind cannot be read, and names the path', async () => {
+    const withUnreadable = async (locationId: LibraryLocationId) =>
+      locationAt(
+        firstEntry(
+          await preview(['skill:gh'], ['agents-skills', 'codex-skills'], {
+            resources: [resource([instance('agents-skills', 'a')])],
+            sharing: { unreadable: [locationId] },
+          })
+        ),
+        'agents-skills'
+      );
+
+    const blocked = await withUnreadable('codex-skills');
+    expect(blocked).toMatchObject({
+      blockedReason: 'location-unreadable',
+      reasonPaths: ['/home/test/codex-skills'],
+    });
+    expect(blocked.removesWith, 'nobody knows that it uses this file').toBeUndefined();
+    expect((await withUnreadable('cursor-rules')).operation).toBe('remove');
+  });
+
+  it('offers nothing on a machine whose runtime does not say which files are shared', async () => {
+    const entry = firstEntry(await preview(['skill:gh'], both, { ...linkedSkill, sharing: null }));
+
+    expect(summary(entry).map(([, reason]) => reason)).toEqual([
+      'runtime-outdated',
+      'runtime-outdated',
+    ]);
   });
 });

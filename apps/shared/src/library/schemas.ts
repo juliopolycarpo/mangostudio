@@ -438,7 +438,20 @@ export const PropagationBlockedReasonSchema = Type.Union([
    * described: the preview must not offer a write it cannot verify.
    */
   Type.Literal('hash-domain-mismatch'),
+  /**
+   * The machine's runtime does not say which copies are one file, so a write
+   * over an existing copy could change another one unannounced.
+   */
+  Type.Literal('runtime-outdated'),
 ]);
+
+/** Another copy on the same machine that a write or a removal also reaches. */
+export const LibraryReachedCopySchema = Type.Object({
+  resourceKey: Type.String({ minLength: 1 }),
+  locationId: LibraryLocationIdSchema,
+  /** The location's path, for a user who never switched it on. */
+  path: Type.String({ minLength: 1 }),
+});
 
 export const PropagationAdaptationSchema = Type.Object({
   fromFormat: ResourceFormatSchema,
@@ -504,6 +517,8 @@ export const PropagationDestinationSchema = Type.Object({
   path: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
   /** Hash of what is there now, absent when the destination holds nothing. */
   currentContentHash: Type.Optional(Type.String({ minLength: 1 })),
+  /** Copies that change with this one, because they are links to it or share its folder. */
+  alsoChanges: Type.Optional(Type.Array(LibraryReachedCopySchema)),
   /** Set when no winner can be written here; `outcomes` is then empty. */
   blockedReason: Type.Optional(PropagationBlockedReasonSchema),
   outcomes: Type.Array(PropagationOutcomeSchema),
@@ -640,6 +655,8 @@ export const PropagationAppliedSchema = Type.Object({
       provenance: Type.Optional(AdaptProvenanceSchema),
     })
   ),
+  /** Copies this write changed too, other than those it was also applied to. */
+  alsoChanges: Type.Optional(Type.Array(LibraryReachedCopySchema)),
 });
 
 export const PropagationSkippedSchema = Type.Object({
@@ -727,7 +744,15 @@ export const PropagationUndoSkippedSchema = Type.Object({
     /** Someone changed the destination after the apply; undo leaves it alone. */
     Type.Literal('changed-since-apply'),
     Type.Literal('backup-missing'),
+    /** The removed copy was a link that now leads nowhere, or that the machine refused to create. */
+    Type.Literal('link-not-restored'),
+    /** A copy the backup set does not know uses the same file. */
+    Type.Literal('shared-copy'),
+    /** Such a copy may be in a location that cannot be read. */
+    Type.Literal('location-unreadable'),
   ]),
+  /** The other library paths the reason is about. */
+  reasonPaths: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
 });
 
 /**
@@ -944,6 +969,14 @@ export const RemovalBlockedReasonSchema = Type.Union([
    * is best-effort is worse than no removal — so it blocks rather than removes.
    */
   Type.Literal('invalid-instance'),
+  /** A copy that cannot outlive this one is in a location that cannot be included. */
+  Type.Literal('shared-copy'),
+  /** Such a copy belongs to a resource that this request does not name. */
+  Type.Literal('shared-resource'),
+  /** Such a copy may be in a location that cannot be read; see `reasonPaths`. */
+  Type.Literal('location-unreadable'),
+  /** The machine's runtime deletes the target of a link instead of the link. */
+  Type.Literal('runtime-outdated'),
 ]);
 
 export const RemovalLocationSchema = Type.Object({
@@ -968,7 +1001,14 @@ export const RemovalLocationSchema = Type.Object({
    * common resolution. The user only needs to know which of the two they are doing.
    */
   eliminatesContentGroup: Type.Boolean(),
+  /**
+   * Copies that cannot outlive this one, because they link to it or share its
+   * folder. An apply removes all of them or none. A link can go on its own.
+   */
+  removesWith: Type.Optional(Type.Array(LibraryReachedCopySchema)),
   blockedReason: Type.Optional(RemovalBlockedReasonSchema),
+  /** The other library paths `blockedReason` is about. */
+  reasonPaths: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
 });
 
 export const RemovalPreviewEntrySchema = Type.Object({
@@ -1220,6 +1260,7 @@ export type PropagationBackupSet = Static<typeof PropagationBackupSetSchema>;
 export type PropagationBackupUsage = Static<typeof PropagationBackupUsageSchema>;
 export type RemovalOperation = Static<typeof RemovalOperationSchema>;
 export type RemovalBlockedReason = Static<typeof RemovalBlockedReasonSchema>;
+export type LibraryReachedCopy = Static<typeof LibraryReachedCopySchema>;
 export type RemovalLocation = Static<typeof RemovalLocationSchema>;
 export type RemovalPreviewEntry = Static<typeof RemovalPreviewEntrySchema>;
 export type LibraryStagedRemoval = Static<typeof LibraryStagedRemovalSchema>;

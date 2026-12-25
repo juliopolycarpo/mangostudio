@@ -274,7 +274,8 @@ describe('BackupList', () => {
             {
               locationId: 'claude-skills',
               destinationPath: '~/.claude/skills/gh',
-              reason: 'changed-since-apply',
+              reason: 'location-unreadable',
+              reasonPaths: ['~/.codex/skills'],
             },
           ],
         } satisfies PropagationUndo,
@@ -286,6 +287,12 @@ describe('BackupList', () => {
     await waitFor(() => {
       expect(within(rowFor(REMOVAL_ID)).getByTestId('restore-backup-result')).toHaveTextContent(
         en.library.result.undoSkipped.replace('{count}', '1')
+      );
+      expect(within(rowFor(REMOVAL_ID)).getByTestId('restore-backup-result')).toHaveTextContent(
+        en.library.result.undoSkipReason['location-unreadable'].replace(
+          '{paths}',
+          '~/.codex/skills'
+        )
       );
     });
   });

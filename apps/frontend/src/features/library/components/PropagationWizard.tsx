@@ -26,10 +26,11 @@ import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
-import { resourceTitle } from '../format';
+import { resourceKeyLabel, resourceTitle } from '../format';
 import { usePropagation } from '../hooks/use-propagation';
 import { useWizardEnvironments } from '../hooks/use-wizard-environments';
 import {
+  clashingResources,
   isNoopApply,
   pendingAcknowledgements,
   unresolvedEntries,
@@ -125,8 +126,13 @@ export function PropagationWizard({
         : false);
 
   const nothingToDo = preview ? isNoopApply(preview, wizard.draft) : true;
+  const clashing = preview ? clashingResources(preview, wizard.draft) : [];
   const canApply =
-    pendingAcks.length === 0 && !nothingToDo && !wizard.isApplying && !wizard.isStale;
+    pendingAcks.length === 0 &&
+    clashing.length === 0 &&
+    !nothingToDo &&
+    !wizard.isApplying &&
+    !wizard.isStale;
 
   return (
     <WizardFrame
@@ -140,6 +146,13 @@ export function PropagationWizard({
           {step === 'review' && pendingAcks.length > 0 && (
             <InlineNote tone="warning" data-testid="acknowledge-required">
               {l.adaptation.acknowledgeRequired}
+            </InlineNote>
+          )}
+          {step === 'review' && clashing.length > 0 && (
+            <InlineNote tone="warning" data-testid="clashing-resources">
+              {formatMessage(l.review.clashing, {
+                resources: clashing.map((key) => resourceKeyLabel(key, l.kinds)).join(', '),
+              })}
             </InlineNote>
           )}
           {step === 'review' && pendingAcks.length === 0 && nothingToDo && (

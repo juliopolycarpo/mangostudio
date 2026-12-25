@@ -50,6 +50,9 @@ pub(crate) trait MutationFs: Send + Sync {
     fn create_dir_all(&self, path: &Path) -> io::Result<()>;
     /// `rename`.
     fn rename(&self, source: &Path, destination: &Path) -> io::Result<()>;
+    /// `symlink(target, link)`, the target text kept as given. The target may
+    /// be absent, so the kind of link Windows needs is the caller's to say.
+    fn create_link(&self, target: &str, link: &Path, kind: ResourceKind) -> io::Result<()>;
     /// `rm -rf`: a missing path is success.
     fn remove_all(&self, path: &Path) -> io::Result<()>;
     /// `writeLibraryFileAtomic`: a same-directory temporary file renamed
@@ -95,6 +98,22 @@ impl MutationFs for NativeMutationFs {
 
     fn rename(&self, source: &Path, destination: &Path) -> io::Result<()> {
         rename_past_hold(source, destination)
+    }
+
+    fn create_link(&self, target: &str, link: &Path, kind: ResourceKind) -> io::Result<()> {
+        let target = Path::new(target);
+        // A removed junction comes back as one, which needs no privilege. The
+        // target of a junction is always absolute, and an absolute symlink to
+        // a folder reads the same as a junction. A junction cannot lead to a
+        // network folder, which leaves the symlink.
+        #[cfg(windows)]
+        if kind == ResourceKind::Directory
+            && target.is_absolute()
+            && junction::create(target, link).is_ok()
+        {
+            return Ok(());
+        }
+        make_symlink(target, link, kind == ResourceKind::Directory)
     }
 
     fn remove_all(&self, path: &Path) -> io::Result<()> {
@@ -196,7 +215,7 @@ fn copy_entry(source: &Path, destination: &Path) -> io::Result<()> {
         } else {
             source.parent().unwrap_or(Path::new("")).join(target)
         };
-        return make_symlink(&absolute, destination);
+        return make_symlink(&absolute, destination, absolute.is_dir());
     }
     if metadata.is_dir() {
         fs::create_dir(destination)?;
@@ -259,13 +278,13 @@ fn preserve_times(destination: &Path, source: &fs::Metadata) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn make_symlink(target: &Path, link: &Path) -> io::Result<()> {
+fn make_symlink(target: &Path, link: &Path, _directory: bool) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
 #[cfg(windows)]
-fn make_symlink(target: &Path, link: &Path) -> io::Result<()> {
-    if target.is_dir() {
+fn make_symlink(target: &Path, link: &Path, directory: bool) -> io::Result<()> {
+    if directory {
         std::os::windows::fs::symlink_dir(target, link)
     } else {
         std::os::windows::fs::symlink_file(target, link)

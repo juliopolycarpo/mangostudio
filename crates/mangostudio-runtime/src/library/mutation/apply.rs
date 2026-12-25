@@ -13,6 +13,7 @@
 //! `write-failed` row: without it, `applied: []` and `failed: []` would read
 //! as an empty success.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -26,6 +27,7 @@ use super::paths::{ResourceKind, fs_path, node_resolve, require_writable_locatio
 use super::writer::{
     DirectorySource, WriteResult, WriteTarget, WriterError, write_directory, write_file,
 };
+use crate::library::shared_copies::LibraryCopies;
 use crate::probing::detection::path_env::PathEnv;
 
 /// `LOCAL_ENVIRONMENT_ID`: every row names the environment the hub sent,
@@ -191,6 +193,9 @@ pub(crate) fn execute_apply(
     let mut written: Vec<BackupEntry> = Vec::new();
     let mut applied: Vec<Applied> = Vec::new();
     let mut failed: Vec<Failure> = Vec::new();
+    // Before the first write: a link made during the apply is one that undo has
+    // to notice.
+    let shared_with = shared_with(operations, context.env);
 
     for operation in operations {
         let outcome = match (context.interrupted)() {
@@ -218,7 +223,7 @@ pub(crate) fn execute_apply(
             let _ = context.store.discard_set(&backup_id);
             return ApplyResult::settled(Vec::new(), failed);
         }
-        if let Err(message) = persist(&backup_id, &written, context) {
+        if let Err(message) = persist(&backup_id, &written, shared_with, context) {
             failed.push(manifest_failure(
                 operations,
                 environment_id,
@@ -233,7 +238,7 @@ pub(crate) fn execute_apply(
     if written.is_empty() {
         return ApplyResult::settled(applied, failed);
     }
-    let Err(message) = persist(&backup_id, &written, context) else {
+    let Err(message) = persist(&backup_id, &written, shared_with, context) else {
         return ApplyResult::settled(applied, failed).with_set(environment_id, &backup_id);
     };
     if rollback(&written, context.store) {
@@ -283,6 +288,7 @@ fn manifest_failure(
 fn persist(
     backup_id: &str,
     written: &[BackupEntry],
+    shared_with: Option<Vec<String>>,
     context: &ApplyContext<'_>,
 ) -> Result<(), String> {
     let manifest = BackupManifest {
@@ -294,12 +300,25 @@ fn persist(
         environment_id: context.environment_id.map(str::to_string),
         pinned: None,
         last_copy_resource_keys: None,
+        shared_with,
     };
     context
         .store
         .write_manifest(&manifest)
         .and_then(|()| context.store.prune(Some(backup_id)).map(drop))
         .map_err(|error| error.to_string())
+}
+
+/// Every copy that will read one of the files about to be written; see
+/// [`BackupManifest::shared_with`].
+fn shared_with(operations: &[ApplyOperation], env: &PathEnv) -> Option<Vec<String>> {
+    let copies = LibraryCopies::read(env);
+    let names: BTreeSet<String> = operations
+        .iter()
+        .flat_map(|operation| copies.changed_by_write(&operation.location_id, &operation.slug))
+        .map(|copy| copy.name())
+        .collect();
+    (!names.is_empty()).then(|| names.into_iter().collect())
 }
 
 fn execute_operation(
@@ -442,6 +461,7 @@ fn entry_from(
         backup_path: result.backup_path.clone(),
         written_content_hash,
         resource_key: Some(operation.resource_key.clone()),
+        link_target: None,
     }
 }
 

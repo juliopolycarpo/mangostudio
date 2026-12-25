@@ -93,6 +93,7 @@ fn scan_params(settings: &[(&str, &str)], pins: Option<&[(&str, &str)]>) -> Scan
         force: None,
         kinds: None,
         location_path_overrides: None,
+        sharing: None,
         path_env: pins.map(|pins| PathEnvParams {
             env: Some(
                 pins.iter()
@@ -121,6 +122,30 @@ fn skill_dir(root: &Path, slug: &str) -> PathBuf {
         SKILL.replace("alpha", slug).as_bytes(),
     );
     dir
+}
+
+/// The library page scans without asking, so a slow location the user switched
+/// off cannot hold it up.
+#[tokio::test]
+async fn only_a_scan_that_asks_reports_which_copies_share_a_file() {
+    let home = scratch_dir("library-scan-sharing");
+    let harness = harness(&home, &[], Arc::new(NativeLibraryFs));
+    for (asked, reported) in [(None, false), (Some(false), false), (Some(true), true)] {
+        let mut params = scan_params(&[], None);
+        params.sharing = asked;
+        let answer = harness
+            .service
+            .scan_and_sharing(params, CancellationToken::new())
+            .await
+            .unwrap();
+        let wire = serde_json::to_value(&answer).unwrap();
+        assert_eq!(
+            wire.get("sharing").is_some(),
+            reported,
+            "expected sharing: {asked:?} to report it only when asked | received {wire}"
+        );
+        assert!(wire["entries"].is_array(), "received {wire}");
+    }
 }
 
 #[tokio::test]

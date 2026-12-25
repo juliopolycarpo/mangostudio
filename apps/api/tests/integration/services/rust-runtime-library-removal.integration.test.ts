@@ -39,7 +39,15 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import type {
@@ -386,6 +394,196 @@ describe('Rust runtime removal', () => {
     TIMEOUT_MS
   );
 });
+
+const INSTRUCTION_LOCATIONS: readonly LibraryLocationId[] = [
+  'claude-instructions',
+  'codex-instructions',
+];
+
+/** Creating a symlink needs a privilege on Windows; the Rust suite covers junctions. */
+const canLink = binary.available && process.platform !== 'win32';
+
+/** `~/.codex/AGENTS.md -> ../.claude/CLAUDE.md`, as people set it up by hand. */
+async function openBoxWithLinkedInstructions() {
+  const opened = await openBox();
+  opened.fleet.enableHomeLocations(INSTRUCTION_LOCATIONS);
+  const claude = join(opened.box.home, '.claude', 'CLAUDE.md');
+  const codex = join(opened.box.home, '.codex', 'AGENTS.md');
+  for (const directory of ['.claude', '.codex']) {
+    mkdirSync(join(opened.box.home, directory), { recursive: true });
+  }
+  writeFileSync(claude, 'the only copy\n');
+  symlinkSync('../.claude/CLAUDE.md', codex);
+  const preview = await previewLibraryRemoval(USER.id, {
+    resourceKeys: ['instruction:global'],
+    locationIds: [...INSTRUCTION_LOCATIONS],
+    environmentIds: [BOX],
+  });
+  return { ...opened, claude, codex, preview };
+}
+
+describe('Rust runtime removal of copies that are one file', () => {
+  it.skipIf(!canLink)(
+    'removes only the link when the location is one, and keeps the file it leads to',
+    async () => {
+      const { claude, codex, preview } = await openBoxWithLinkedInstructions();
+
+      const result = await remove(
+        requestFor(preview, { keep: (_id, locationId) => locationId === 'claude-instructions' })
+      );
+
+      expect(result.kept.map((row) => row.locationId)).toEqual(['claude-instructions']);
+      expect(readIfPresent(claude), 'the copy reported as kept').toBe('the only copy\n');
+      expect({ codex: lstatSync(codex, { throwIfNoEntry: false }) }).toEqual({ codex: undefined });
+
+      await undoLibraryPropagation(result.backupId ?? '', { environmentId: BOX }, USER.id);
+      expect(lstatSync(codex).isSymbolicLink()).toBe(true);
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'refuses to remove a file and report the link to it as kept',
+    async () => {
+      const { claude, preview } = await openBoxWithLinkedInstructions();
+      const request = requestFor(preview, {
+        keep: (_id, locationId) => locationId === 'codex-instructions',
+      });
+
+      const outcome = await remove(request).catch((error: unknown) => error);
+
+      expect(readIfPresent(claude), 'the only file').toBe('the only copy\n');
+      expect(outcome).toMatchObject({ status: 422 });
+      expect(String(outcome)).toContain('"codex-instructions"');
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'removes a skill linked into another location, alone or with its target',
+    async () => {
+      const { box } = await openBox();
+      const path = seedSkill(box, 'agents-skills', 'only');
+      const link = join(box.home, '.claude', 'skills', 'gh');
+      mkdirSync(join(box.home, '.claude', 'skills'), { recursive: true });
+      symlinkSync('../../.agents/skills/gh', link);
+      const locationIds: LibraryLocationId[] = ['agents-skills', 'claude-skills'];
+
+      const alone = await remove(
+        requestFor(await previewRemoval(locationIds), {
+          keep: (_id, locationId) => locationId === 'agents-skills',
+        })
+      );
+      expect(alone.removed.map((row) => row.locationId)).toEqual(['claude-skills']);
+      expect({ target: existsSync(path), link: existsSync(link) }).toEqual({
+        target: true,
+        link: false,
+      });
+      await undoLibraryPropagation(alone.backupId ?? '', { environmentId: BOX }, USER.id);
+      expect(lstatSync(link).isSymbolicLink()).toBe(true);
+
+      const both = await remove(
+        requestFor(await previewRemoval(locationIds), { acknowledge: true })
+      );
+      expect(both.removed.map((row) => row.locationId).sort()).toEqual(locationIds);
+      expect(existsSync(path)).toBe(false);
+      await undoLibraryPropagation(both.backupId ?? '', { environmentId: BOX }, USER.id);
+      expect(existsSync(join(link, 'SKILL.md'))).toBe(true);
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'blocks a file in the preview while a switched-off location links to it',
+    async () => {
+      const { fleet: opened, codex } = await openBoxWithLinkedInstructions();
+      opened.enableHomeLocations(['claude-instructions']);
+      const preview = await previewLibraryRemoval(USER.id, {
+        resourceKeys: ['instruction:global'],
+        locationIds: ['claude-instructions'],
+        environmentIds: [BOX],
+      });
+
+      expect(preview.entries[0]?.locations[0]).toMatchObject({
+        blockedReason: 'shared-copy',
+        removesWith: [{ locationId: 'codex-instructions', path: codex }],
+      });
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'names a location that cannot be read, and only for copies of its own kind',
+    async () => {
+      const { box } = await openBox();
+      seedSkill(box, 'agents-skills', 'only');
+      // A link to itself: every read fails, for root as well.
+      const loop = (...path: string[]) => {
+        mkdirSync(join(box.home, ...path, '..'), { recursive: true });
+        symlinkSync(path.at(-1) ?? '', join(box.home, ...path));
+        return join(box.home, ...path);
+      };
+      const rowOf = async () =>
+        (await previewRemoval(['agents-skills'])).entries[0]?.locations.find(
+          (row) => row.locationId === 'agents-skills'
+        );
+
+      loop('.cursor', 'commands');
+      expect((await rowOf())?.operation, 'commands say nothing about skills').toBe('remove');
+
+      const skills = loop('.codex', 'skills');
+      expect(await rowOf()).toMatchObject({
+        blockedReason: 'location-unreadable',
+        reasonPaths: [skills],
+      });
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'asks for the last-copy confirmation when both locations of one folder go, and pins the set',
+    async () => {
+      const { box } = await openBox();
+      const path = seedSkill(box, 'agents-skills', 'only');
+      mkdirSync(join(box.home, '.claude'), { recursive: true });
+      symlinkSync('../.agents/skills', join(box.home, '.claude', 'skills'));
+      const locationIds: LibraryLocationId[] = ['agents-skills', 'claude-skills'];
+
+      for (const kept of locationIds) {
+        const refused = await remove(
+          requestFor(await previewRemoval(locationIds), {
+            keep: (_id, locationId) => locationId === kept,
+          })
+        ).catch((error: unknown) => error);
+        expect(refused).toMatchObject({ status: 422 });
+        expect({ kept, exists: existsSync(path) }).toEqual({ kept, exists: true });
+      }
+      const unacknowledged = await remove(requestFor(await previewRemoval(locationIds))).catch(
+        (error: unknown) => error
+      );
+      expect(unacknowledged).toMatchObject({ code: 'LAST_COPY_UNACKNOWLEDGED' });
+
+      const result = await remove(
+        requestFor(await previewRemoval(locationIds), { acknowledge: true })
+      );
+      expect(result.failed).toEqual([]);
+      expect(result.removed.map((row) => [row.locationId, row.lastCopy]).sort()).toEqual([
+        ['agents-skills', true],
+        ['claude-skills', true],
+      ]);
+      expect((await manifestOf(box, result.backupId))?.pinned).toBe(true);
+      expect(existsSync(path)).toBe(false);
+
+      await undoLibraryPropagation(result.backupId ?? '', { environmentId: BOX }, USER.id);
+      expect(existsSync(path)).toBe(true);
+    },
+    TIMEOUT_MS
+  );
+});
+
+function readIfPresent(path: string): string | undefined {
+  return existsSync(path) ? readFileSync(path, 'utf8') : undefined;
+}
 
 describe('Rust runtime removal over HTTP', () => {
   it.skipIf(!binary.available)(

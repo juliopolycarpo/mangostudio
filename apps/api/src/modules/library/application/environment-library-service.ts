@@ -19,7 +19,10 @@ import type {
   ResourceKind,
 } from '@mangostudio/shared/library';
 import { libraryContentPath, MAX_LIBRARY_CONTENT_BYTES } from '@mangostudio/shared/library/machine';
-import type { RuntimeLibraryScanEntry } from '@mangostudio/shared/runtime-contract';
+import type {
+  RuntimeLibraryScanEntry,
+  RuntimeLibraryScanResult,
+} from '@mangostudio/shared/runtime-contract';
 import { setBounded } from '@mangostudio/shared/utils/bounded-map';
 import type { Kysely } from 'kysely';
 
@@ -51,6 +54,8 @@ interface EnvironmentLibraryDiscoverOptions {
   readonly force?: boolean;
   readonly workspaceRoot?: string;
   readonly kinds?: readonly ResourceKind[];
+  /** Also asks which copies share a file. Only a preview needs it, and it is slower. */
+  readonly sharing?: boolean;
   /**
    * Scan through this connection rather than resolving a new one. Preview
    * already holds the client whose `directoryHashDomain` it will record; a
@@ -60,12 +65,15 @@ interface EnvironmentLibraryDiscoverOptions {
   readonly client?: RuntimeClient;
 }
 
+/** `sharing` stays in the hub: the previews present what follows from it. */
+export type EnvironmentLibraryScan = LibraryScanResult & Pick<RuntimeLibraryScanResult, 'sharing'>;
+
 export interface EnvironmentLibraryService {
   discover(
     db: Kysely<Database>,
     scope: LibraryScope,
     options?: EnvironmentLibraryDiscoverOptions
-  ): Promise<LibraryScanResult>;
+  ): Promise<EnvironmentLibraryScan>;
   /**
    * `workspaceRoot` is accepted and validated at the route, but cannot change
    * the answer: v1 registers no workspace-scoped location, so the matrix is
@@ -91,7 +99,7 @@ export interface EnvironmentLibraryService {
 interface CacheEntry {
   readonly scannedAtMs: number;
   readonly client: RuntimeClient;
-  readonly scan: LibraryScanResult;
+  readonly scan: EnvironmentLibraryScan;
   readonly environmentId: string;
 }
 
@@ -130,7 +138,7 @@ export function createEnvironmentLibraryService(
     options.resetLocationCache ??
     ((environmentId?: string) => environmentProbingService.resetLocationCache(environmentId));
   const cache = new Map<string, CacheEntry>();
-  const inflight = new Map<string, Promise<LibraryScanResult>>();
+  const inflight = new Map<string, Promise<EnvironmentLibraryScan>>();
 
   const scopeKey = (scope: LibraryScope) => `${scope.userId}${SCOPE_SEP}${scope.environmentId}`;
   const pathEnvParams = (scope: LibraryScope, workspaceRoot?: string) => {
@@ -145,7 +153,7 @@ export function createEnvironmentLibraryService(
     db: Kysely<Database>,
     scope: LibraryScope,
     discoverOptions: EnvironmentLibraryDiscoverOptions = {}
-  ): Promise<LibraryScanResult> => {
+  ): Promise<EnvironmentLibraryScan> => {
     const force = discoverOptions.force === true;
     // Before the first await, so a caller that asks for both at once — the
     // propagation preview does — cannot have its location read start against
@@ -164,6 +172,8 @@ export function createEnvironmentLibraryService(
       discoverOptions.workspaceRoot ?? '',
       kindsKey,
       JSON.stringify(locationSettings),
+      // The page must not wait for the slower scan a preview started.
+      discoverOptions.sharing ? 'sharing' : '',
     ].join(SCOPE_SEP);
 
     if (!force) {
@@ -176,17 +186,18 @@ export function createEnvironmentLibraryService(
     const pending = inflight.get(signature);
     if (pending && !force) return pending;
 
-    const scanAndCache = async (): Promise<LibraryScanResult> => {
+    const scanAndCache = async (): Promise<EnvironmentLibraryScan> => {
       const result = await client.library.scan(
         {
           locationSettings,
           force,
           ...(discoverOptions.kinds && { kinds: discoverOptions.kinds }),
+          ...(discoverOptions.sharing && { sharing: true }),
           pathEnv: pathEnvParams(scope, discoverOptions.workspaceRoot),
         },
         { timeoutMs: requestTimeoutMs }
       );
-      const scan: LibraryScanResult = {
+      const scan: EnvironmentLibraryScan = {
         resources: groupLibraryScanEntries(
           result.entries as RuntimeLibraryScanEntry[],
           result.locationDiagnostics
@@ -199,6 +210,7 @@ export function createEnvironmentLibraryService(
         ...(result.locationDiagnostics !== undefined && {
           locationDiagnostics: [...result.locationDiagnostics],
         }),
+        ...(result.sharing !== undefined && { sharing: result.sharing }),
       };
       // A forced scan replaces the in-flight entry and a reset deletes it, so a
       // scan that was overtaken by either no longer finds itself here.

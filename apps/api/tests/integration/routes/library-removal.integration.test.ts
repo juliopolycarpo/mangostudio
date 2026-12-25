@@ -111,6 +111,7 @@ function previewRemoval(
           [...locationIds].map((id) => [id, describeLocation(id, pathEnv)] as const)
         ),
         directoryHashDomain: directoryHashDomainVersion(),
+        sharing: { copies: [], folders: [], unreadable: [] },
       }),
       enabledLocationIds: () =>
         Promise.resolve(

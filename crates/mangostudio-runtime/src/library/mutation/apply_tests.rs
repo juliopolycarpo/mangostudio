@@ -629,6 +629,7 @@ fn prunes_backup_sets_beyond_the_configured_retention_count() {
             environment_id: None,
             pinned: None,
             last_copy_resource_keys: None,
+            shared_with: None,
         })
         .unwrap();
     home.fs.pin_mtime(&old, 0.0);

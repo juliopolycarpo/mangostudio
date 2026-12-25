@@ -52,6 +52,7 @@ fn entry(resource_key: &str) -> BackupEntry {
         backup_path: None,
         written_content_hash: "hash".into(),
         resource_key: Some(resource_key.into()),
+        link_target: None,
     }
 }
 
@@ -65,6 +66,7 @@ fn manifest(backup_id: &str, entries: Vec<BackupEntry>) -> BackupManifest {
         environment_id: None,
         pinned: None,
         last_copy_resource_keys: None,
+        shared_with: None,
     }
 }
 
@@ -634,10 +636,12 @@ fn the_manifest_text_is_pinned_for_both_flows() {
         backup_path: Some("/b".into()),
         written_content_hash: "h".into(),
         resource_key: Some("skill:gh".into()),
+        link_target: None,
     };
     let bare = BackupEntry {
         backup_path: None,
         resource_key: None,
+        link_target: None,
         ..entry.clone()
     };
     let mut set = BackupManifest {
@@ -649,6 +653,7 @@ fn the_manifest_text_is_pinned_for_both_flows() {
         environment_id: Some("env".into()),
         pinned: Some(true),
         last_copy_resource_keys: Some(vec!["skill:gh".into()]),
+        shared_with: None,
     };
     let shared = "      \"locationId\": \"claude-skills\",
       \"slug\": \"gh\",

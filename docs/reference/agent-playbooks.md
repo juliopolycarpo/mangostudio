@@ -255,6 +255,8 @@ Open these first:
 - `apps/api/src/modules/library/application/removal-apply.ts` (token, planning,
   last-copy acknowledgement — FS removals go through `library.remove`, one batch
   per machine, one backup handle each)
+- `apps/api/src/modules/library/application/shared-copies.ts` (presents what the
+  runtime reports about copies that share a file)
 - `apps/api/src/modules/library/application/adapters/` (format conversion
   strategies)
 - `apps/api/src/modules/library/application/settings-inspection.ts` (pure: turns
@@ -340,7 +342,7 @@ backup data under a hub-supplied `backupRoot` — the exception to "runtime hold
 no durable user data". Retention policy is hub config; the path is a method
 parameter, never hardcoded on the runtime.
 
-Four rules hold the write boundary, and each exists because the alternative
+Five rules hold the write boundary, and each exists because the alternative
 fails silently:
 
 - **The runtime refuses a destination the preview did not describe.** Both
@@ -355,6 +357,20 @@ fails silently:
   resolves its own. `MANGOSTUDIO_CONFIG_HOME` is the directory of the loaded
   config file and the one root of the `mangostudio` target: `configHome`, and
   every `mango-*` location unless `SKILLS_DIR`/`AGENTS_DIR` moves it on purpose.
+- **Copies that share a file are one copy.** `~/.claude/skills` can link to
+  `~/.agents/skills`, and `~/.claude/skills/gh` to `~/.agents/skills/gh`. The
+  runtime alone decides what is shared (`shared_copies.rs`), over every
+  registered location, switched off or not, and a preview's scan reports it as
+  `sharing`; a plain scan never asks. The hub presents it: a write names what
+  `alsoChanges`, before and after, and a removal lists what it `removesWith`. A removal takes the
+  location's own entry. For a link only the link goes; a file that another copy
+  needs goes with that copy or not at all, and the runtime checks this again. A
+  runtime that does not report `sharing` deletes the target of a link, so
+  the hub removes and overwrites nothing there (`runtime-outdated`). The backup
+  set records which copies shared a written file (`sharedWith`), and undo leaves
+  a file alone when any other copy has come to use it. A location that cannot be
+  read in 5 seconds blocks removal and undo for copies of its own kind, with its
+  path. Hard links are separate copies.
 - **The manifest is untrusted input.** `library.undo` drives `rm -rf` and
   overwriting copies from a JSON file under a caller-supplied root, so every
   entry has to resolve inside the registry location it names and every backup

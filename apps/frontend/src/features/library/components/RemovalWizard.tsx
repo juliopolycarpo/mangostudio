@@ -21,7 +21,12 @@ import { formatMessage } from '@/lib/i18n-format';
 import { resourceTitle } from '../format';
 import { useRemoval } from '../hooks/use-removal';
 import { useWizardEnvironments } from '../hooks/use-wizard-environments';
-import { isEmptySelection, pendingAcknowledgements, type RemovalStep } from '../removal';
+import {
+  isEmptySelection,
+  isIncompleteSelection,
+  pendingAcknowledgements,
+  type RemovalStep,
+} from '../removal';
 import { InlineNote } from './InlineNote';
 import { LibraryPageState } from './LibraryPageState';
 import { RemovalConfirmStep } from './RemovalConfirmStep';
@@ -77,6 +82,7 @@ export function RemovalWizard({
     [preview, wizard.draft]
   );
   const nothingSelected = preview ? isEmptySelection(preview, wizard.draft) : true;
+  const incompleteSelection = preview ? isIncompleteSelection(preview, wizard.draft) : false;
 
   const stepIndex = STEP_ORDER.indexOf(wizard.step);
   const title =
@@ -92,6 +98,7 @@ export function RemovalWizard({
   const canRemove =
     pendingAcks.length === 0 &&
     !nothingSelected &&
+    !incompleteSelection &&
     !wizard.isApplying &&
     !wizard.isStale &&
     !wizard.needsLastCopyReview;
@@ -113,6 +120,11 @@ export function RemovalWizard({
           {nothingSelected && wizard.step !== 'result' && (
             <InlineNote tone="warning" data-testid="nothing-selected">
               {l.removal.nothingSelected}
+            </InlineNote>
+          )}
+          {incompleteSelection && wizard.step !== 'result' && (
+            <InlineNote tone="warning" data-testid="incomplete-selection">
+              {l.removal.incompleteSelection}
             </InlineNote>
           )}
           {wizard.applyError !== null && wizard.applyError !== undefined && (
@@ -149,7 +161,7 @@ export function RemovalWizard({
           ) : (
             <Button
               onClick={() => wizard.setStep(STEP_ORDER[stepIndex + 1])}
-              disabled={nothingSelected}
+              disabled={nothingSelected || incompleteSelection}
               data-testid="continue-button"
             >
               {l.wizard.continue}

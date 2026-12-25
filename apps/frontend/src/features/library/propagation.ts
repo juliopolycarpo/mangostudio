@@ -237,6 +237,51 @@ export function pendingAcknowledgements(
   });
 }
 
+/** Paths of the copies that change along with a destination, for what the draft writes there. */
+export function pathsAlsoChanged(
+  preview: PropagationPreview,
+  draft: WizardDraft,
+  environmentId: string,
+  locationId: LibraryLocationId
+): string[] {
+  const paths = preview.entries.flatMap((entry) =>
+    entry.destinations
+      .filter(
+        (destination) =>
+          destination.environmentId === environmentId &&
+          destination.locationId === locationId &&
+          WRITING_OPERATIONS.has(plannedWrite(entry, destination, draft).operation)
+      )
+      .flatMap(({ alsoChanges = [] }) => alsoChanges.map(({ path }) => path))
+  );
+  return [...new Set(paths)];
+}
+
+/**
+ * Resources that share files at a chosen destination, where a write would give
+ * one of them another version than the chosen one. The API refuses that.
+ */
+export function clashingResources(preview: PropagationPreview, draft: WizardDraft): string[] {
+  const writes = plannedWrites(preview, draft).filter(({ operation }) => operation !== 'blocked');
+  const keyOf = (copy: Pick<PlannedWrite, 'resourceKey' | 'environmentId' | 'locationId'>) =>
+    operationKey(copy.resourceKey, copy.environmentId, copy.locationId);
+  const versions = new Map(
+    writes.map((write) => {
+      const choice = resolutionFor(draft, write.resourceKey);
+      return [keyOf(write), choice.editedContent ?? choice.winnerContentHash];
+    })
+  );
+  const written = writes.filter(({ operation }) => WRITING_OPERATIONS.has(operation));
+  const clashing = written.flatMap((write) => {
+    const others = (write.destination.alsoChanges ?? []).filter((copy) => {
+      const key = keyOf({ ...copy, environmentId: write.environmentId });
+      return versions.has(key) && versions.get(key) !== versions.get(keyOf(write));
+    });
+    return others.length > 0 ? [write, ...others] : [];
+  });
+  return [...new Set(clashing.map(({ resourceKey }) => resourceKey))];
+}
+
 export interface ApplySummary {
   readonly writes: number;
   readonly backups: number;

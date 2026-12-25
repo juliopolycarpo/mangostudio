@@ -2574,6 +2574,7 @@ export const messages = {
       unwritableAction: 'Ver em Ambientes',
       none: 'Nenhum local aceita escrita para este tipo de recurso.',
       noneSelected: 'Marque ao menos um destino.',
+      alsoChanges: 'Escrever aqui também muda a cópia em {paths}.',
       currentContent: 'Contém {hash}',
       empty: 'Vazio',
     },
@@ -2590,6 +2591,8 @@ export const messages = {
       applying: 'Aplicando…',
       applyError: 'A aplicação falhou.',
       nothingToDo: 'Nada a escrever com estas escolhas.',
+      clashing:
+        'Em um destino escolhido estes dividem arquivos, então não podem receber versões diferentes: {resources}. Escolha uma versão para os dois, ou copie só um deles.',
     },
     adaptation: {
       heading: 'Conversão de formato',
@@ -2633,7 +2636,15 @@ export const messages = {
       'environment-readonly': 'O dono desta máquina não permitiu escrever arquivos aqui.',
       'hash-domain-mismatch':
         'Esta máquina calcula hashes de diretório com uma versão diferente da origem, então uma escrita aqui não pode ser verificada.',
-      // A remoção usa este mesmo catálogo; só o motivo abaixo é exclusivo dela.
+      'runtime-outdated':
+        'O runtime desta máquina é antigo demais para dizer quais cópias são o mesmo arquivo. Atualize-o e gere a prévia novamente.',
+      // A remoção usa este mesmo catálogo; só os motivos abaixo são exclusivos dela.
+      'shared-copy':
+        'Um local que usa este arquivo não pode ser incluído. Ative-o, ou remova você mesmo o link.',
+      'shared-resource':
+        'Outro recurso divide arquivos com esta cópia. Selecione-o também para remoção, ou remova você mesmo o link.',
+      'location-unreadable':
+        'Não foi possível ler {paths}, então o MangoStudio não sabe se há ali um link para esta cópia. Permita a leitura e gere a prévia novamente.',
       'invalid-instance':
         'Esta cópia não pôde ser lida por inteiro, então não dá para guardar um backup fiel dela. Remova você mesmo.',
     },
@@ -2678,6 +2689,9 @@ export const messages = {
         'Todos os locais desse tipo estão desativados nas configurações ou indisponíveis nesta plataforma.',
       previewError: 'Não foi possível montar a prévia da remoção.',
       nothingSelected: 'Nada está selecionado, então não há o que remover.',
+      removesWith: 'A cópia em {paths} divide arquivos com esta: saem as duas ou nenhuma.',
+      incompleteSelection:
+        'Uma cópia selecionada divide o arquivo com outra que não está selecionada.',
       // Apagar a versão que você não quer é uma forma legítima de resolver uma
       // divergência — só é preciso saber que é isso que está acontecendo.
       eliminatesGroup: 'Esta é a única cópia da versão {hash}.',
@@ -2721,9 +2735,16 @@ export const messages = {
       undoError: 'Não foi possível desfazer.',
       undone: 'Desfeito: {restored} restaurados, {removed} removidos.',
       undoSkipped: '{count} não foram tocados.',
+      alsoChanged: 'Também mudou a cópia em {paths}.',
       undoSkipReason: {
         'changed-since-apply': 'Mudou depois da aplicação; o desfazer não mexeu.',
         'backup-missing': 'O backup não está mais disponível.',
+        'shared-copy':
+          'A cópia em {paths} usa este mesmo arquivo, e o backup não a conhece. O desfazer não mexeu no arquivo, porque as duas mudariam.',
+        'location-unreadable':
+          'Não foi possível ler {paths}, então o MangoStudio não sabe se há ali um link para esta cópia. Permita a leitura e desfaça novamente.',
+        'link-not-restored':
+          'Era um link, e ele não voltou: o conteúdo a que levava não existe mais, ou o sistema não permitiu criá-lo. Recoloque esse conteúdo, ou no Windows ative o Modo de Desenvolvedor, e desfaça novamente.',
       },
       done: 'Concluir',
     },

@@ -16,6 +16,7 @@ import {
   type ResourceKind,
 } from '@mangostudio/shared/library';
 import { getLibraryLocation } from '@mangostudio/shared/library/host';
+import type { RuntimeLibrarySharing } from '@mangostudio/shared/runtime-contract';
 
 import type { AdapterCatalog } from '../../../../src/modules/library/application/adapters/registry';
 import type { AcknowledgedKeysOptions } from '../../../../src/modules/library/application/conflict-resolution';
@@ -104,6 +105,8 @@ interface PreviewHarness {
     }
   >;
   readonly environmentIds?: string[];
+  /** What every runtime reports about shared files; `null` for one that predates it. */
+  readonly sharing?: Partial<RuntimeLibrarySharing> | null;
   /** Directory-hash domain of the Local snapshot. Defaults to this build's domain. */
   readonly directoryHashDomain?: number;
 }
@@ -134,6 +137,9 @@ function snapshotFor(
       targetLocationIds.map((id) => [id, machine.statuses?.[id] ?? status(id)] as const)
     ),
     directoryHashDomain: machine.directoryHashDomain ?? directoryHashDomainVersion(),
+    ...(harness.sharing !== null && {
+      sharing: { copies: [], folders: [], unreadable: [], ...harness.sharing },
+    }),
   };
 }
 
@@ -866,5 +872,41 @@ describe('previewLibraryPropagation across machines', () => {
     expect(entry.destinations.every((destination) => destination.blockedReason === undefined)).toBe(
       true
     );
+  });
+});
+
+describe('previewLibraryPropagation with copies that are one file', () => {
+  const targets: LibraryLocationId[] = ['mango-skills', 'agents-skills', 'claude-skills'];
+  const own = instance('mango-skills', 'new');
+
+  it('names a location that a new copy would also appear in', async () => {
+    const entry = firstEntry(
+      await preview(['skill:gh'], targets, {
+        resources: [resource('skill:gh', 'skill', 'gh', [own])],
+        sharing: { folders: [['agents-skills', 'claude-skills']] },
+      })
+    );
+    const agents = entry.destinations.find(({ locationId }) => locationId === 'agents-skills');
+
+    expect(agents?.alsoChanges).toEqual([
+      { resourceKey: 'skill:gh', locationId: 'claude-skills', path: '/home/test/claude-skills' },
+    ]);
+  });
+
+  it('refuses to overwrite, but not to create, where the runtime cannot say what is shared', async () => {
+    const entry = firstEntry(
+      await preview(['skill:gh'], targets, {
+        resources: [resource('skill:gh', 'skill', 'gh', [own, instance('agents-skills', 'old')])],
+        sharing: null,
+      })
+    );
+
+    expect(
+      entry.destinations.map(({ locationId, blockedReason }) => [locationId, blockedReason])
+    ).toEqual([
+      ['mango-skills', 'runtime-outdated'],
+      ['agents-skills', 'runtime-outdated'],
+      ['claude-skills', undefined],
+    ]);
   });
 });

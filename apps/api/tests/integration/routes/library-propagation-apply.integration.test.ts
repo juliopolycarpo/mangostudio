@@ -151,6 +151,7 @@ function preview(
         request.targetLocationIds.map((id) => [id, describeLocation(id, env)] as const)
       ),
       directoryHashDomain: directoryHashDomainVersion(),
+      sharing: { copies: [], folders: [], unreadable: [] },
     }),
     // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.
     enabledLocationIds: async () => enabledLibraryLocations(libraryLocationsFor(enabled), 'home'),
@@ -846,6 +847,7 @@ function previewRemoteMachines(
           request.targetLocationIds.map((id) => [id, describeLocation(id, env)] as const)
         ),
         directoryHashDomain: machines.hashDomains?.[environmentId] ?? directoryHashDomainVersion(),
+        sharing: { copies: [], folders: [], unreadable: [] },
       };
     },
     // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.

@@ -1290,6 +1290,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "junction"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cde48f36530cbd91b65f050101e6c056d6eb743cea2a8f0f19beef69c6742ff8"
+dependencies = [
+ "scopeguard",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1422,6 +1432,7 @@ dependencies = [
  "getrandom 0.4.4",
  "globset",
  "icu_collator",
+ "junction",
  "libc",
  "mango-agent-acp",
  "mango-external-agents",

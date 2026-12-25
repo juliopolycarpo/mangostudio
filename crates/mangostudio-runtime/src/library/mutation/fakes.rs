@@ -20,6 +20,7 @@ use super::paths::ResourceKind;
 pub(crate) enum FsOp {
     Copy(CopyPurpose),
     Rename,
+    Link,
     Remove,
     WriteFile,
     WriteText,
@@ -154,6 +155,11 @@ impl MutationFs for ScriptedFs {
     fn rename(&self, source: &Path, destination: &Path) -> io::Result<()> {
         self.enter(FsOp::Rename, destination)?;
         NativeMutationFs.rename(source, destination)
+    }
+
+    fn create_link(&self, target: &str, link: &Path, kind: ResourceKind) -> io::Result<()> {
+        self.enter(FsOp::Link, link)?;
+        NativeMutationFs.create_link(target, link, kind)
     }
 
     fn remove_all(&self, path: &Path) -> io::Result<()> {
@@ -302,6 +308,18 @@ impl Home {
         )
         .unwrap();
         at.to_path_buf()
+    }
+
+    /// Links a folder the way each system lets any user do it: a symlink, or a
+    /// junction on Windows.
+    pub(crate) fn link_folder(&self, target: &[&str], at: &[&str]) -> PathBuf {
+        let (target, at) = (self.path(target), self.path(at));
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &at).unwrap();
+        #[cfg(windows)]
+        junction::create(&target, &at).unwrap();
+        at
     }
 
     /// The digest `hashResourceAt` gives `path`.
