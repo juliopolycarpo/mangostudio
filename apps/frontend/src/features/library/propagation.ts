@@ -28,6 +28,7 @@ export interface ResourceResolution {
   /** Null while the user has not chosen; there is deliberately no default. */
   readonly resolution: PropagationResolution | null;
   readonly winnerContentHash?: string;
+  /** Stays while another version is chosen, so looking around does not lose it. */
   readonly editedContent?: string;
 }
 
@@ -65,13 +66,19 @@ export function operationKey(
  * Seeds a draft from a preview. A resource with exactly one readable version is
  * pre-resolved to it — that is not a guess, it is the only option — while
  * anything divergent starts undecided, because 009 has no tiebreaker and
- * neither should the form.
+ * neither should the form. Copies the user already decided to keep different
+ * start on that answer.
  */
 export function initialDraft(preview: PropagationPreview): WizardDraft {
   const resolutions: Record<string, ResourceResolution> = {};
   for (const entry of preview.entries) {
     resolutions[entry.resourceKey] = entry.requiresWinnerSelection
-      ? { resolution: null }
+      ? {
+          resolution:
+            entry.acknowledgedDivergence && !entry.sourceScanIncomplete
+              ? 'keep-per-location'
+              : null,
+        }
       : {
           resolution: 'adopt-group',
           ...(entry.sourceGroups[0] && { winnerContentHash: entry.sourceGroups[0].contentHash }),
@@ -112,6 +119,13 @@ export function unresolvedEntries(
     // where there is a real divergence to keep.
     return entry.sourceGroups.length < 2;
   });
+}
+
+/** Whether every resource keeps its copies as they are, so no destination is asked for. */
+export function keepsEverything(preview: PropagationPreview, draft: WizardDraft): boolean {
+  return preview.entries.every(
+    (entry) => resolutionFor(draft, entry.resourceKey).resolution === 'keep-per-location'
+  );
 }
 
 /** The group a resource will be written from, or null while undecided. */
@@ -268,7 +282,10 @@ export function clashingResources(preview: PropagationPreview, draft: WizardDraf
   const versions = new Map(
     writes.map((write) => {
       const choice = resolutionFor(draft, write.resourceKey);
-      return [keyOf(write), choice.editedContent ?? choice.winnerContentHash];
+      return [
+        keyOf(write),
+        choice.resolution === 'edit-then-adopt' ? choice.editedContent : choice.winnerContentHash,
+      ];
     })
   );
   const written = writes.filter(({ operation }) => WRITING_OPERATIONS.has(operation));
@@ -280,6 +297,23 @@ export function clashingResources(preview: PropagationPreview, draft: WizardDraf
     return others.length > 0 ? [write, ...others] : [];
   });
   return [...new Set(clashing.map(({ resourceKey }) => resourceKey))];
+}
+
+/**
+ * Resources whose edited text is aimed at destinations of different formats. One
+ * text cannot be both, and the API refuses it.
+ */
+export function mixedEditFormats(preview: PropagationPreview, draft: WizardDraft): string[] {
+  const formats = new Map<string, Set<string>>();
+  for (const { resourceKey, operation, destination } of plannedWrites(preview, draft)) {
+    if (operation === 'blocked') continue;
+    if (resolutionFor(draft, resourceKey).resolution !== 'edit-then-adopt') continue;
+    formats.set(
+      resourceKey,
+      (formats.get(resourceKey) ?? new Set<string>()).add(destination.toFormat)
+    );
+  }
+  return [...formats].filter(([, found]) => found.size > 1).map(([resourceKey]) => resourceKey);
 }
 
 export interface ApplySummary {
@@ -372,16 +406,41 @@ export function isNoopApply(preview: PropagationPreview, draft: WizardDraft): bo
   return !keepsAnyDivergence && !writes.some((write) => WRITING_OPERATIONS.has(write.operation));
 }
 
-/** Every destination across the whole preview, deduplicated, in first-seen order. */
-function allDestinations(preview: PropagationPreview): PropagationDestination[] {
-  const byDestination = new Map<string, PropagationDestination>();
+/** One place offered in the destination step, for every resource of the preview. */
+export type OfferedDestination = Omit<PropagationDestination, 'outcomes' | 'alsoChanges'> & {
+  /** With several resources the place holds several contents, and no one hash describes it. */
+  readonly sharedByResources: boolean;
+};
+
+/**
+ * Every destination across the whole preview, deduplicated, in first-seen order.
+ *
+ * A place is blocked only when no resource can be written there. The review step
+ * names the ones that cannot.
+ */
+function allDestinations(preview: PropagationPreview): OfferedDestination[] {
+  const byDestination = new Map<string, PropagationDestination[]>();
   for (const entry of preview.entries) {
     for (const destination of entry.destinations) {
       const key = destinationKey(destination.environmentId, destination.locationId);
-      if (!byDestination.has(key)) byDestination.set(key, destination);
+      byDestination.set(key, [...(byDestination.get(key) ?? []), destination]);
     }
   }
-  return [...byDestination.values()];
+  return [...byDestination.values()].map((rows) => {
+    const { environmentId, locationId, targetIds, toFormat, path } = rows[0];
+    const { blockedReason, currentContentHash } = rows[0];
+    const sharedByResources = rows.length > 1;
+    return {
+      environmentId,
+      locationId,
+      targetIds,
+      toFormat,
+      path,
+      sharedByResources,
+      ...(blockedReason && rows.every((row) => row.blockedReason) && { blockedReason }),
+      ...(currentContentHash !== undefined && !sharedByResources && { currentContentHash }),
+    };
+  });
 }
 
 /**
@@ -393,8 +452,8 @@ function allDestinations(preview: PropagationPreview): PropagationDestination[] 
  */
 export function destinationsByEnvironment(
   preview: PropagationPreview
-): [string, PropagationDestination[]][] {
-  const grouped = new Map<string, PropagationDestination[]>();
+): [string, OfferedDestination[]][] {
+  const grouped = new Map<string, OfferedDestination[]>();
   for (const destination of allDestinations(preview)) {
     const existing = grouped.get(destination.environmentId);
     if (existing) existing.push(destination);

@@ -32,6 +32,8 @@ import { useWizardEnvironments } from '../hooks/use-wizard-environments';
 import {
   clashingResources,
   isNoopApply,
+  keepsEverything,
+  mixedEditFormats,
   pendingAcknowledgements,
   unresolvedEntries,
   type WizardStep,
@@ -107,6 +109,13 @@ export function PropagationWizard({
   // the destinations.
   const step = wizard.step === 'conflict' && !needsConflictStep ? 'destinations' : wizard.step;
   const stepIndex = stepOrder.indexOf(step);
+  // Copies that all stay as they are need no destination, in either direction.
+  const nextStep = (direction: 1 | -1): WizardStep => {
+    const adjacent = stepOrder[stepIndex + direction];
+    return adjacent === 'destinations' && preview && keepsEverything(preview, wizard.draft)
+      ? stepOrder[stepIndex + 2 * direction]
+      : adjacent;
+  };
   const title =
     resourceKeys.length === 1
       ? resourceTitle(l.wizard.titleOne, l.kindsInline, resourceKeys[0])
@@ -127,9 +136,11 @@ export function PropagationWizard({
 
   const nothingToDo = preview ? isNoopApply(preview, wizard.draft) : true;
   const clashing = preview ? clashingResources(preview, wizard.draft) : [];
+  const mixedFormats = preview ? mixedEditFormats(preview, wizard.draft) : [];
   const canApply =
     pendingAcks.length === 0 &&
     clashing.length === 0 &&
+    mixedFormats.length === 0 &&
     !nothingToDo &&
     !wizard.isApplying &&
     !wizard.isStale;
@@ -155,6 +166,13 @@ export function PropagationWizard({
               })}
             </InlineNote>
           )}
+          {step === 'review' && mixedFormats.length > 0 && (
+            <InlineNote tone="warning" data-testid="mixed-edit-formats">
+              {formatMessage(l.review.mixedEditFormats, {
+                resources: mixedFormats.map((key) => resourceKeyLabel(key, l.kinds)).join(', '),
+              })}
+            </InlineNote>
+          )}
           {step === 'review' && pendingAcks.length === 0 && nothingToDo && (
             <InlineNote tone="warning" data-testid="nothing-to-do">
               {l.review.nothingToDo}
@@ -175,7 +193,7 @@ export function PropagationWizard({
             </Button>
           )}
           {step !== 'result' && stepIndex > 0 && (
-            <Button variant="secondary" onClick={() => wizard.setStep(stepOrder[stepIndex - 1])}>
+            <Button variant="secondary" onClick={() => wizard.setStep(nextStep(-1))}>
               {l.wizard.back}
             </Button>
           )}
@@ -192,7 +210,7 @@ export function PropagationWizard({
             </Button>
           ) : (
             <Button
-              onClick={() => wizard.setStep(stepOrder[stepIndex + 1])}
+              onClick={() => wizard.setStep(nextStep(1))}
               disabled={!canContinue}
               data-testid="continue-button"
             >

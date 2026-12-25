@@ -18,7 +18,6 @@ import type {
   LibraryLocationId,
   LibraryLocationStatus,
   LibraryTargetId,
-  PropagationDestination,
   PropagationPreview,
 } from '@mangostudio/shared/library';
 import { Link } from '@tanstack/react-router';
@@ -36,6 +35,7 @@ import { hashPrefix } from '../format';
 import {
   destinationKey,
   destinationsByEnvironment,
+  type OfferedDestination,
   pathsAlsoChanged,
   type WizardDraft,
 } from '../propagation';
@@ -52,9 +52,9 @@ interface DestinationStepProps {
 }
 
 function groupByTarget(
-  destinations: readonly PropagationDestination[]
-): [LibraryTargetId, PropagationDestination[]][] {
-  const groups = new Map<LibraryTargetId, PropagationDestination[]>();
+  destinations: readonly OfferedDestination[]
+): [LibraryTargetId, OfferedDestination[]][] {
+  const groups = new Map<LibraryTargetId, OfferedDestination[]>();
   for (const destination of destinations) {
     const primary = destination.targetIds[0];
     if (primary === undefined) continue;
@@ -153,7 +153,7 @@ function DestinationRow({
   alsoChanged,
   onToggle,
 }: {
-  readonly destination: PropagationDestination;
+  readonly destination: OfferedDestination;
   readonly status: LibraryLocationStatus | undefined;
   readonly checked: boolean;
   readonly alsoChanged: readonly string[];
@@ -167,11 +167,15 @@ function DestinationRow({
   // one phrase ("Markdown with frontmatter Holds c3aab8…").
   const facts = [
     l.format[destination.toFormat],
-    destination.currentContentHash
-      ? formatMessage(l.destination.currentContent, {
-          hash: `${hashPrefix(destination.currentContentHash)}…`,
-        })
-      : l.destination.empty,
+    ...(destination.sharedByResources
+      ? []
+      : [
+          destination.currentContentHash
+            ? formatMessage(l.destination.currentContent, {
+                hash: `${hashPrefix(destination.currentContentHash)}…`,
+              })
+            : l.destination.empty,
+        ]),
     ...(status?.access === 'read-only' ? [l.destination.readOnly] : []),
   ];
 

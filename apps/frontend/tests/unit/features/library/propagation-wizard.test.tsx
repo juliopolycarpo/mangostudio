@@ -355,3 +355,93 @@ describe('PropagationWizard when the machines cannot be listed', () => {
     expect(await screen.findByTestId('destination-step')).toBeInTheDocument();
   });
 });
+
+describe('PropagationWizard choices', () => {
+  const openWizard = () =>
+    renderWithRouter(
+      <PropagationWizard
+        resourceKeys={['subagent:reviewer']}
+        locationIds={['claude-agents', 'codex-agents']}
+        onClose={() => undefined}
+      />
+    );
+
+  /** A subagent in two versions, offered to a Markdown and a TOML location. */
+  const divergentSubagent = preview([
+    previewEntry({
+      resourceKey: 'subagent:reviewer',
+      ref: { kind: 'subagent', slug: 'reviewer' },
+      sourceGroups: [
+        sourceGroup({ contentHash: 'a3f9c1' }),
+        sourceGroup({ contentHash: '7c21e8', contentLocationId: 'codex-agents' }),
+      ],
+      destinations: [
+        destination({
+          locationId: 'claude-agents',
+          targetIds: ['claude'],
+          currentContentHash: 'a3f9c1',
+        }),
+        destination({ locationId: 'codex-agents', targetIds: ['codex'], toFormat: 'toml-agent' }),
+      ],
+    }),
+  ]);
+
+  it('asks for no destination when all copies stay different', async () => {
+    respondWithPreview(divergentSubagent);
+    const user = userEvent.setup();
+    await openWizard();
+
+    await user.click(await screen.findByTestId('keep-per-location'));
+    await user.click(screen.getByTestId('continue-button'));
+
+    expect(screen.queryByTestId('destination-step')).not.toBeInTheDocument();
+    expect(screen.getByTestId('review-summary')).toHaveTextContent(en.library.review.keptOnly);
+    expect(screen.getByTestId('apply-button')).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: en.library.wizard.back }));
+    expect(screen.getByTestId('conflict-step')).toBeInTheDocument();
+  });
+
+  it('keeps the edited text while another version is looked at', async () => {
+    respondWithPreview(divergentSubagent);
+    const user = userEvent.setup();
+    await openWizard();
+
+    await user.click(await screen.findByTestId('edit-then-adopt'));
+    await user.type(screen.getByRole('textbox'), 'merged by hand');
+    await user.click(screen.getAllByTestId('adopt-group')[0]);
+    await user.click(screen.getByTestId('edit-then-adopt'));
+
+    expect(screen.getByRole('textbox')).toHaveValue('merged by hand');
+
+    // The version looked at in between is not what gets written.
+    await user.click(screen.getByTestId('continue-button'));
+    await user.click(screen.getAllByTestId('destination-row')[0]);
+    await user.click(screen.getByTestId('continue-button'));
+    expect(screen.getByTestId('review-row')).toHaveAttribute('data-operation', 'overwrite');
+    expect(screen.queryByTestId('overwrite-diff')).not.toBeInTheDocument();
+  });
+
+  it('does not apply one edit to destinations of two formats', async () => {
+    respondWithPreview(divergentSubagent);
+    const user = userEvent.setup();
+    await openWizard();
+
+    await user.click(await screen.findByTestId('edit-then-adopt'));
+    await user.type(screen.getByRole('textbox'), 'merged by hand');
+    await user.click(screen.getByTestId('continue-button'));
+    const [markdown, toml] = screen.getAllByTestId('destination-row');
+    await user.click(markdown);
+    await user.click(toml);
+    await user.click(screen.getByTestId('continue-button'));
+
+    expect(screen.getByTestId('mixed-edit-formats')).toHaveTextContent('Subagent reviewer');
+    expect(screen.getByTestId('apply-button')).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: en.library.wizard.back }));
+    await user.click(screen.getAllByTestId('destination-row')[1]);
+    await user.click(screen.getByTestId('continue-button'));
+    expect(screen.queryByTestId('mixed-edit-formats')).not.toBeInTheDocument();
+    expect(screen.getByTestId('apply-button')).toBeEnabled();
+  });
+});
