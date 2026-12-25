@@ -101,6 +101,7 @@ async function writeTextReply(
     requestedModel: input.model,
     userId: input.userId,
     type: 'text',
+    needsCapabilities: attachmentIds.length > 0,
   });
   const provider = await getProviderForResolvedModel({ modelId, providerType }, input.userId);
   const warmupPromise = warmProviderForRequest(provider.providerType, {

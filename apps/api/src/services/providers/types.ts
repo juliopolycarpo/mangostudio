@@ -50,7 +50,6 @@ export interface ModelCapabilities {
   parallelToolCalls?: boolean;
   reasoningWithTools?: boolean;
   structuredOutput?: boolean;
-  fileAttachments?: boolean;
   imageInput?: boolean;
   pdfInput?: boolean;
   textFileInput?: boolean;

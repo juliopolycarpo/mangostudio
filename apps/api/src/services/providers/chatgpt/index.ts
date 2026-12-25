@@ -24,6 +24,7 @@ import {
   markChatGptConnectorReauthRequired,
 } from '../../../modules/connectors/infrastructure/chatgpt/token-service';
 import { listSecretMetadata } from '../../secret-store/metadata';
+import { OPENAI_IMAGE_TYPES } from '../core/attachment-content';
 import { selectConnectorRowsForModel } from '../core/connector-model-rows';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
 import { listModelsFromSources, withModelCache } from '../core/model-cache';
@@ -51,6 +52,9 @@ import {
 
 export const CHATGPT_RESPONSES_POLICY: ResponsesRequestPolicy = {
   provider: 'chatgpt',
+  // The Codex client, the only documented user of this backend, sends images
+  // but has no file input item.
+  attachments: { kinds: ['image'], imageTypes: OPENAI_IMAGE_TYPES },
   store: false,
   continuation: 'stateless-replay',
   instructions: { pinned: CHATGPT_BASE_INSTRUCTIONS },

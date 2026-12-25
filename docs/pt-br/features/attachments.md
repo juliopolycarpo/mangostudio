@@ -82,18 +82,32 @@ No momento da geração, `resolveProviderRuntimeAttachments()` em `runtime-attac
 
 ### Suporte Por Provedor
 
-`isAttachmentSupportedByProvider()` em `attachment-content.ts` consulta `ModelCapabilities`:
+`unsupportedAttachmentReason()` em `attachment-content.ts` decide, tanto para a requisição quanto para
+a nota sobre o que ficou de fora. Um arquivo é enviado quando tudo isto vale:
 
-- **Attachments de imagem** — suportados se `imageInput: true`.
-- **Attachments PDF** — suportados se `pdfInput: true`.
-- **Attachments de texto** — suportados se `textFileInput: true`.
+1. O formato de requisição do provedor transporta o tipo (`AttachmentRoute.kinds`):
+
+   | Provedor                               | Imagem | PDF | Texto |
+   | -------------------------------------- | ------ | --- | ----- |
+   | OpenAI (Responses)                     | sim    | sim | sim   |
+   | Gemini                                 | sim    | sim | sim   |
+   | ChatGPT                                | sim    | não | não   |
+   | Anthropic, DeepSeek, OpenAI-compatible | não    | não | não   |
+
+2. Para uma imagem, o fornecedor documenta o formato (`AttachmentRoute.imageTypes`). OpenAI e ChatGPT
+   aceitam PNG, JPEG, WebP e GIF; Gemini aceita PNG, JPEG, WebP, HEIC e HEIF, e GIF em turnos de agente.
+3. O modelo aceita o tipo: `imageInput`, `pdfInput` ou `textFileInput` em `ModelCapabilities`.
+
+As `ModelCapabilities` vêm do catálogo de modelos em memória, vazio depois de um restart. Um turno com
+attachments carrega o catálogo antes de decidir. Se o catálogo ainda não tem o modelo, nada se sabe
+sobre ele: o arquivo é enviado e o fornecedor decide.
 
 ### Notas De Fallback
 
-Quando um modelo não suporta um determinado tipo de attachment, `appendAttachmentFallbackNotes()` adiciona uma nota descritiva ao prompt do usuário:
+Quando um arquivo não é enviado, uma nota no prompt do usuário diz qual e por quê:
 
 ```
-[Attachment report.pdf was not sent because this model does not support PDF attachments.]
+[Attachment "report.pdf" (application/pdf, 1024 bytes) was not sent because MangoStudio does not send PDF attachments to this provider.]
 ```
 
 Isso garante que o modelo saiba da existência do attachment mesmo quando não consegue processar seu conteúdo.

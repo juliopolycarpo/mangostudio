@@ -295,6 +295,54 @@ describe('chatgpt model catalog', () => {
   });
 });
 
+describe('chatgpt attachments', () => {
+  const PNG = {
+    id: 'att-1',
+    originalName: 'screenshot.png',
+    mimeType: 'image/png',
+    sizeBytes: 3,
+    kind: 'image' as const,
+    bytes: new Uint8Array([1, 2, 3]),
+  };
+
+  async function sentUserContent(modelName: string): Promise<unknown> {
+    getConfig().chatgpt.apiBaseUrl = 'http://127.0.0.1:1';
+    const models = await listChatGptModels(makeTokenBundle());
+    const calls: CapturedCall[] = [];
+    const request = agentRequest({
+      modelName,
+      prompt: 'What is this?',
+      attachments: [PNG],
+      modelCapabilities: models.find((model) => model.modelId === modelName)?.capabilities,
+    });
+    const events = streamAgentTurnWithResponses(
+      fakeClient([FUNCTION_CALL_STREAM], calls),
+      request,
+      CHATGPT_RESPONSES_POLICY
+    );
+    for await (const _event of events) void _event;
+    const input = calls[0]?.params.input as Array<Record<string, unknown>>;
+    return input.find((item) => item.role === 'user')?.content;
+  }
+
+  it('sends an image to a model the catalog lists with image input', async () => {
+    expect(await sentUserContent('gpt-5.5')).toEqual([
+      { type: 'input_text', text: 'What is this?' },
+      { type: 'input_image', image_url: 'data:image/png;base64,AQID' },
+    ]);
+  });
+
+  it('names the image to the text-only model instead of sending it', async () => {
+    expect(await sentUserContent('gpt-5.3-codex-spark')).toEqual([
+      { type: 'input_text', text: 'What is this?' },
+      {
+        type: 'input_text',
+        text: '[Attachment "screenshot.png" (image/png, 3 bytes) was not sent because this model does not support image attachments.]',
+      },
+    ]);
+  });
+});
+
 describe('chatgpt context limit', () => {
   // The ChatGPT-plan backend serves a 272k window even where the public API
   // serves ~1M, so the shared per-model table must not be used unmodified.

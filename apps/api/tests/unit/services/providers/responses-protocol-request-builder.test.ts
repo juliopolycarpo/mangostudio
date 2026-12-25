@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
+import { OPENAI_IMAGE_TYPES } from '../../../../src/services/providers/core/attachment-content';
 import {
   parseResponsesLoopState,
   serializeResponsesTurnState,
@@ -16,6 +17,7 @@ import type { AgentTurnRequest } from '../../../../src/services/providers/types'
 
 const OPENAI_POLICY: ResponsesRequestPolicy = {
   provider: 'openai',
+  attachments: { kinds: ['image', 'pdf', 'text'], imageTypes: OPENAI_IMAGE_TYPES },
   store: true,
   continuation: 'previous-response-id',
   instructions: 'system-prompt',
@@ -24,6 +26,7 @@ const OPENAI_POLICY: ResponsesRequestPolicy = {
 
 const CHATGPT_POLICY: ResponsesRequestPolicy = {
   provider: 'chatgpt',
+  attachments: { kinds: ['image'], imageTypes: OPENAI_IMAGE_TYPES },
   store: false,
   continuation: 'stateless-replay',
   instructions: { pinned: 'You are ChatGPT, a large language model.' },

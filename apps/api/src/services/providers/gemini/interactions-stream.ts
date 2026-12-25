@@ -7,6 +7,7 @@
 
 import { logDiagnostic } from '../../../lib/logger';
 import {
+  type AttachmentRoute,
   attachmentToBase64,
   getAttachmentSupportKind,
   isAttachmentSupportedByProvider,
@@ -29,7 +30,11 @@ import { type InteractionSSEEvent, toInteractionParams } from './normalizers';
 import { buildInteractionsThinkingConfig } from './reasoning-config';
 import { getResolvedGeminiApiKey } from './secret';
 
-const GEMINI_INTERACTIONS_ATTACHMENT_KINDS = ['image', 'pdf', 'text'] as const;
+/** The image types are those of the SDK's `ImageContentMimeType` that an upload can have. */
+const GEMINI_INTERACTIONS_ATTACHMENTS: AttachmentRoute = {
+  kinds: ['image', 'pdf', 'text'],
+  imageTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif', 'image/gif'],
+};
 
 type GeminiInteractionInput = string | Array<Record<string, unknown>>;
 
@@ -289,7 +294,7 @@ function buildGeminiInteractionInput(req: AgentTurnRequest): GeminiInteractionIn
       !isAttachmentSupportedByProvider(
         attachment,
         req.modelCapabilities,
-        GEMINI_INTERACTIONS_ATTACHMENT_KINDS
+        GEMINI_INTERACTIONS_ATTACHMENTS
       )
     ) {
       continue;
@@ -315,7 +320,7 @@ function buildGeminiInteractionInput(req: AgentTurnRequest): GeminiInteractionIn
   for (const note of unsupportedAttachmentNotes(
     attachments,
     req.modelCapabilities,
-    GEMINI_INTERACTIONS_ATTACHMENT_KINDS
+    GEMINI_INTERACTIONS_ATTACHMENTS
   )) {
     input.push({ type: 'text', text: note });
   }

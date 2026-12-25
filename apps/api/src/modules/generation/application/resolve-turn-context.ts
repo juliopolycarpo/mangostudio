@@ -107,6 +107,7 @@ export async function resolveTurnContext(
       requestedModel: input.model ?? resolvedAgentProfile.model,
       userId: input.userId,
       type: 'text',
+      needsCapabilities: attachmentIds.length > 0,
     }));
 
   const provider = await getProviderForResolvedModel(resolvedModel, input.userId);
