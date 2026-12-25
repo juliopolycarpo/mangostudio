@@ -198,11 +198,7 @@ async function collectResults(
   // TTY run with a cold cache. Inside the array literal below they would run
   // one after another; the doctor is an HTTP endpoint now, not only a command
   // that exits afterwards.
-  const installStatus = resolveInstallStatus(
-    d.installOriginProbe(),
-    config.updates.channel,
-    getVersion()
-  );
+  const installStatus = resolveInstallStatus(d.installOriginProbe(), config.updates.channel);
   const [runtimeBinary, runtimeSlots, runtimeCache, sshClient, updateRow] = await Promise.all([
     d.probeRuntimeBinary(),
     d.probeRuntimeSlots(),

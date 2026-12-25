@@ -294,15 +294,24 @@ own path. A source checkout (`dev`) and a container refuse whatever launched
 them. `status` prints the answer as `Installed via:`; `doctor` has an
 `Installed via` row.
 
-| Installed via                        | Stable                                   | Canary (latest)                                   | Canary `<sha7>`                                       |
-| ------------------------------------ | ---------------------------------------- | ------------------------------------------------- | ----------------------------------------------------- |
-| install script (`install.sh`/`.ps1`) | archive + embedded script                | newest canary release's archive + embedded script | npm platform tarball + embedded script; musl: refused |
-| npm / bun / pnpm                     | `<pm> … mangostudio@latest`              | `<pm> … mangostudio@canary`                       | `<pm> … mangostudio@<root>-canary.<sha7>`             |
-| Homebrew                             | `brew upgrade mangostudio`               | refused → shell installer `--canary`              | refused                                               |
-| Scoop                                | `scoop update mangostudio`               | refused → `install.ps1 -Canary`                   | refused                                               |
-| Cargo                                | `cargo install mangostudio --locked`     | refused → shell installer `--canary`              | refused                                               |
-| Docker                               | prints `docker pull ghcr.io/…:<version>` | prints `docker pull ghcr.io/…:canary`             | prints `docker pull ghcr.io/…:<root>-canary.<sha7>`   |
-| source checkout                      | `git pull && bun run build`              | same                                              | same                                                  |
+| Installed via                        | Stable                                                 | Canary (latest)                                   | Canary `<sha7>`                                            |
+| ------------------------------------ | ------------------------------------------------------ | ------------------------------------------------- | ---------------------------------------------------------- |
+| install script (`install.sh`/`.ps1`) | archive + embedded script                              | newest canary release's archive + embedded script | npm platform tarball + embedded script; musl: refused      |
+| npm / bun / pnpm                     | `<pm> … mangostudio@latest`                            | `<pm> … mangostudio@canary`                       | refused → prints the command that lists published versions |
+| Homebrew                             | `brew upgrade mangostudio`                             | refused → shell installer `--canary`              | refused → shell installer `--canary`                       |
+| Scoop                                | `scoop update mangostudio`                             | refused → `install.ps1 -Canary`                   | refused → `install.ps1 -Canary`                            |
+| Cargo                                | `cargo install mangostudio --locked`                   | refused → shell installer `--canary`              | refused → shell installer `--canary`                       |
+| Docker                               | prints `docker pull ghcr.io/…:<version>`, or `:latest` | refused → `npm install -g mangostudio@canary`     | refused → prints the command that lists published versions |
+| source checkout                      | `git pull && bun run build`                            | same                                              | same                                                       |
+
+A canary is published as `<root>-canary.<sha7>`, and the root belongs to its
+commit, so a package manager cannot turn a bare `<sha7>` into a version. Find the
+version that ends in it in the published list and pass it to `--version`. The
+install scripts take a version but no commit: after the script installed the
+newest canary, `mangostudio upgrade --canary <sha7>` installs the commit.
+`--version <x.y.z>` goes to npm, bun, pnpm, Cargo and the Docker tag; Homebrew and
+Scoop cannot pin one, so the refusal prints the install script with that version.
+Docker images are published for tagged releases only.
 
 For an install-script layout the hub does the work itself: resolve the target
 (no channel flag means the channel this build came from), download the archive

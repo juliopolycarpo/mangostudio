@@ -89,10 +89,14 @@ hub em execução é reiniciado pelo ponteiro `current`. Numa instalação por
 gerenciador de pacotes (npm/bun/pnpm, Homebrew, Scoop, Cargo) o comando do
 gerenciador é impresso, ou executado com `--yes` no macOS e Linux; no Windows
 `--yes` entrega o comando a um processo que espera este sair. Homebrew e Scoop
-são somente stable; container e checkout de código-fonte são recusados com o
-comando a usar. Sem `--yes`, um terminal interativo confirma antes de baixar e
-antes de reiniciar; fora de um terminal, `upgrade` só relata o que existe e sai
-com `0`. Códigos de saída: `0` atualizado, já atual ou `--check`; `1`
+são somente stable e não fixam uma versão: a recusa imprime o script de
+instalação com a versão pedida ou com `--canary`. Container e checkout de
+código-fonte são recusados com o comando a usar. As imagens Docker existem só
+para releases com tag, então um canary pedido num container aponta para o npm.
+Com npm, bun ou pnpm, `--canary <sha7>` é recusado com o comando que lista as
+versões publicadas: passe a que termina nesse sha para `--version`. Sem `--yes`,
+um terminal interativo confirma antes de baixar e antes de reiniciar; fora de um
+terminal, `upgrade` só relata o que existe e sai com `0`. Códigos de saída: `0` atualizado, já atual ou `--check`; `1`
 recusado; `2` falha de download, verificação ou do script. A verificação diária
 de release nova (`[updates]` no `config.toml`, `MANGO_UPDATES_CHECK`,
 `NO_UPDATE_NOTIFIER`, `DO_NOT_TRACK`, `CI`) alimenta as linhas `Installed via`

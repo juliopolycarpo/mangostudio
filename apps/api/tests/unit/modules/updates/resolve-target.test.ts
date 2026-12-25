@@ -194,7 +194,7 @@ describe('resolveUpgradeTarget — canary <sha>', () => {
     });
   });
 
-  it('refuses a musl target, naming the two alternatives', async () => {
+  it('refuses a musl target, naming the newest canary as the alternative', async () => {
     const host = new FakeReleaseHost({});
 
     const target = (await resolveUpgradeTarget(
@@ -204,8 +204,8 @@ describe('resolveUpgradeTarget — canary <sha>', () => {
     )) as UpgradeTargetRefusal;
 
     expect(target.reason).toBe('unsupported-target');
-    expect(target.message).toContain('--canary');
-    expect(target.message).toContain('shell installer');
+    expect(target.message).toContain('"mangostudio upgrade --canary"');
+    expect(target.message).not.toContain('installer');
     expect(host.calls).toEqual([]);
   });
 
