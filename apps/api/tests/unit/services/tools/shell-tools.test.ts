@@ -53,6 +53,18 @@ describe('buildShellTool', () => {
     });
   });
 
+  it('tells the model the time limit in force, not only the default', () => {
+    const tool = buildShellTool('bash');
+    const describeWith = (parameters: Record<string, unknown>) =>
+      tool.buildDefinition?.({ enabled: true, parameters }).description;
+
+    expect(tool.definition.description).toContain('after 30 seconds is ended');
+    expect(describeWith({ timeoutSeconds: 120 })).toContain('after 120 seconds is ended');
+    expect(describeWith({ timeoutSeconds: 9_999 })).toContain(
+      `after ${SHELL_MAX_TIMEOUT_SECONDS} seconds is ended`
+    );
+  });
+
   it('exposes timeout, output-size, and env-policy parameters', () => {
     const names = buildShellTool('bash').settings.parameterDescriptors.map((d) => d.name);
     expect(names).toEqual([

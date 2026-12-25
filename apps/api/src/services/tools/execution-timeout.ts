@@ -2,15 +2,42 @@ import { TOOL_EXECUTION_TIMEOUT_PARAM } from '@mangostudio/shared/tool-settings'
 
 import type { EffectiveToolSettings, RegisteredTool } from './types';
 
+/** What a command had printed when it was ended before it finished. */
+export interface PartialToolOutput {
+  readonly stdout: string;
+  readonly stderr: string;
+  /** Set when a stream had also reached its size limit, so its end is missing. */
+  readonly truncated?: true;
+}
+
+interface StoppedToolOptions extends ErrorOptions {
+  /** Absent when there was none. It goes to the model beside the message. */
+  partialOutput?: PartialToolOutput;
+}
+
 /**
  * A tool call exceeded its execution budget. Thrown by both the shared timeout
  * wrapper and tools that manage their own timeout (shells), so the lifecycle
  * owner can classify the outcome as `timed_out` without matching message text.
  */
 export class ToolExecutionTimedOutError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
+  readonly partialOutput?: PartialToolOutput;
+
+  constructor(message: string, { partialOutput, ...options }: StoppedToolOptions = {}) {
     super(message, options);
     this.name = 'ToolExecutionTimedOutError';
+    this.partialOutput = partialOutput;
+  }
+}
+
+/** A tool call ended because its turn was stopped. Named as every abort is. */
+export class ToolExecutionAbortedError extends Error {
+  readonly partialOutput?: PartialToolOutput;
+
+  constructor(message: string, { partialOutput, ...options }: StoppedToolOptions = {}) {
+    super(message, options);
+    this.name = 'AbortError';
+    this.partialOutput = partialOutput;
   }
 }
 

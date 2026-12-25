@@ -66,7 +66,12 @@ import {
   type ToolExecutionTransitionEvent,
   ToolPolicyError,
 } from './tool-execution-lifecycle';
-import { errorToToolMessage, parseToolArgs, stringifyToolResult } from './tool-result-utils';
+import {
+  errorToToolMessage,
+  parseToolArgs,
+  stringifyToolResult,
+  toolFailureResult,
+} from './tool-result-utils';
 import { classifyToolRetrySafety } from './tool-retry-safety';
 
 interface StandardToolExecution {
@@ -331,7 +336,7 @@ async function executeStandardToolCall(
     // chosen, otherwise persisted lifecycle state can disagree with isError.
     shapedResult = shapeToolExecutionResult(callId, name, args, result, isError);
   } catch (error) {
-    result = { error: errorToToolMessage(error) };
+    result = toolFailureResult(error);
     shapedResult = {
       providerResult: result,
       resultStr: stringifyToolResult(result),

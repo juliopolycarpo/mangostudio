@@ -18,9 +18,11 @@ import { getRuntimeClient } from '../../runtime-client';
 import { clampIntegerSetting, getOptionalString, getRequiredString } from '../arg-parsing';
 import {
   buildToolExecutionTimeoutDescriptor,
+  type PartialToolOutput,
   TOOL_EXECUTION_TIMEOUT_SECONDS_DEFAULT,
   TOOL_EXECUTION_TIMEOUT_SECONDS_MAX,
   TOOL_EXECUTION_TIMEOUT_SECONDS_MIN,
+  ToolExecutionAbortedError,
   ToolExecutionTimedOutError,
 } from '../execution-timeout';
 import { runWithWorkspaceCheckpoint } from '../shell-workspace-checkpoint';
@@ -69,7 +71,9 @@ interface ShellToolSettings {
 export function buildShellTool(kind: ShellKind): RegisteredTool {
   const { label, description } = PRESENTATION[kind];
   return {
-    definition: buildDefinition(kind, description),
+    definition: buildDefinition(kind, description, SHELL_DEFAULT_TIMEOUT_SECONDS),
+    buildDefinition: ({ parameters }) =>
+      buildDefinition(kind, description, normalizeShellToolSettings(parameters).timeoutSeconds),
     settings: buildSettings(label, description),
     execute: (args, context) => execute(kind, args, context),
   };
@@ -136,28 +140,41 @@ async function execute(
       : await run();
   if (result.termination.kind === 'timed_out') {
     throw new ToolExecutionTimedOutError(
-      `Command timed out after ${settings.timeoutSeconds} seconds.`
+      `Command timed out after ${settings.timeoutSeconds} seconds.`,
+      { partialOutput: partialOutputOf(result, settings.maxOutputBytes) }
     );
   }
   if (result.termination.kind === 'aborted') {
-    throw createShellAbortError(context.signal?.reason);
+    throw new ToolExecutionAbortedError('Command stopped before it finished.', {
+      cause: context.signal?.reason,
+      partialOutput: partialOutputOf(result, settings.maxOutputBytes),
+    });
   }
   return result;
 }
 
-function createShellAbortError(reason: unknown): Error {
-  if (reason instanceof Error && reason.name === 'AbortError') {
-    return reason;
-  }
-  return new DOMException('Command aborted.', 'AbortError');
+/**
+ * The runtime reports `truncated` for every command it had to end, also when it
+ * captured all of the output. A stream that is as long as the limit is the one
+ * whose end is missing.
+ */
+function partialOutputOf(
+  { stdout, stderr }: ShellCommandResult,
+  maxOutputBytes: number
+): PartialToolOutput | undefined {
+  if (!stdout && !stderr) return undefined;
+  const isFull = (stream: string) => Buffer.byteLength(stream) >= maxOutputBytes;
+  return { stdout, stderr, ...(isFull(stdout) || isFull(stderr) ? { truncated: true } : {}) };
 }
 
-function buildDefinition(kind: ShellKind, description: string) {
+function buildDefinition(kind: ShellKind, description: string, timeoutSeconds: number) {
   return {
     name: kind,
     description:
       `Runs a command with the ${description} shell and returns its stdout, stderr, and exit ` +
       'code. Use this when the user asks to run a command, script, or terminal operation. ' +
+      `A command still running after ${timeoutSeconds} seconds is ended, and the error then has ` +
+      'the output it printed up to that point. ' +
       'Processes left running in the background are ended when the command returns, also with ' +
       'nohup; the result then has endedBackgroundProcesses set to true.',
     parameters: {

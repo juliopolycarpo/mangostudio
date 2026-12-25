@@ -50,6 +50,7 @@ import {
   SubagentModelUnavailableError,
   type SubagentRunResult,
 } from './subagent-turn-types';
+import { toolFailureResult } from './tool-result-utils';
 
 const subagentLogger = createDiagnosticLogger('subagent');
 
@@ -727,7 +728,7 @@ async function executeSubagentTools(input: {
           );
         }
       } catch (error) {
-        result = { error: error instanceof Error ? error.message : 'Subagent tool failed' };
+        result = toolFailureResult(error);
         isError = true;
       }
 
