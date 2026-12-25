@@ -148,7 +148,6 @@ export const messages = {
         'agent-tools-disabled': 'o perfil do agente desativa ferramentas',
         'agent-allowlist': 'fora da lista de permissões do agente',
         'tool-setting-disabled': 'desativada nas configurações de ferramentas',
-        'name-over-provider-limit': 'nome excede o limite do provedor',
         'environment-unsupported': 'não é compatível com o ambiente selecionado',
         'runtime-denied': 'recusada por {environmentName}',
         'server-disabled': 'servidor desativado',
@@ -3121,7 +3120,6 @@ export const messages = {
           'mcp.label.server': 'MCP {slug}',
           'mcp.label.command': 'Comando do MCP {slug}',
           'mcp.label.probe': 'Sonda do MCP {slug}',
-          'mcp.label.tools': 'Ferramentas do MCP {slug}',
           'mcp.detail.probeNote':
             'um servidor MangoStudio está em execução; a sonda inicia um segundo processo stdio por servidor (seguro para servidores por cliente)',
           'mcp.detail.serverEnabled': '{transport}, ativado',
@@ -3136,10 +3134,6 @@ export const messages = {
           'mcp.detail.commandNotFoundDisabled':
             '{command} não encontrado no PATH (servidor desativado)',
           'mcp.detail.probeResult': '{result}',
-          'mcp.detail.longToolNamesOne':
-            '1 nome de ferramenta excede {max} caracteres e foi ignorado: {names}',
-          'mcp.detail.longToolNamesMany':
-            '{count} nomes de ferramenta excedem {max} caracteres e foram ignorados: {names}',
           'library.label.locations': 'locais',
           'library.label.location': '{id}',
           'library.label.divergence': 'divergência',

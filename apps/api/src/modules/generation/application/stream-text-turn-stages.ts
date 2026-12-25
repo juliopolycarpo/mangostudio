@@ -18,6 +18,10 @@ import {
 import { decideContinuation } from '../../../services/providers/core/continuation-runtime';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
 import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';
+import {
+  streamAgentTurn,
+  toWireToolDefinitions,
+} from '../../../services/providers/core/tool-wire-names';
 import type {
   AgentEvent,
   AgentTurnRequest,
@@ -370,7 +374,7 @@ async function* prepareAgentContinuation(
     // Providers hash the same base via AgentTurnRequest.continuationSystemPrompt,
     // keeping both sides aligned.
     systemPromptHash: computeSystemPromptHash(continuationSystemPrompt),
-    toolsetHash: computeToolsetHash(toolDefs),
+    toolsetHash: computeToolsetHash(toWireToolDefinitions(toolDefs)),
   });
 
   switch (decision.type) {
@@ -685,7 +689,7 @@ export async function* runAgentToolLoop(
     loop.turnCompleted = false;
     loop.degradedThisTurn = false;
 
-    for await (const event of provider.generateAgentTurnStream(req)) {
+    for await (const event of streamAgentTurn(provider, req)) {
       if (signal?.aborted) break;
       yield* emitAgentStreamEvent(session, event, loop, richHistory);
     }

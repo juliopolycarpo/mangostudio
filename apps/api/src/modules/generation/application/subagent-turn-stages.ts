@@ -11,6 +11,7 @@ import { ProviderCredentialRejectedError } from '../../../services/providers/cor
 import { resolveProviderTypeForModel } from '../../../services/providers/core/provider-registry';
 import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';
 import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
+import { streamAgentTurn } from '../../../services/providers/core/tool-wire-names';
 import type {
   AgentTurnRequest,
   AIProvider,
@@ -258,7 +259,7 @@ export async function runSubagentStreamLoop(
     // Scoped to the iteration: a tool round between two thoughts separates them.
     let openReasoningEntry: { role: 'system'; text: string } | undefined;
 
-    for await (const event of provider.generateAgentTurnStream({
+    for await (const event of streamAgentTurn(provider, {
       userId: input.userId,
       modelName: resolvedModel.modelId,
       agentId: runtime.profile.id,
@@ -593,7 +594,7 @@ async function streamSubagentSummarizeTurn(
 ): Promise<SubagentSummaryRecovery> {
   let text = '';
   try {
-    for await (const event of provider.generateAgentTurnStream({
+    for await (const event of streamAgentTurn(provider, {
       userId: input.userId,
       modelName: resolvedModel.modelId,
       agentId: runtime.profile.id,

@@ -892,7 +892,6 @@ export const messages: FeatureMessages<'environments'> = {
           'mcp.label.server': 'MCP {slug}',
           'mcp.label.command': 'MCP {slug} command',
           'mcp.label.probe': 'MCP {slug} probe',
-          'mcp.label.tools': 'MCP {slug} tools',
           'mcp.detail.probeNote':
             'a MangoStudio server is running; the probe spawns a second stdio child per server (safe for per-client servers)',
           'mcp.detail.serverEnabled': '{transport}, enabled',
@@ -905,9 +904,6 @@ export const messages: FeatureMessages<'environments'> = {
           'mcp.detail.commandNotFound': '{command} not found on PATH (spawn would ENOENT)',
           'mcp.detail.commandNotFoundDisabled': '{command} not found on PATH (server disabled)',
           'mcp.detail.probeResult': '{result}',
-          'mcp.detail.longToolNamesOne': '1 tool name exceeds {max} chars and is skipped: {names}',
-          'mcp.detail.longToolNamesMany':
-            '{count} tool names exceed {max} chars and are skipped: {names}',
           'library.label.locations': 'locations',
           'library.label.location': '{id}',
           'library.label.divergence': 'divergence',

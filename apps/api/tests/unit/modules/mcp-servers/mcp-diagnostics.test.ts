@@ -157,18 +157,6 @@ describe('collectMcpDiagnostics', () => {
     expect(diag.servers[0]?.enabled).toBe(false);
   });
 
-  it('flags namespaced tool names over the provider cap', async () => {
-    const longName = 'x'.repeat(60);
-    const diag = await collectMcpDiagnostics(
-      [makeRow({ slug: 'github' })],
-      { probe: true, serverRunning: false },
-      makeDeps({ probeServer: () => Promise.resolve({ ok: true, tools: [tool(longName)] }) })
-    );
-
-    // mcp__github__ prefix (13) + 60 chars = 73 > 64.
-    expect(diag.servers[0]?.longToolNames).toEqual([`mcp__github__${longName}`]);
-  });
-
   it('carries the typed probe failure reason through', async () => {
     const diag = await collectMcpDiagnostics(
       [makeRow()],

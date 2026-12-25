@@ -30,7 +30,9 @@ Every provider must implement the `AIProvider` interface
 | `listModels`              | yes      | Model catalog                           |
 | `healthcheck`             | yes      | Checks a connector's credentials        |
 
-Every chat turn runs through `generateAgentTurnStream`. The capability flags in
+Every chat turn runs through `generateAgentTurnStream`, called by `streamAgentTurn`
+(`core/tool-wire-names.ts`). The tool names an adapter receives are therefore already in a form
+vendors accept, so an adapter passes them on as they are. The capability flags in
 `ModelInfo.capabilities` tell the catalog and the adapters what a model accepts:
 
 ```typescript

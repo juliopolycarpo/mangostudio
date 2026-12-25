@@ -15,12 +15,7 @@ import type { ToolDefinition } from '../providers/types';
 import { stripNullOptionals } from '../tools/arg-parsing';
 import { getMcpClient, listMcpToolsCached } from './connection-manager';
 import { toMcpRuntimeConfig } from './runtime-config';
-import {
-  buildMcpToolName,
-  MCP_TOOL_NAME_MAX_LENGTH,
-  type ParsedMcpToolName,
-  parseMcpToolName,
-} from './tool-naming';
+import { buildMcpToolName, type ParsedMcpToolName, parseMcpToolName } from './tool-naming';
 import type { McpCallResult } from './types';
 
 /** Per-server budget for the lazy connect + listTools during turn resolution. */
@@ -62,10 +57,8 @@ export interface McpBridgeServerSnapshot {
   serverId: string;
   slug: string;
   name: string;
-  /** Tools usable this turn (namespaced, within the provider name cap). */
+  /** Tools usable this turn, namespaced. */
   tools: McpBridgeTool[];
-  /** Namespaced names skipped for exceeding {@link MCP_TOOL_NAME_MAX_LENGTH}. */
-  overlongToolNames: string[];
   /** False when the server failed to connect or list within the budget. */
   listed: boolean;
   /**
@@ -112,9 +105,7 @@ export async function listMcpBridgeServers(
           `MCP server "${row.slug}" did not list tools within ${MCP_TOOL_LIST_BUDGET_MS}ms.`,
           MCP_TOOL_LIST_BUDGET_MS
         );
-        const bridged = toBridgeTools(row, tools);
-        snapshot.tools = bridged.tools;
-        snapshot.overlongToolNames = bridged.overlongToolNames;
+        snapshot.tools = toBridgeTools(row, tools);
         snapshot.listed = true;
       } catch (error) {
         logger.warn('server_tools_unavailable', { serverSlug: row.slug, error });
@@ -164,7 +155,6 @@ function unlistedSnapshot(row: McpServerSelect, runtimeDenied: boolean): McpBrid
     slug: row.slug,
     name: row.name,
     tools: [],
-    overlongToolNames: [],
     listed: false,
     runtimeDenied,
   };
@@ -268,20 +258,10 @@ export function getMcpServerRowBySlug(
     .executeTakeFirst();
 }
 
-function toBridgeTools(
-  row: McpServerSelect,
-  tools: McpToolDescriptor[]
-): { tools: McpBridgeTool[]; overlongToolNames: string[] } {
-  const bridged: McpBridgeTool[] = [];
-  const overlongToolNames: string[] = [];
-  for (const tool of tools) {
+function toBridgeTools(row: McpServerSelect, tools: McpToolDescriptor[]): McpBridgeTool[] {
+  return tools.map((tool) => {
     const name = buildMcpToolName(row.slug, tool.name);
-    if (name.length > MCP_TOOL_NAME_MAX_LENGTH) {
-      logger.warn('tool_name_too_long', { serverSlug: row.slug, toolName: tool.name });
-      overlongToolNames.push(name);
-      continue;
-    }
-    bridged.push({
+    return {
       name,
       serverName: row.name,
       serverSlug: row.slug,
@@ -291,9 +271,8 @@ function toBridgeTools(
         description: `[${row.name}] ${tool.description}`.trim(),
         parameters: normalizeInputSchema(tool.inputSchema),
       },
-    });
-  }
-  return { tools: bridged, overlongToolNames };
+    };
+  });
 }
 
 /** Passes JSON Schema through verbatim; anything malformed becomes a no-arg tool. */
