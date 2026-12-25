@@ -30,9 +30,9 @@ class PushFailedError extends Error {}
 interface CreatePrFormProps {
   readonly chatId: string;
   /**
-   * True when the current branch has no upstream. Not a convenience flag: it
-   * decides whether the branch is pushed first, and getting it wrong is the
-   * difference between a pull request and a hung subprocess.
+   * True when the current branch has commits its upstream lacks, or no upstream.
+   * Not a convenience flag: it decides whether the branch is pushed first, and
+   * `gh` refuses a branch that is not fully pushed.
    */
   readonly needsPush: boolean;
   readonly defaultTitle: string;
@@ -42,10 +42,9 @@ interface CreatePrFormProps {
 /**
  * The create-pull-request form, with the push it usually needs first.
  *
- * `gh pr create` on a branch the remote has never seen prompts for where to
- * push it. Prompts are disabled on the runtime, so that prompt is not a
- * question — it is a hang, and then a failure, on precisely the branch somebody
- * most wants a pull request for. So when the branch has no upstream this runs
+ * `gh pr create` asks where to push a branch the remote has never seen. Prompts
+ * are disabled on the runtime, so it fails instead, on precisely the branch
+ * somebody most wants a pull request for. So when the branch has no upstream this runs
  * `POST /git/push` first, which already picks `--set-upstream` in that case,
  * and only then asks GitHub for the pull request. One button, because "push"
  * and "create the pull request" are one intention.

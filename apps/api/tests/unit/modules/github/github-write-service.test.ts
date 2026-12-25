@@ -80,7 +80,6 @@ function createService(client: FakeGithubCli, published: Published[] = []) {
   return createGithubWriteService({
     client,
     cache: createGithubCache(),
-    currentBranch: () => Promise.resolve('feat/panel'),
     pullRequestTemplate: () => Promise.resolve('## Summary\n\n## Test Plan\n- [ ] `bun run check`'),
     publish: recordPublish(published),
     ...noopRepoRootDeps,
@@ -121,21 +120,9 @@ describe('GitHub write service', () => {
     expect(client.calls[1]?.params).toEqual({
       title: 'Add the panel',
       body: 'Because.',
-      head: 'feat/panel',
       draft: true,
       base: 'main',
     });
-  });
-
-  it('always names the head branch, because a prompt cannot be answered', async () => {
-    // gh prompts for where to push when the current branch is not fully pushed,
-    // and the runner sets GH_PROMPT_DISABLED=1 — so that prompt is a failure.
-    const client = createClient();
-    const writes = createService(client);
-
-    await writes.createPullRequest(REQUEST, { chatId: 'chat-1', title: 'T' });
-
-    expect(client.calls[1]?.params).toMatchObject({ head: 'feat/panel', draft: false });
   });
 
   it('falls back to the repository template when the caller supplies no body', async () => {
@@ -208,7 +195,6 @@ describe('GitHub write service', () => {
       const writes = createGithubWriteService({
         client,
         cache,
-        currentBranch: () => Promise.resolve('feat/panel'),
         pullRequestTemplate: () => Promise.resolve(''),
         publish: recordPublish(published),
         ...noopRepoRootDeps,
@@ -245,7 +231,6 @@ describe('GitHub write service', () => {
     const writes = createGithubWriteService({
       client,
       cache,
-      currentBranch: () => Promise.resolve('feat/panel'),
       pullRequestTemplate: () => Promise.resolve(''),
       publish: recordPublish(published),
       ...noopRepoRootDeps,
@@ -276,7 +261,6 @@ describe('GitHub write service', () => {
     const writes = createGithubWriteService({
       client,
       cache,
-      currentBranch: () => Promise.resolve('feat/panel'),
       pullRequestTemplate: () => Promise.resolve(''),
       // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.
       publish: async () => undefined,
@@ -405,7 +389,6 @@ describe('GitHub write service', () => {
     const writes = createGithubWriteService({
       client,
       cache: createGithubCache(),
-      currentBranch: () => Promise.resolve('feat/panel'),
       pullRequestTemplate: () => Promise.resolve(''),
       // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.
       publish: async () => undefined,

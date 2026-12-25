@@ -52,7 +52,7 @@ const VALID_PARAMS = {
   'pr.review-threads': { owner: 'mango', name: 'mangostudio', number: 42 },
   'issue.list': { filter: 'open', limit: 20 },
   'search.prs': { limit: 20 },
-  'pr.create': { title: 'Add a panel', body: 'Because.', head: 'feat/panel', draft: false },
+  'pr.create': { title: 'Add a panel', body: 'Because.', draft: false },
   'pr.ready': { number: 42 },
   'pr.checkout': { number: 42 },
 } satisfies Record<GhCommandId, object>;
@@ -164,7 +164,6 @@ describe('gh command registry', () => {
         const argv = buildGhCommandArgv('pr.create', {
           title: hostile,
           body: hostile,
-          head: hostile,
           draft: false,
           base: hostile,
         });
@@ -174,7 +173,6 @@ describe('gh command registry', () => {
         expect(argv).not.toContain(hostile);
         expect(argv).toContain(`--title=${hostile}`);
         expect(argv).toContain(`--body=${hostile}`);
-        expect(argv).toContain(`--head=${hostile}`);
         expect(argv).toContain(`--base=${hostile}`);
       }
     });
@@ -193,19 +191,23 @@ describe('gh command registry', () => {
       const argv = buildGhCommandArgv('pr.create', {
         title: 'Title',
         body: '',
-        head: 'feat/x',
         draft: false,
       });
       expect(argv).toContain('--body=');
-      expect(argv).toContain('--head=feat/x');
       expect(argv).not.toContain('--draft');
+    });
+
+    it('lets gh name the head branch', () => {
+      // gh reads a name given with `--head` as a branch of the repository the pull
+      // request goes to. From a fork that branch is missing, or someone else's.
+      const argv = buildGhCommandArgv('pr.create', { title: 'T', body: 'B', draft: false });
+      expect(argv).toEqual(['pr', 'create', '--title=T', '--body=B']);
     });
 
     it('adds --draft only when the caller asked for a draft', () => {
       const argv = buildGhCommandArgv('pr.create', {
         title: 'Title',
         body: '',
-        head: 'feat/x',
         draft: true,
       });
       expect(argv).toContain('--draft');
@@ -237,9 +239,9 @@ describe('gh command registry', () => {
     });
 
     it('refuses an empty title, which gh would prompt for', () => {
-      expect(() =>
-        buildGhCommandArgv('pr.create', { title: '', body: '', head: 'feat/x', draft: false })
-      ).toThrow(TypeError);
+      expect(() => buildGhCommandArgv('pr.create', { title: '', body: '', draft: false })).toThrow(
+        TypeError
+      );
     });
   });
 

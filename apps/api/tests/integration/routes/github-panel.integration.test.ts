@@ -170,7 +170,6 @@ function createPanelPlugin(
       writes: createGithubWriteService({
         client,
         cache,
-        currentBranch: () => Promise.resolve('feat/panel'),
         pullRequestTemplate: () => Promise.resolve('## Summary'),
         publish: () => Promise.resolve(),
         // `pr checkout` resolves the repository root through the real git
@@ -605,7 +604,6 @@ describe('GitHub panel writes', () => {
     expect(client.calls[1]?.params).toEqual({
       title: 'Add the panel',
       body: 'Because.',
-      head: 'feat/panel',
       draft: true,
     });
   });

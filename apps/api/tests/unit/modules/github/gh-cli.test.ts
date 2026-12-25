@@ -576,7 +576,7 @@ describe('gh command facade', () => {
 
     await cli.run('pr.list', { filter: 'open', limit: 20 }, target);
     await cli.run('pr.checks', { number: 42 }, target);
-    await cli.run('pr.create', { title: 'T', body: '', head: 'feat/x', draft: false }, target);
+    await cli.run('pr.create', { title: 'T', body: '', draft: false }, target);
 
     expect(options).toEqual([
       { mutation: false, acceptedExitCodes: undefined },
