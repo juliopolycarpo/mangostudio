@@ -184,7 +184,6 @@ export const messages: FeatureMessages<'library'> = {
         'These resources have more than one readable version. There is no canonical copy, so the choice is yours.',
       resolved: 'Resolved',
       unresolved: '{count} resources still need a decision.',
-      adopt: 'Use this version',
       keepPerLocation: {
         scanIncomplete:
           'Preview again once every machine is connected and all its copies can be read.',

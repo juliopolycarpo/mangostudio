@@ -28,6 +28,8 @@ import { useEffect, useId, useState } from 'react';
 import { StatusDot, type StatusDotTone } from '@/components/ui/StatusDot';
 import { ToolAvatar } from '@/components/ui/ToolAvatar';
 import { useToolIdentities } from '@/features/environments/identity/use-tool-identities';
+import { settingsMessages } from '@/features/settings/settings-i18n';
+import { toolTitle } from '@/features/settings/tools/lib/tool-text';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { cn } from '@/lib/utils';
@@ -89,6 +91,7 @@ export interface CapabilityPanelProps {
 }
 
 export function CapabilityPanel({ capabilities, labels }: CapabilityPanelProps) {
+  const { t } = useI18n(settingsMessages);
   const builtinTools = capabilities.tools.filter((tool) => tool.source === 'builtin');
   const mcpToolsByServer = new Map<string, CapabilityToolEntry[]>();
   for (const tool of capabilities.tools) {
@@ -118,7 +121,7 @@ export function CapabilityPanel({ capabilities, labels }: CapabilityPanelProps) 
             <CapabilityRow
               key={tool.name}
               labels={labels}
-              title={tool.title}
+              title={toolTitle(tool, t.settings.tools)}
               state={tool.state}
               reasonText={reasonText(labels, tool.reason, {
                 name: tool.environmentName,

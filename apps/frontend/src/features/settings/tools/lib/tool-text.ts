@@ -24,6 +24,18 @@ export function toolText(
 }
 
 /**
+ * Only the name, for lists that show no description, with the same fallback as {@link toolText}.
+ *
+ * @example toolTitle({ name: 'read_file', title: 'Read file' }, t.settings.tools); // 'Ler arquivo'
+ */
+export function toolTitle(
+  { name, title }: Pick<ToolSettingsDescriptor, 'name' | 'title'>,
+  messages: ToolMessages
+): string {
+  return entryFor(messages.builtin, name)?.title ?? title;
+}
+
+/**
  * A parameter's label and description in the reader's language, with the same fallback as
  * {@link toolText}. A text written for this tool wins over the one its parameter name shares.
  *

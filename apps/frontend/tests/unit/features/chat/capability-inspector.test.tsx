@@ -5,7 +5,7 @@
  * derives eligibility on its own.
  */
 
-import { describe, expect, it, mock } from 'bun:test';
+import { afterEach, describe, expect, it, mock } from 'bun:test';
 
 import type { ChatCapabilitiesResponse } from '@mangostudio/shared/capabilities';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
@@ -16,6 +16,7 @@ import { useEffect } from 'react';
 
 import { useUpdateToolSetting } from '../../../../src/features/settings/tools/hooks/use-tool-settings';
 import { toolSettingsKeys } from '../../../../src/features/settings/tools/queries';
+import { LOCALE_STORAGE_KEY } from '../../../../src/lib/locale-dictionaries';
 import { render } from '../../../support/harness/render';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { LinkStub } from '../../../support/mocks/router';
@@ -44,7 +45,7 @@ const RESPONSE: ChatCapabilitiesResponse = {
     },
     {
       name: 'bash',
-      title: 'Bash',
+      title: 'Bash shell',
       source: 'builtin',
       state: 'disabled',
       reason: 'tool-setting-disabled',
@@ -137,6 +138,8 @@ function InspectorWithToolSettingMutation() {
 }
 
 describe('CapabilityInspector', () => {
+  afterEach(() => localStorage.removeItem(LOCALE_STORAGE_KEY));
+
   it('fetches and renders the projection when opened', async () => {
     scenario.respondWithJson('GET', '/api/chats/chat-1/capabilities?model=gpt-test', {
       body: RESPONSE,
@@ -147,7 +150,7 @@ describe('CapabilityInspector', () => {
     await userEvent.click(screen.getByRole('button', { name: /capabilities/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Bash')).toBeInTheDocument();
+      expect(screen.getByText('Bash shell')).toBeInTheDocument();
     });
 
     // The enabled row waits behind the section's fold, one press away.
@@ -162,7 +165,7 @@ describe('CapabilityInspector', () => {
     expect(screen.queryByText('42%')).not.toBeInTheDocument();
 
     // Disabled builtin renders its typed reason as a translated string.
-    expect(screen.getByText('Bash')).toBeInTheDocument();
+    expect(screen.getByText('Bash shell')).toBeInTheDocument();
     expect(screen.getByText('disabled in tool settings')).toBeInTheDocument();
     // The reason is plain words; the agent's settings are offered once, on the
     // section's heading line, beside the section's own settings link.
@@ -180,6 +183,20 @@ describe('CapabilityInspector', () => {
 
     // Shadowed skill copy is explicit rather than silently omitted.
     expect(screen.getByText('shadowed by a higher-precedence source')).toBeInTheDocument();
+  });
+
+  it('names the built-in tools in the language of the reader', async () => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, 'pt-BR');
+    scenario.respondWithJson('GET', '/api/chats/chat-1/capabilities?model=gpt-test', {
+      body: RESPONSE,
+    });
+    render(<CapabilityInspector chatId="chat-1" activeModel="gpt-test" />);
+
+    await userEvent.click(await screen.findByRole('button', { name: /capacidades/i }));
+
+    expect(await screen.findByText('Shell Bash')).toBeInTheDocument();
+    // A tool the dictionary does not have keeps the name the hub sent.
+    expect(screen.getByText('Todo')).toBeInTheDocument();
   });
 
   it("speaks for the hub's own machine instead of printing its API name", async () => {
@@ -297,7 +314,7 @@ describe('CapabilityInspector', () => {
 
     const inspectorButton = screen.getByRole('button', { name: /capabilities/i });
     await userEvent.click(inspectorButton);
-    expect(await screen.findByText('Bash')).toBeInTheDocument();
+    expect(await screen.findByText('Bash shell')).toBeInTheDocument();
     await userEvent.click(inspectorButton);
 
     scenario.respondWithJson('GET', capabilitiesPath, { body: disabledResponse });
@@ -367,13 +384,13 @@ describe('CapabilityInspector', () => {
       await userEvent.click(screen.getAllByRole('button', { name: 'Show 1 enabled' })[0]);
 
       const enabledRow = screen.getByText('Image generation').closest('div.flex');
-      const disabledRow = screen.getByText('Bash').closest('div.flex');
+      const disabledRow = screen.getByText('Bash shell').closest('div.flex');
       // A dot is the signal; an enabled row has the space for one and no dot in it.
       expect(enabledRow?.querySelector('[data-tone]')).toBeNull();
       expect(disabledRow?.querySelector('[data-tone="neutral"]')).not.toBeNull();
 
       const order = screen
-        .getAllByText(/Image generation|Bash|Todo/)
+        .getAllByText(/Image generation|Bash shell|Todo/)
         .map((node) => node.textContent);
       expect(order.at(-1)).toContain('Image generation');
     });
@@ -381,7 +398,7 @@ describe('CapabilityInspector', () => {
     it('lists what needs explaining and folds the enabled rows behind a count', async () => {
       await openWith(RESPONSE);
 
-      expect(screen.getByText('Bash')).toBeInTheDocument();
+      expect(screen.getByText('Bash shell')).toBeInTheDocument();
       expect(screen.getByText('Todo')).toBeInTheDocument();
       expect(screen.queryByText('Image generation')).not.toBeInTheDocument();
 

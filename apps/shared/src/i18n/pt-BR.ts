@@ -2837,7 +2837,6 @@ export const messages = {
         'Estes recursos têm mais de uma versão legível. Não existe cópia canônica, então a escolha é sua.',
       resolved: 'Resolvido',
       unresolved: '{count} recursos ainda precisam de uma decisão.',
-      adopt: 'Usar esta versão',
       keepPerLocation: {
         scanIncomplete:
           'Gere a prévia novamente quando todas as máquinas estiverem conectadas e for possível ler todas as suas cópias.',
