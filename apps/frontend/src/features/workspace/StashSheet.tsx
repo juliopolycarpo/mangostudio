@@ -61,6 +61,13 @@ export function StashSheet({
       setIncludeUntracked(false);
       toast(labels.saveSuccess, 'success');
     } catch (error) {
+      if (error instanceof ApiError && error.code === ERROR_CODES.NOTHING_TO_STASH) {
+        const nothingSaved = includeUntracked
+          ? labels.nothingSaved
+          : formatMessage(labels.nothingSavedTracked, { option: labels.includeUntracked });
+        toast(nothingSaved, 'error');
+        return;
+      }
       toast(resolveApiErrorMessage(error, labels.actionError), 'error');
     }
   };

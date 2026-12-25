@@ -1999,6 +1999,9 @@ export const messages = {
       dropConfirm: 'Descartar stash',
       dropCancel: 'Manter stash',
       saveSuccess: 'Trabalho salvo em um stash.',
+      nothingSaved: 'Nada foi salvo no stash: não há alterações.',
+      nothingSavedTracked:
+        'Nada foi salvo no stash: os arquivos rastreados não têm alterações. Para salvar arquivos novos, ative "{option}".',
       popSuccess: 'Stash restaurado e removido.',
       applySuccess: 'Stash aplicado. A entrada continua salva.',
       dropSuccess: 'Stash descartado.',

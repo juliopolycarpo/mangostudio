@@ -134,10 +134,17 @@ export function BranchControl({
   const stashAndSwitch = async () => {
     if (!blockedSwitch) return;
     try {
-      await stashMutation.mutateAsync({
-        message: formatMessage(labels.stashMessage, { branch: blockedSwitch.name }),
-        includeUntracked: true,
-      });
+      try {
+        await stashMutation.mutateAsync({
+          message: formatMessage(labels.stashMessage, { branch: blockedSwitch.name }),
+          includeUntracked: true,
+        });
+      } catch (error) {
+        // Whatever blocked the switch is gone, so there is nothing left to save first.
+        if (!(error instanceof ApiError && error.code === ERROR_CODES.NOTHING_TO_STASH)) {
+          throw error;
+        }
+      }
       if (blockedSwitch.remoteRef) {
         await checkoutRemoteMutation.mutateAsync(blockedSwitch.remoteRef);
       } else {

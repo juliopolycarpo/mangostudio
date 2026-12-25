@@ -45,6 +45,8 @@ export const ERROR_CODES = {
   /** An amend names a commit that is no longer the latest one. */
   HEAD_CHANGED: 'HEAD_CHANGED',
   SIGNING_FAILED: 'SIGNING_FAILED',
+  /** `git stash push` found no changes it may save, so no entry was made. */
+  NOTHING_TO_STASH: 'NOTHING_TO_STASH',
   STASH_CONFLICT: 'STASH_CONFLICT',
   /** The stash a request names is gone from the list, or the list has it more than once. */
   STASH_CHANGED: 'STASH_CHANGED',

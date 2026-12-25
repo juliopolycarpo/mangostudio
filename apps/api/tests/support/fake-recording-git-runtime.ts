@@ -20,8 +20,8 @@ export interface FakeRecordingGitRuntime {
 
 /**
  * Installs a runtime whose `git.exec` records each call and succeeds. `answers`
- * maps a subcommand (`args[0]`, after the config overrides) to its stdout; any
- * other subcommand prints nothing.
+ * maps a subcommand (`args[0]`, after the config overrides) to its stdout, or to
+ * a function of the arguments that returns it; any other subcommand prints nothing.
  *
  * @example
  * const runtime = installFakeRecordingGitRuntime({ 'rev-parse': '/repo\n' });
@@ -29,7 +29,7 @@ export interface FakeRecordingGitRuntime {
  * runtime.restore();
  */
 export function installFakeRecordingGitRuntime(
-  answers: Readonly<Record<string, string>>
+  answers: Readonly<Record<string, string | ((args: readonly string[]) => string)>>
 ): FakeRecordingGitRuntime {
   const calls: RecordedGitCall[] = [];
   const client = {
@@ -43,7 +43,9 @@ export function installFakeRecordingGitRuntime(
         // `runGit` prepends `-c log.showSignature=false`.
         const args = params.args.slice(2);
         calls.push({ args, timeoutMs: params.timeoutMs, signal: options?.signal });
-        return Promise.resolve({ stdout: answers[args[0]] ?? '', stderr: '', exitCode: 0 });
+        const answer = answers[args[0]] ?? '';
+        const stdout = typeof answer === 'string' ? answer : answer(args);
+        return Promise.resolve({ stdout, stderr: '', exitCode: 0 });
       },
     },
   } as unknown as RuntimeClient;

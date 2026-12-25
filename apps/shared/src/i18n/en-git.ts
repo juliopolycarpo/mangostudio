@@ -207,6 +207,9 @@ export const messages: FeatureMessages<'git'> = {
       dropConfirm: 'Drop stash',
       dropCancel: 'Keep stash',
       saveSuccess: 'Work saved to a stash.',
+      nothingSaved: 'Nothing was stashed: there are no changes.',
+      nothingSavedTracked:
+        'Nothing was stashed: tracked files have no changes. To stash new files, turn on "{option}".',
       popSuccess: 'Stash restored and removed.',
       applySuccess: 'Stash applied. The entry is still saved.',
       dropSuccess: 'Stash dropped.',

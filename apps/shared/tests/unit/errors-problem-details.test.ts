@@ -77,6 +77,7 @@ const PUBLISHED: [ErrorCode, string, string][] = [
   ],
   ['HEAD_CHANGED', 'https://mangostudio.dev/problems/head-changed', 'Latest commit changed'],
   ['SIGNING_FAILED', 'https://mangostudio.dev/problems/signing-failed', 'Commit signing failed'],
+  ['NOTHING_TO_STASH', 'https://mangostudio.dev/problems/nothing-to-stash', 'Nothing to stash'],
   ['STASH_CONFLICT', 'https://mangostudio.dev/problems/stash-conflict', 'Stash conflict'],
   ['STASH_CHANGED', 'https://mangostudio.dev/problems/stash-changed', 'Stash list changed'],
   ['CHECKOUT_BLOCKED', 'https://mangostudio.dev/problems/checkout-blocked', 'Checkout blocked'],

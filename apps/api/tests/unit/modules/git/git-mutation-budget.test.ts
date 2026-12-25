@@ -84,8 +84,11 @@ const TREE_WRITES: ReadonlyArray<
 
 describe('Git commands that rewrite a working tree', () => {
   it.each(TREE_WRITES)('gives `git %s` 60 s and no request signal', async (command, write) => {
+    let stashReads = 0;
     runtime = installFakeRecordingGitRuntime({
-      'rev-parse': '/repo\n',
+      // The top of the stash moves between two reads, as after a real push.
+      'rev-parse': (args) =>
+        args.includes('refs/stash') ? `${String(++stashReads).repeat(40)}\n` : '/repo\n',
       worktree: WORKTREES,
       stash: `${STASH}\0stash@{0}\0On main: work\n`,
     });
