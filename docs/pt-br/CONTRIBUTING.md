@@ -147,7 +147,7 @@ Esta é uma configuração local única. O template está em `.gitmessage` na ra
 bun run --filter @mangostudio/api migrate
 ```
 
-Se sua mudança exigir uma migração de schema, adicione o arquivo de migração em `apps/api/src/db/migrations/` e execute o comando acima localmente para verificar que ele é aplicado corretamente.
+Se sua mudança exigir uma migração de schema, adicione o arquivo de migração em `apps/api/src/db/migrations/`, importe e liste-o no `index.ts` dessa pasta e execute o comando acima localmente para verificar que ele é aplicado corretamente.
 
 ## Segurança
 

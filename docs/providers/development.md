@@ -5,7 +5,7 @@
 1. Register the provider type in `apps/shared/src/types/provider.ts`
 2. Add the provider class implementing `AIProvider` in
    `apps/api/src/services/providers/`
-3. Register the provider in `apps/api/src/services/providers/core/provider-registry.ts`
+3. Register the provider in `apps/api/src/services/providers/register-providers.ts`
 4. Implement `generateAgentTurnStream` for agentic (tool-calling) flows
 5. Add capability flags to `ModelInfo` (especially `statefulContinuation`)
 6. Add continuation strategy to `CONTINUATION_STRATEGIES` in

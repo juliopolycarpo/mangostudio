@@ -260,7 +260,6 @@ mangostudio/
 │   │       └── routes/             # TanStack Router pages
 │   └── shared/
 │       └── src/
-│           ├── contracts/          # Contract barrel export
 │           ├── <module>/           # Per-module contracts + schemas (auth, chat, connectors…)
 │           ├── streaming/          # SSE event types + schemas
 │           ├── types/              # Domain types (provider, agent-events, gallery)
