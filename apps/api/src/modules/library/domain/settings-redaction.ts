@@ -107,7 +107,8 @@ function renderScalarValue(value: unknown): string {
 function isCredentialField(name: string, value: string): boolean {
   const normalizedName = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2');
   return (
-    looksCredentialShaped(normalizedName, value) || /(?:^|[_-])key(?:$|[_-])/i.test(normalizedName)
+    looksCredentialShaped(normalizedName, value) ||
+    /(?:^|[_-])keys?(?:$|[_-])|^tokens$/i.test(normalizedName)
   );
 }
 

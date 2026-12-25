@@ -170,6 +170,25 @@ updated_at = 1979-05-27T07:32:00Z
     );
   });
 
+  it('redacts the tables that hold several keys, as the hub writes them to config.toml', () => {
+    const document = {
+      auth: { secret: 'auth-secret' },
+      openai_api_keys: { main: 'sk-1' },
+      gemini: { apiKeys: ['sk-2', 'sk-3'] },
+      keys: { work: 'sk-4' },
+      tokens: { access: 'tok-5' },
+      private_keys: ['pem-6'],
+      max_tokens: 4096,
+    };
+
+    const fields = redactSettingsDocument(document, { homeDir: '/home/ada' });
+
+    expect(JSON.stringify(fields)).not.toMatch(/auth-secret|sk-\d|tok-5|pem-6/);
+    expect(fields.filter((field) => field.presentation === 'value')).toEqual([
+      { path: 'max_tokens', presentation: 'value', value: '4096' },
+    ]);
+  });
+
   it('redacts every leaf below a credential-shaped key, not just scalar leaves', () => {
     expect(
       redactSettingsDocument(

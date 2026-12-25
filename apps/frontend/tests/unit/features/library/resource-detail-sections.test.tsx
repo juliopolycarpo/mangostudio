@@ -89,6 +89,41 @@ describe('ResourceDetail', () => {
       scenario.restore();
     }
   });
+
+  it.each([
+    { kind: 'skill', divergence: 'divergent', offered: true },
+    { kind: 'setting', divergence: 'not-comparable', offered: false },
+  ] as const)('offers to compare two versions of a $kind: $offered', async (row) => {
+    const key = `${row.kind}:gh`;
+    const answer = {
+      body: resource({
+        key,
+        ref: { kind: row.kind, slug: 'gh' },
+        divergence: row.divergence,
+        instances: [
+          instance({ locationId: 'agents-skills', contentHash: 'a3f9c1' }),
+          instance({ locationId: 'claude-skills', contentHash: 'c3d457' }),
+        ],
+      }),
+    };
+    const scenario = createFetchScenario()
+      .respondWithJson('GET', '/api/environments', { body: [] })
+      .respondWithJson('GET', '/api/library/locations', { body: [] })
+      .respondWithJson('GET', '/api/library/targets', { body: [] })
+      .respondWithJson('GET', `/api/library/resources/${key}`, answer)
+      .respondWithJson('GET', `/api/library/resources/${encodeURIComponent(key)}`, answer)
+      .install();
+    try {
+      await renderWithRouter(<ResourceDetail resourceKey={key} />);
+      await screen.findByText(en.library.detail.contentHeading);
+      const compare = screen.queryByRole('button', { name: /a3f9c1/ });
+      expect(compare !== null, `expected the compare button of a ${row.kind}: ${row.offered}`).toBe(
+        row.offered
+      );
+    } finally {
+      scenario.restore();
+    }
+  });
 });
 
 describe('CoverageList', () => {
