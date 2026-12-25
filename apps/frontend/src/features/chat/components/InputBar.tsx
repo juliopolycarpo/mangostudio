@@ -99,7 +99,7 @@ interface Props extends Partial<ForwardedChipRowProps> {
    * May resolve to false: nothing was sent, and the text is already back in the
    * draft. The composer then puts back the files that went with it.
    */
-  onSubmit: (prompt: string, attachmentIds?: string[]) => void | Promise<boolean>;
+  onSubmit: (prompt: string, attachments?: ChatAttachment[]) => void | Promise<boolean>;
   chatId?: string | null;
   disabled?: boolean;
   submitDisabled?: boolean;
@@ -467,9 +467,11 @@ export function InputBar({
       runBuiltInCommand(builtIn);
       return;
     }
-    const attachmentIds = pendingAttachments.map((attachment) => attachment.id);
     history.record(prompt);
-    const outcome = onSubmit(prompt, attachmentIds.length > 0 ? attachmentIds : undefined);
+    const outcome = onSubmit(
+      prompt,
+      pendingAttachments.length > 0 ? pendingAttachments : undefined
+    );
     setPrompt('');
     discardPendingAttachments();
     void outcome?.then((sent) => {

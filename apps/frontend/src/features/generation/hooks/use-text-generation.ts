@@ -2,7 +2,7 @@
 
 import { isAgentId } from '@mangostudio/shared/agents';
 import type { ChatTitleSettings } from '@mangostudio/shared/app-settings';
-import type { Message } from '@mangostudio/shared/chat';
+import type { ChatAttachment, Message } from '@mangostudio/shared/chat';
 import {
   type ContextCompactionResponse,
   type ContextSettings,
@@ -163,7 +163,7 @@ function returnToComposer(chatId: string | null, prompt: string): void {
 interface RunTurnOptions {
   readonly prompt: string;
   readonly toolIntent?: ToolIntent;
-  readonly attachmentIds?: string[];
+  readonly attachments?: ChatAttachment[];
   readonly recovery?: RecoveryRequest;
   readonly review?: ExternalReviewTarget;
 }
@@ -360,7 +360,7 @@ export function useTextGeneration({
     async ({
       prompt,
       toolIntent,
-      attachmentIds,
+      attachments,
       recovery,
       review,
     }: RunTurnOptions): Promise<boolean> => {
@@ -448,6 +448,7 @@ export function useTextGeneration({
         text: prompt,
         timestamp: Date.now(),
         interactionMode: 'agent',
+        ...(attachments?.length ? { attachments } : {}),
         agentId: agentSelection.agentId,
         agentName: agentSelection.agentName,
       };
@@ -646,7 +647,7 @@ export function useTextGeneration({
                 {
                   chatId: activeChatId,
                   prompt,
-                  attachmentIds,
+                  attachmentIds: attachments?.map((attachment) => attachment.id),
                   model,
                   promptSettings,
                   thinkingEnabled,
@@ -829,10 +830,10 @@ export function useTextGeneration({
     async (
       prompt: string,
       toolIntent?: ToolIntent,
-      attachmentIds?: string[],
+      attachments?: ChatAttachment[],
       recovery?: RecoveryRequest
     ) => {
-      return await runTurn({ prompt, toolIntent, attachmentIds, recovery });
+      return await runTurn({ prompt, toolIntent, attachments, recovery });
     },
     [runTurn]
   );

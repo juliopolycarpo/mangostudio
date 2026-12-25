@@ -112,7 +112,9 @@ describe('composer: a file that is still on its way', () => {
     expect(send).toBeEnabled();
     expect(box).not.toHaveAccessibleDescription();
     await user.type(box, '{Enter}');
-    expect(onSubmit).toHaveBeenCalledWith('what is wrong here?', ['att-1']);
+    expect(onSubmit).toHaveBeenCalledWith('what is wrong here?', [
+      expect.objectContaining({ id: 'att-1' }),
+    ]);
   });
 
   it('lets the message go without a file whose upload failed', async () => {
@@ -158,7 +160,9 @@ describe('composer: a file that is still on its way', () => {
 
     await read.answer(0, { attachments: [{ ...SCREENSHOT, id: 'att-readme' }] });
     await user.type(box, '{Enter}');
-    expect(onSubmit).toHaveBeenCalledWith('read this', ['att-readme']);
+    expect(onSubmit).toHaveBeenCalledWith('read this', [
+      expect.objectContaining({ id: 'att-readme' }),
+    ]);
   });
 });
 
@@ -190,7 +194,7 @@ describe('composer: files the hub would refuse', () => {
     await upload.answer(0, { attachment: SCREENSHOT });
     expect(screen.getByText(refusal)).toBeInTheDocument();
     await user.type(screen.getByRole('textbox'), 'read it{Enter}');
-    expect(onSubmit).toHaveBeenCalledWith('read it', ['att-1']);
+    expect(onSubmit).toHaveBeenCalledWith('read it', [expect.objectContaining({ id: 'att-1' })]);
   });
 
   it('keeps the refusal when an upload chosen with it fails', async () => {
@@ -229,7 +233,9 @@ describe('composer: the attach button', () => {
 
     await upload.answer(0, { attachment: SCREENSHOT });
     await user.type(screen.getByRole('textbox'), 'look at this{Enter}');
-    expect(onSubmit).toHaveBeenCalledWith('look at this', ['att-1']);
+    expect(onSubmit).toHaveBeenCalledWith('look at this', [
+      expect.objectContaining({ id: 'att-1' }),
+    ]);
   });
 
   it('offers the types the hub stores, and still opens while a reply runs', () => {
