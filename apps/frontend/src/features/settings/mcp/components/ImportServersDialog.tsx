@@ -172,6 +172,7 @@ export function ImportServersDialog({ onClose }: ImportServersDialogProps) {
 
   return (
     <Dialog
+      step={step.kind}
       title={s.import.title}
       description={s.portability.importDescription}
       closeDisabled={busy}

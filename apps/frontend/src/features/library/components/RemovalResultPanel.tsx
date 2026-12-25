@@ -1,7 +1,8 @@
 /**
  * What the removal did, and the way back out of it.
  *
- * Undo is the most prominent control on the panel because the realization
+ * Undo and what it did come before the lists, which can be longer than the dialog.
+ * It is the most prominent control on the panel because the realization
  * usually arrives a minute later — and for a last-copy removal the backup is
  * the only remaining copy, so the panel says which rows those were.
  */
@@ -11,6 +12,7 @@ import type { RemovalApply } from '@mangostudio/shared/library';
 import { Callout } from '@/components/ui/Callout';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 
 import { resourceKeyLabel } from '../format';
 import { backupTargetKey, type BackupUndoController } from '../hooks/use-backup-undo';
@@ -51,6 +53,31 @@ export function RemovalResultPanel({
       {rolledBack && (
         <Callout tone="info" title={l.removal.resultRolledBack} data-testid="rolled-back" />
       )}
+      {result.removed.length > 0 && (
+        <p className="text-fg text-sm">
+          {formatMessage(l.removal.removedCount, { count: String(result.removed.length) })}
+        </p>
+      )}
+      {result.removed.length === 0 && result.failed.length === 0 && (
+        <p className="text-fg-muted text-sm">{l.removal.resultNone}</p>
+      )}
+
+      {/*
+        One set per machine, so one restore per machine. A removal's backup is
+        the only remaining copy of what it deleted, and a single button that
+        restored some machines and not others would be the worst thing this
+        panel could offer.
+      */}
+      {result.backups.map((handle) => (
+        <BackupHandle
+          key={backupTargetKey(handle)}
+          handle={handle}
+          backupUndo={backupUndo}
+          environmentName={environmentName}
+          undoLabel={l.removal.restore}
+          testIdPrefix="removal-"
+        />
+      ))}
 
       {result.removed.length > 0 && (
         <ResultSection heading={l.removal.resultRemovedHeading}>
@@ -107,27 +134,6 @@ export function RemovalResultPanel({
           ))}
         </ResultSection>
       )}
-
-      {result.removed.length === 0 && result.failed.length === 0 && (
-        <p className="text-fg-muted text-sm">{l.removal.resultNone}</p>
-      )}
-
-      {/*
-        One set per machine, so one restore per machine. A removal's backup is
-        the only remaining copy of what it deleted, and a single button that
-        restored some machines and not others would be the worst thing this
-        panel could offer.
-      */}
-      {result.backups.map((handle) => (
-        <BackupHandle
-          key={backupTargetKey(handle)}
-          handle={handle}
-          backupUndo={backupUndo}
-          environmentName={environmentName}
-          undoLabel={l.removal.restore}
-          testIdPrefix="removal-"
-        />
-      ))}
     </div>
   );
 }

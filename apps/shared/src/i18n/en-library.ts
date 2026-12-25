@@ -350,6 +350,7 @@ export const messages: FeatureMessages<'library'> = {
       staleStaged:
         'An interrupted removal left a temporary copy behind. Nothing was deleted; inspect these paths and remove them yourself.',
       applyError: 'The removal failed.',
+      removedCount: 'Copies removed: {count}',
       resultRemovedHeading: 'Removed',
       resultLastCopy: 'This was the last copy.',
       resultPartial:
@@ -363,6 +364,7 @@ export const messages: FeatureMessages<'library'> = {
       restore: 'Put these copies back',
     },
     result: {
+      writtenCount: 'Copies written: {count}',
       appliedHeading: 'Written',
       skippedHeading: 'Skipped',
       failedHeading: 'Failed',

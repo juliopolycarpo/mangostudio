@@ -81,6 +81,11 @@ type DialogProps = DialogName & {
    * a write is in flight, or a progress view has no way back yet.
    */
   readonly closeDisabled?: boolean;
+  /**
+   * Names the step that the body shows, in a dialog that walks through several.
+   * Each step then starts at its top, not where the one before was scrolled to.
+   */
+  readonly step?: string | number;
   /** On the backdrop, which is what the overlay tests query. */
   readonly testId?: string;
   /** The body. It scrolls when the dialog outgrows the viewport. */
@@ -127,6 +132,7 @@ export function Dialog({
   onSubmit,
   onClose,
   closeDisabled = false,
+  step,
   testId,
   children,
 }: DialogProps) {
@@ -191,6 +197,7 @@ export function Dialog({
           <div className="flex min-h-0 flex-1 flex-col">{children}</div>
         ) : (
           <div
+            key={step}
             className={cn(
               'app-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-6',
               hasTitle || toolbar ? 'pt-4' : 'pt-6',

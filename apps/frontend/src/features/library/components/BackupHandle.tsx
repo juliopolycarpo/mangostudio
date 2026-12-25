@@ -57,7 +57,7 @@ export function BackupHandle({
 
   return (
     <div
-      className="space-y-3 rounded-md border border-stroke bg-surface p-4"
+      className="rounded-md border border-stroke bg-surface p-4"
       data-testid={`${testIdPrefix}backup-handle`}
       data-environment-id={handle.environmentId}
     >
@@ -65,20 +65,11 @@ export function BackupHandle({
         {environmentName(handle.environmentId)} ·{' '}
         {formatMessage(l.backupId, { id: handle.backupId })}
       </p>
-      {state?.status === 'done' ? (
-        <div className="space-y-2" data-testid={`${testIdPrefix}undo-result`}>
-          <p className="text-fg text-sm">
-            {formatMessage(l.undone, {
-              restored: String(state.result.restored.length),
-              removed: String(state.result.removed.length),
-            })}
-          </p>
-          <UndoSkipped skipped={state.result.skipped} />
-        </div>
-      ) : (
+      {state?.status !== 'done' && (
         <Button
           size="sm"
           variant="secondary"
+          className="mt-3"
           onClick={() => backupUndo.undo(handle)}
           loading={isUndoing}
           data-testid={`${testIdPrefix}undo-button`}
@@ -87,7 +78,28 @@ export function BackupHandle({
           {isUndoing ? l.undoing : undoLabel}
         </Button>
       )}
-      {state?.status === 'failed' && <InlineNote tone="danger">{l.undoError}</InlineNote>}
+      {/* Always drawn, so that a screen reader follows it from before the answer arrives. */}
+      <div
+        // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
+        role="status"
+      >
+        {state?.status === 'done' && (
+          <div className="mt-3 space-y-2" data-testid={`${testIdPrefix}undo-result`}>
+            <p className="text-fg text-sm">
+              {formatMessage(l.undone, {
+                restored: String(state.result.restored.length),
+                removed: String(state.result.removed.length),
+              })}
+            </p>
+            <UndoSkipped skipped={state.result.skipped} />
+          </div>
+        )}
+        {state?.status === 'failed' && (
+          <InlineNote tone="danger" className="mt-3">
+            {l.undoError}
+          </InlineNote>
+        )}
+      </div>
     </div>
   );
 }

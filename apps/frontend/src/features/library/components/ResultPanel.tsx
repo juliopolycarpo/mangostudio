@@ -1,7 +1,8 @@
 /**
  * What the apply did, and the way back out of it.
  *
- * Undo is prominent because the realization usually arrives a minute later, not
+ * Undo and what it did come before the lists, which can be longer than the dialog.
+ * It is prominent because the realization usually arrives a minute later, not
  * immediately — and `partial: true` is called out loudly, since that is the one
  * case where a failure left writes on disk that compensation could not remove.
  *
@@ -36,6 +37,9 @@ export function ResultPanel({ result, backupUndo, environmentName }: ResultPanel
   if (!result) return null;
 
   const rolledBack = result.failed.length > 0 && !result.partial;
+  // A place the user left unticked is not news, and a wizard over several resources and
+  // machines has far more of those than of anything else.
+  const skipped = result.skipped.filter(({ reason }) => reason !== 'user-skipped');
 
   return (
     <div className="space-y-4" data-testid="result-panel" data-partial={result.partial}>
@@ -43,6 +47,24 @@ export function ResultPanel({ result, backupUndo, environmentName }: ResultPanel
         <Callout tone="danger" title={l.result.partial} data-testid="partial-warning" />
       )}
       {rolledBack && <Callout tone="info" title={l.result.rolledBack} data-testid="rolled-back" />}
+      {result.applied.length > 0 && (
+        <p className="text-fg text-sm">
+          {formatMessage(l.result.writtenCount, { count: String(result.applied.length) })}
+        </p>
+      )}
+      {result.applied.length === 0 && result.failed.length === 0 && (
+        <p className="text-fg-muted text-sm">{l.result.none}</p>
+      )}
+
+      {result.backups.map((handle) => (
+        <BackupHandle
+          key={backupTargetKey(handle)}
+          handle={handle}
+          backupUndo={backupUndo}
+          environmentName={environmentName}
+          undoLabel={l.result.undo}
+        />
+      ))}
 
       {result.applied.length > 0 && (
         <ResultSection heading={l.result.appliedHeading}>
@@ -107,37 +129,23 @@ export function ResultPanel({ result, backupUndo, environmentName }: ResultPanel
         </ResultSection>
       )}
 
-      {result.skipped.length > 0 && (
+      {skipped.length > 0 && (
         <ResultSection heading={l.result.skippedHeading}>
-          {result.skipped.map((skipped) => (
+          {skipped.map((entry) => (
             <li
-              key={`${skipped.environmentId}:${skipped.resourceKey}:${skipped.locationId ?? ''}`}
+              key={`${entry.environmentId}:${entry.resourceKey}:${entry.locationId ?? ''}`}
               className="text-fg-muted text-sm"
               data-testid="skipped-row"
             >
-              {resourceKeyLabel(skipped.resourceKey, l.kinds)} —{' '}
+              {resourceKeyLabel(entry.resourceKey, l.kinds)} —{' '}
               {/* No location means a divergence kept everywhere: the row is about the
                   resource, and its machine is only a placeholder. */}
-              {skipped.locationId !== undefined && `${environmentName(skipped.environmentId)} — `}
-              {l.skipReason[skipped.reason]}
+              {entry.locationId !== undefined && `${environmentName(entry.environmentId)} — `}
+              {l.skipReason[entry.reason]}
             </li>
           ))}
         </ResultSection>
       )}
-
-      {result.applied.length === 0 && result.failed.length === 0 && (
-        <p className="text-fg-muted text-sm">{l.result.none}</p>
-      )}
-
-      {result.backups.map((handle) => (
-        <BackupHandle
-          key={backupTargetKey(handle)}
-          handle={handle}
-          backupUndo={backupUndo}
-          environmentName={environmentName}
-          undoLabel={l.result.undo}
-        />
-      ))}
     </div>
   );
 }

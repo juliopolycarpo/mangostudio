@@ -14,7 +14,7 @@ import type { PropagationUndo, RemovalApply } from '@mangostudio/shared/library'
 
 import { RemovalResultPanel } from '../../../../src/features/library/components/RemovalResultPanel';
 import { render, screen } from '../../../support/harness/render';
-import { backupUndoIn } from './fixtures';
+import { backupUndoIn, byPosition } from './fixtures';
 
 function panelOf(result: RemovalApply, backupUndo = backupUndoIn()) {
   return render(
@@ -77,6 +77,32 @@ describe('RemovalResultPanel', () => {
     // The user unchecked this one. Repeating it back as an outcome would bury
     // the two rows that are actually news.
     expect(screen.queryByText(en.library.removalKeptReason['user-kept'])).not.toBeInTheDocument();
+  });
+
+  it('puts what happened and the way back before the lists', () => {
+    panelOf({
+      partial: false,
+      backups: [{ environmentId: 'local', backupId: 'backup-a' }],
+      removed: [
+        {
+          resourceKey: 'skill:gh',
+          environmentId: 'local',
+          locationId: 'claude-skills',
+          path: '/home/user/.claude/skills/gh',
+          contentHash: 'a3f9c1',
+          lastCopy: false,
+        },
+      ],
+      kept: [],
+      failed: [],
+    });
+
+    const order = [
+      screen.getByText(en.library.removal.removedCount.replace('{count}', '1')),
+      screen.getByTestId('removal-undo-button'),
+      screen.getByTestId('removed-row'),
+    ];
+    expect([...order].sort(byPosition)).toEqual(order);
   });
 
   it('says nothing was removed rather than nothing was written', () => {

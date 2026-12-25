@@ -9,12 +9,16 @@
 import { describe, expect, it, jest } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
-import type { PropagationApply, PropagationUndo } from '@mangostudio/shared/library';
+import type {
+  LibraryLocationId,
+  PropagationApply,
+  PropagationUndo,
+} from '@mangostudio/shared/library';
 import userEvent from '@testing-library/user-event';
 
 import { ResultPanel } from '../../../../src/features/library/components/ResultPanel';
 import { render, screen } from '../../../support/harness/render';
-import { backupUndoIn } from './fixtures';
+import { backupUndoIn, byPosition } from './fixtures';
 
 const applied: PropagationApply = {
   backupId: 'backup-2026-07-27',
@@ -160,6 +164,56 @@ describe('ResultPanel', () => {
     expect(screen.getByTestId('skipped-row')).toHaveTextContent(
       en.library.skipReason['already-in-sync']
     );
+  });
+
+  it('puts what happened and Undo before the lists', () => {
+    render(
+      <ResultPanel
+        environmentName={(id: string) => id}
+        result={applied}
+        backupUndo={backupUndoIn()}
+      />
+    );
+
+    const summary = screen.getByText(en.library.result.writtenCount.replace('{count}', '1'));
+    const order = [
+      summary,
+      screen.getByTestId('undo-button'),
+      screen.getByTestId('applied-row'),
+      screen.getByTestId('skipped-row'),
+    ];
+    expect([...order].sort(byPosition)).toEqual(order);
+  });
+
+  it('leaves out the places nobody selected', () => {
+    const notSelected = (locationId: LibraryLocationId) => ({
+      resourceKey: 'skill:alpha',
+      environmentId: 'local',
+      locationId,
+      reason: 'user-skipped' as const,
+    });
+    const { rerender } = render(
+      <ResultPanel
+        environmentName={(id: string) => id}
+        result={{ ...applied, skipped: [notSelected('codex-skills'), ...applied.skipped] }}
+        backupUndo={backupUndoIn()}
+      />
+    );
+    expect(screen.getAllByTestId('skipped-row').map((row) => row.textContent)).toEqual([
+      expect.stringContaining('tdd'),
+    ]);
+
+    rerender(
+      <ResultPanel
+        environmentName={(id: string) => id}
+        result={{
+          ...applied,
+          skipped: [notSelected('codex-skills'), notSelected('agents-skills')],
+        }}
+        backupUndo={backupUndoIn()}
+      />
+    );
+    expect(screen.queryByText(en.library.result.skippedHeading)).not.toBeInTheDocument();
   });
 
   it('names the machine of each skipped copy', () => {
