@@ -121,7 +121,30 @@ describe('RuntimePairingPanel', () => {
     const commands = await within(await panel()).findAllByText(/mangostudio-runtime connect/);
     // A placeholder, not a guess: the request's own Host header is spoofable.
     for (const command of commands) {
-      expect(command.textContent).toContain(labels.endpointPlaceholder);
+      // With the scheme already there, since runtimes of older releases refuse `http://`.
+      expect(command.textContent).toContain(`--hub ws://${labels.endpointPlaceholder}/api/runtime`);
+    }
+  });
+
+  it('offers no Connect or Disconnect, which a runtime that dials in would undo', async () => {
+    scenario
+      .respondWithJson('GET', '/api/environments', {
+        body: [{ ...PAIRED, status: { state: 'connected' } }],
+      })
+      .respondWithJson('GET', '/api/environments/workshop/pairing', {
+        body: {
+          endpoint: ENDPOINT,
+          token: { environmentId: 'workshop', createdAt: 1, lastSeenAt: null },
+        },
+      });
+    render(<EnvironmentEntitiesOverview />);
+
+    const card = await screen.findByTestId('environment-entity-card');
+    // Revoking the token is the control that does end the connection.
+    expect(await within(card).findByRole('button', { name: labels.revoke })).toBeEnabled();
+    const { connect, disconnect } = en.environments.entities;
+    for (const name of [connect, disconnect]) {
+      expect(within(card).queryByRole('button', { name }), `button "${name}"`).toBeNull();
     }
   });
 

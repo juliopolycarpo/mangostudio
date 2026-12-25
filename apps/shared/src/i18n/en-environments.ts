@@ -444,7 +444,7 @@ export const messages: FeatureMessages<'environments'> = {
         unconfirmed:
           "Environment removed. The hub could not check whether it had a saved token. If it did, delete these entries from the hub's keychain or secrets.json: {entries}",
       },
-      noManifest: 'Connect to inspect runtime capabilities.',
+      noManifest: 'Capabilities appear here while the runtime is connected.',
       git: 'Git {version}',
       gitUnavailable: 'Git unavailable',
       shells: 'Shells: {shells}',
@@ -529,7 +529,8 @@ export const messages: FeatureMessages<'environments'> = {
         description: 'The runtime on that machine dials MangoStudio with this credential.',
         endpointUnset:
           'MangoStudio does not know its own public address. Set `publicUrl` under `[server]` in config.toml (or PUBLIC_URL) so the command below points somewhere reachable.',
-        endpointPlaceholder: '<your MangoStudio URL>/api/runtime',
+        // Stands between `ws://` and `/api/runtime` in the printed command.
+        endpointPlaceholder: '<MangoStudio host:port>',
         noToken: 'No pairing token yet.',
         neverSeen: 'Issued. No runtime has used it yet.',
         lastSeen: 'Last used {when}.',
@@ -560,11 +561,15 @@ export const messages: FeatureMessages<'environments'> = {
         serviceHint:
           'Once serve has stored a listen address and token, upgrade this runtime from its card, then install the user service so it survives reboot.',
         tokenLabel: 'Serve token',
-        tokenHint: 'Write-only. Paste the token printed by serve, or rotate it here.',
+        tokenHint:
+          'Write-only. Paste the token printed by serve. Saving it here does not change the token on that machine.',
         tokenSet: 'A token is stored in the secret store.',
         tokenMissing: 'No token stored yet. Paste one to connect.',
         tokenSave: 'Save token',
-        tokenRotate: 'Rotate token',
+        tokenReplace: 'Replace saved token',
+        tokenRefused:
+          'The runtime refused the saved token. Paste the token that machine uses, save it, then connect again.',
+        schemeMissing: 'Start the address with http:// or https://.',
         plaintextWarning:
           'This URL is plaintext HTTP to a public host. Prefer https:// or a private/LAN address.',
         saveFailed: 'The Direct URL settings could not be saved.',

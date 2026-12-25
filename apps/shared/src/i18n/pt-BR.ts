@@ -3661,7 +3661,7 @@ export const messages = {
         unconfirmed:
           'Ambiente removido. O hub não conseguiu verificar se havia um token salvo. Se havia, apague estas entradas do chaveiro ou do secrets.json do hub: {entries}',
       },
-      noManifest: 'Conecte para inspecionar as capacidades do runtime.',
+      noManifest: 'As capacidades aparecem aqui quando o runtime está conectado.',
       git: 'Git {version}',
       gitUnavailable: 'Git indisponível',
       shells: 'Shells: {shells}',
@@ -3751,7 +3751,7 @@ export const messages = {
         description: 'O runtime naquela máquina disca para o MangoStudio com esta credencial.',
         endpointUnset:
           'O MangoStudio não conhece o próprio endereço público. Defina `publicUrl` em `[server]` no config.toml (ou PUBLIC_URL) para que o comando abaixo aponte para algo alcançável.',
-        endpointPlaceholder: '<URL do seu MangoStudio>/api/runtime',
+        endpointPlaceholder: '<host:porta do MangoStudio>',
         noToken: 'Nenhum token de pareamento ainda.',
         neverSeen: 'Emitido. Nenhum runtime o usou ainda.',
         lastSeen: 'Usado pela última vez em {when}.',
@@ -3782,11 +3782,15 @@ export const messages = {
         serviceHint:
           'Depois que o serve guardar endereço e token, atualize este runtime pelo card e então instale o serviço de usuário para sobreviver a reinícios.',
         tokenLabel: 'Token do serve',
-        tokenHint: 'Somente escrita. Cole o token impresso pelo serve, ou rotacione aqui.',
+        tokenHint:
+          'Somente escrita. Cole o token impresso pelo serve. Salvar aqui não muda o token naquela máquina.',
         tokenSet: 'Há um token guardado no cofre de segredos.',
         tokenMissing: 'Nenhum token guardado ainda. Cole um para conectar.',
         tokenSave: 'Salvar token',
-        tokenRotate: 'Rotacionar token',
+        tokenReplace: 'Substituir token salvo',
+        tokenRefused:
+          'O runtime recusou o token salvo. Cole o token que aquela máquina usa, salve e conecte de novo.',
+        schemeMissing: 'Comece o endereço com http:// ou https://.',
         plaintextWarning:
           'Esta URL é HTTP sem TLS para um host público. Prefira https:// ou um endereço privado/LAN.',
         saveFailed: 'Não foi possível salvar as configurações de URL direta.',

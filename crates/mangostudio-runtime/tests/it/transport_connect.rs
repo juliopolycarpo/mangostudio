@@ -16,6 +16,7 @@ use mangostudio_runtime::transport::connect::{
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
+use super::update_supervised_restart::{RuntimeProcess, accept_runtime_dial};
 use crate::support::CollectingLog;
 use crate::support::scratch::{ScratchDir, scratch_dir};
 
@@ -74,6 +75,62 @@ async fn fake_hub_retrying_then_accepting(
 
 fn create_definition_slot() -> (RuntimeSlot, ScratchDir) {
     (RuntimeSlot::Remote, scratch_home("connect"))
+}
+
+/// The hub's address as a browser shows it is `http://…`, which the WebSocket
+/// client refuses: `connect` has to dial, and remember, the `ws://` it stands for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn connect_dials_a_hub_given_by_its_http_address() {
+    let home = scratch_home("http-hub");
+    let hub = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = hub.local_addr().unwrap();
+    let hub_url = format!("http://{addr}/api/runtime");
+    let connect = RuntimeProcess::spawn(
+        std::path::Path::new(env!("CARGO_BIN_EXE_mangostudio-runtime")),
+        &home,
+        &["connect", "--hub", &hub_url],
+        "MANGOSTUDIO_RUNTIME_TOKEN",
+        &[],
+    );
+
+    let session = accept_runtime_dial(&hub, &hub_url, &connect).await;
+    session.ready().await.expect("the runtime says hello");
+
+    let stored = std::fs::read_to_string(home.join("runtime/remote/runtime.json")).unwrap();
+    let stored: serde_json::Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(
+        stored["hubUrl"],
+        format!("ws://{addr}/api/runtime"),
+        "an older runtime reads this file and only dials ws:// and wss://"
+    );
+}
+
+/// Redialling cannot fix an address without a usable scheme, so `connect` says
+/// what it expected and exits, before it records consent or remembers the address.
+#[test]
+fn connect_refuses_a_hub_address_without_a_usable_scheme() {
+    let home = scratch_home("schemeless-hub");
+    let mut connect = RuntimeProcess::spawn(
+        std::path::Path::new(env!("CARGO_BIN_EXE_mangostudio-runtime")),
+        &home,
+        &["connect", "--hub", "127.0.0.1:1/api/runtime"],
+        "MANGOSTUDIO_RUNTIME_TOKEN",
+        &[],
+    );
+
+    let status = connect.wait_for_exit(Duration::from_secs(10));
+    let stderr = connect.stderr_so_far();
+    assert_eq!(
+        status.and_then(|status| status.code()),
+        Some(1),
+        "expected connect to exit 1 instead of redialling | received stderr: {stderr:?}"
+    );
+    let config = home.join("runtime/remote/runtime.json");
+    assert!(
+        !config.exists(),
+        "expected nothing recorded for a refused address | received: {}",
+        config.display()
+    );
 }
 
 /// A fatal close from the hub (here: `UNAUTHORIZED`, standing in for a

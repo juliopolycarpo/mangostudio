@@ -14,13 +14,15 @@ import { ApiError } from '@/lib/utils';
 
 /**
  * Reasons after which nothing changes by itself: the runtime is not installed,
- * is bound to another record, or the hub stopped retrying and waits for a user.
+ * is bound to another record or refused the token, or the hub stopped retrying
+ * and waits for a user.
  * Mirrors the hub's `EnvironmentUnavailableReason` values of the same names.
  */
 const PERMANENT_REASONS: ReadonlySet<string> = new Set([
   'stopped-retrying',
   'binary-missing',
   'bound-elsewhere',
+  'credential-refused',
 ]);
 
 /** One retry for an ordinary failure and for a transient unavailable reason. */

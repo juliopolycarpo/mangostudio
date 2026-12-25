@@ -50,7 +50,8 @@ export function InstallPanel() {
     <div className="w-full space-y-3 empty:hidden">
       {state.step === 'error' && (
         <Callout tone="danger">
-          {s.runStatus[runKindOf(state.recipe.action)]['spawn-failed']}
+          <p>{s.runStatus[runKindOf(state.recipe.action)]['spawn-failed']}</p>
+          {state.reason ? <p className="break-words">{state.reason}</p> : null}
         </Callout>
       )}
 

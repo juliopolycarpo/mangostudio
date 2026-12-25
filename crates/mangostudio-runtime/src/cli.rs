@@ -913,6 +913,13 @@ fn run_connect(args: ConnectArgs, env: &impl EnvSource, version: &str) -> i32 {
         );
         return 1;
     };
+    let hub_url = match crate::transport::connect::hub_websocket_url(&hub_url) {
+        Ok(url) => url,
+        Err(message) => {
+            eprintln!("mangostudio-runtime: {message}");
+            return 1;
+        }
+    };
 
     // Token resolution runs before consent, not after: on a never-before-
     // answered slot, consent below records `configured`/`profile: full`

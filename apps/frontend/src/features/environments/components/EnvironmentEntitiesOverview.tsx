@@ -142,7 +142,11 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
       });
     } catch (error) {
       connectStopped.current = false;
-      setActionError(resolveApiErrorMessage(error, labels.actionFailed));
+      setActionError(
+        error instanceof ApiError && error.details?.reason === 'credential-refused'
+          ? labels.directUrl.tokenRefused
+          : resolveApiErrorMessage(error, labels.actionFailed)
+      );
     }
   };
 
@@ -309,20 +313,24 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2 border-t border-stroke pt-3">
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={(event) => {
-            // The second half of a double click on Connect would stop what the first one started.
-            if (event.detail < 2) void runConnectionAction();
-          }}
-          disabled={
-            disconnect.isPending || update.isPending || remove.isPending || !environment.enabled
-          }
-        >
-          {canDisconnect ? <Unplug size={ICON_MD} /> : <Cable size={ICON_MD} />}
-          {canDisconnect ? labels.disconnect : labels.connect}
-        </Button>
+        {/* A paired runtime dials in by itself: the hub cannot connect it, and one it
+            disconnects is back a second later. Revoking its token is what ends it. */}
+        {environment.transportKind === 'websocket' ? null : (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={(event) => {
+              // The second half of a double click on Connect would stop what the first one started.
+              if (event.detail < 2) void runConnectionAction();
+            }}
+            disabled={
+              disconnect.isPending || update.isPending || remove.isPending || !environment.enabled
+            }
+          >
+            {canDisconnect ? <Unplug size={ICON_MD} /> : <Cable size={ICON_MD} />}
+            {canDisconnect ? labels.disconnect : labels.connect}
+          </Button>
+        )}
 
         {!environment.virtual && editing ? (
           <>

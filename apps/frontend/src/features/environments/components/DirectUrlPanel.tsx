@@ -4,7 +4,10 @@
  */
 
 import type { Environment, HttpEnvironmentConfig } from '@mangostudio/shared/environments';
-import { shouldWarnPlaintextHttpRuntime } from '@mangostudio/shared/environments/values';
+import {
+  hasHttpScheme,
+  shouldWarnPlaintextHttpRuntime,
+} from '@mangostudio/shared/environments/values';
 import { KeyRound } from 'lucide-react';
 import { useState } from 'react';
 
@@ -51,13 +54,16 @@ export function DirectUrlPanel({ environment }: DirectUrlPanelProps) {
   // `null` until someone types: an untouched address follows the stored one.
   const [baseUrlDraft, setBaseUrlDraft] = useState<string | null>(null);
   const baseUrl = baseUrlDraft ?? initial.baseUrl;
+  const [baseUrlLeft, setBaseUrlLeft] = useState(false);
   const [token, setToken] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const trimmedBaseUrl = baseUrl.trim();
   const trimmedToken = token.trim();
   const baseChanged = baseUrlDraft !== null && trimmedBaseUrl !== initial.baseUrl;
-  const canSave = (baseChanged && trimmedBaseUrl.length > 0) || trimmedToken.length > 0;
+  const schemeMissing = baseChanged && trimmedBaseUrl.length > 0 && !hasHttpScheme(trimmedBaseUrl);
+  const canSave =
+    !schemeMissing && ((baseChanged && trimmedBaseUrl.length > 0) || trimmedToken.length > 0);
   const warnPlaintext = shouldWarnPlaintextHttpRuntime(trimmedBaseUrl);
 
   const save = async () => {
@@ -86,15 +92,16 @@ export function DirectUrlPanel({ environment }: DirectUrlPanelProps) {
       title={labels.title}
       description={labels.description}
     >
-      <div className="space-y-1">
-        <Input
-          id={`direct-url-base-${environment.id}`}
-          label={labels.baseUrlLabel}
-          value={baseUrl}
-          onChange={(event) => setBaseUrlDraft(event.target.value)}
-        />
-        <p className="text-xs text-fg-muted">{labels.baseUrlHint}</p>
-      </div>
+      <Input
+        id={`direct-url-base-${environment.id}`}
+        label={labels.baseUrlLabel}
+        value={baseUrl}
+        // Not while the first address is still being typed: "h" is a start, not a mistake.
+        error={schemeMissing && baseUrlLeft ? labels.schemeMissing : undefined}
+        hint={labels.baseUrlHint}
+        onBlur={() => setBaseUrlLeft(true)}
+        onChange={(event) => setBaseUrlDraft(event.target.value)}
+      />
 
       {warnPlaintext ? <Callout tone="warning">{labels.plaintextWarning}</Callout> : null}
 
@@ -126,7 +133,7 @@ export function DirectUrlPanel({ environment }: DirectUrlPanelProps) {
         loading={update.isPending}
         onClick={() => void save()}
       >
-        {environment.hasRuntimeToken && trimmedToken ? labels.tokenRotate : labels.tokenSave}
+        {environment.hasRuntimeToken && trimmedToken ? labels.tokenReplace : labels.tokenSave}
       </Button>
 
       <CommandGroup title={labels.stepServe}>
