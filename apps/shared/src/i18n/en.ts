@@ -390,11 +390,25 @@ export const messages: CoreMessages = {
         'Reverted {count} file. Any changes made by shell commands or MCP tools were not reverted.',
       revertedWithBothOther:
         'Reverted {count} files. Any changes made by shell commands or MCP tools were not reverted.',
-      conflict: 'Could not revert: one or more files changed on disk since this message completed.',
-      changedTitle: 'Could not revert: this file changed after the message',
-      changedHint: 'Undo that change, then revert again.',
-      inTheWayTitle: 'Could not revert: this is in the way',
-      inTheWayHint: 'Move it somewhere else, then revert again.',
+      /** By the reason in the 409; the dialog shows the path between the two. */
+      conflicts: {
+        changed: {
+          title: 'Could not revert: this file changed after the message',
+          hint: 'Undo that change, then revert again.',
+        },
+        'in-the-way': {
+          title: 'Could not revert: this is in the way',
+          hint: 'Move it somewhere else, then revert again.',
+        },
+        'no-copy': {
+          title: 'Could not revert: there is no copy of this file from before the message',
+          hint: 'No files were changed. If the folder uses Git, you can restore the file there.',
+        },
+        'runtime-too-old': {
+          title: 'Could not revert: this file is too large for the runtime on this machine',
+          hint: 'No files were changed. Update the runtime under Environments, then revert again.',
+        },
+      },
       outsideWorkdir:
         'Could not revert: this message touched files outside the working directory, and tools are restricted to it.',
       failed: 'Could not revert file changes.',

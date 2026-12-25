@@ -72,7 +72,7 @@ export const fileCheckpointRoutes = (app: Elysia) =>
               return status(409, {
                 error: error.message,
                 code: ERROR_CODES.CONFLICT,
-                ...(reason && { details: { path, reason } satisfies RevertConflictDetails }),
+                details: { path, reason } satisfies RevertConflictDetails,
               });
             }
             if (error instanceof PathAccessError) {

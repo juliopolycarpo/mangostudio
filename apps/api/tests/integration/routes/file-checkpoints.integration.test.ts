@@ -131,6 +131,26 @@ describe('POST /chats/:id/checkpoints/:messageId/revert', () => {
     });
   });
 
+  it('returns 409 and does not blame the disk when the stored copy is gone', async () => {
+    const [path, movedTo] = [join(workdir, 'a.md'), join(workdir, 'b.md')];
+    writeFileSync(path, 'moved\n');
+    await executeMoveFile({ from: path, to: movedTo }, turnContext());
+    await getDb()
+      .updateTable('file_checkpoints')
+      .set({ blobKey: '0'.repeat(64) })
+      .where('messageId', '=', messageId)
+      .execute();
+
+    const response = await revert();
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code: ERROR_CODES.CONFLICT,
+      details: { path, reason: 'no-copy' },
+    });
+    expect(readdirSync(workdir)).toEqual(['b.md']);
+  });
+
   it('returns 200 for the same checkpoint when the chat is unrestricted', async () => {
     await executeCreateFile(
       { path: join(outsideDir, 'planted.txt'), content: 'outside\n' },

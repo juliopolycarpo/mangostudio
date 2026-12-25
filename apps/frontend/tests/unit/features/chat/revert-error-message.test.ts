@@ -6,21 +6,11 @@ import { revertErrorMessage } from '@/features/chat/components/RevertFileChanges
 import { ApiError } from '@/lib/utils';
 
 const labels = {
-  conflict: 'Could not revert: one or more files changed on disk.',
   outsideWorkdir: 'Could not revert: files outside the working directory.',
   failed: 'Could not revert file changes.',
 };
 
 describe('revertErrorMessage', () => {
-  it('maps CONFLICT to the stale-file message', () => {
-    const error = new ApiError({
-      error: 'File changed on disk.',
-      code: ERROR_CODES.CONFLICT,
-    });
-
-    expect(revertErrorMessage(error, labels)).toBe(labels.conflict);
-  });
-
   it('maps PERMISSION_DENIED to the containment message', () => {
     const error = new ApiError({
       error: 'Path is outside the chat working directory.',

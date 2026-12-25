@@ -1,6 +1,7 @@
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type {
   RevertConflictDetails,
+  RevertConflictReason,
   UncheckpointedWriteSource,
 } from '@mangostudio/shared/file-checkpoints';
 import { useState } from 'react';
@@ -28,14 +29,12 @@ interface RevertFileChangesButtonProps {
   pathsChangedByOthers?: ReadonlyArray<string>;
 }
 
-type RevertErrorMessages = { conflict: string; outsideWorkdir: string; failed: string };
+type RevertErrorMessages = { outsideWorkdir: string; failed: string };
 
 export function revertErrorMessage(error: unknown, labels: RevertErrorMessages): string {
   if (!(error instanceof ApiError)) return labels.failed;
 
   switch (error.code) {
-    case ERROR_CODES.CONFLICT:
-      return labels.conflict;
     // Revert re-checks containment against the chat workdir, so a turn that ran
     // before the restriction was enabled can fail here.
     case ERROR_CODES.PERMISSION_DENIED:
@@ -45,12 +44,15 @@ export function revertErrorMessage(error: unknown, labels: RevertErrorMessages):
   }
 }
 
-/** The path that stopped a revert, or null when the failure names none. */
-function revertConflict(error: unknown): RevertConflictDetails | null {
+/** The path that stopped a revert and why, or null for any other failure. */
+function revertConflict(
+  error: unknown,
+  conflicts: Record<RevertConflictReason, unknown>
+): RevertConflictDetails | null {
   if (!(error instanceof ApiError) || error.code !== ERROR_CODES.CONFLICT) return null;
   const { path, reason } = error.details ?? {};
-  if (!path || (reason !== 'changed' && reason !== 'in-the-way')) return null;
-  return { path, reason };
+  if (!path || !reason || !Object.hasOwn(conflicts, reason)) return null;
+  return { path, reason: reason as RevertConflictReason };
 }
 
 /** Reverts filesystem mutations recorded for one assistant message. */
@@ -86,7 +88,7 @@ export function RevertFileChangesButton({
       onError: (error) => {
         // The dialog stays open to name the path: a toast is gone before the
         // person has found the file.
-        if (revertConflict(error)) return;
+        if (revertConflict(error, labels.conflicts)) return;
         setIsConfirming(false);
         // The code is the contract; the server's own message is English-only and
         // must not reach the UI.
@@ -115,7 +117,7 @@ export function RevertFileChangesButton({
           uncheckpointedSources={uncheckpointedSources}
           includesShellCapture={includesShellCapture}
           pathsChangedByOthers={pathsChangedByOthers}
-          conflict={revertConflict(revert.error)}
+          conflict={revertConflict(revert.error, labels.conflicts)}
           onConfirm={handleConfirm}
           onCancel={() => {
             setIsConfirming(false);

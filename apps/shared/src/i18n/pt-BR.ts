@@ -384,12 +384,26 @@ export const messages = {
         '{count} arquivo revertido. Quaisquer alterações feitas por comandos de shell ou ferramentas MCP não foram revertidas.',
       revertedWithBothOther:
         '{count} arquivos revertidos. Quaisquer alterações feitas por comandos de shell ou ferramentas MCP não foram revertidas.',
-      conflict:
-        'Não foi possível reverter: um ou mais arquivos mudaram no disco desde que esta mensagem foi concluída.',
-      changedTitle: 'Não foi possível reverter: este arquivo mudou depois da mensagem',
-      changedHint: 'Desfaça essa mudança e reverta de novo.',
-      inTheWayTitle: 'Não foi possível reverter: isto está no caminho',
-      inTheWayHint: 'Mova para outro lugar e reverta de novo.',
+      /** By the reason in the 409; the dialog shows the path between the two. */
+      conflicts: {
+        changed: {
+          title: 'Não foi possível reverter: este arquivo mudou depois da mensagem',
+          hint: 'Desfaça essa mudança e reverta de novo.',
+        },
+        'in-the-way': {
+          title: 'Não foi possível reverter: isto está no caminho',
+          hint: 'Mova para outro lugar e reverta de novo.',
+        },
+        'no-copy': {
+          title: 'Não foi possível reverter: não há cópia deste arquivo de antes da mensagem',
+          hint: 'Nenhum arquivo foi alterado. Se a pasta usa Git, você pode restaurar o arquivo por ele.',
+        },
+        'runtime-too-old': {
+          title:
+            'Não foi possível reverter: este arquivo é grande demais para o runtime desta máquina',
+          hint: 'Nenhum arquivo foi alterado. Atualize o runtime em Ambientes e reverta de novo.',
+        },
+      },
       outsideWorkdir:
         'Não foi possível reverter: esta mensagem alterou arquivos fora do diretório de trabalho, e as ferramentas estão restritas a ele.',
       failed: 'Não foi possível reverter as alterações em arquivos.',

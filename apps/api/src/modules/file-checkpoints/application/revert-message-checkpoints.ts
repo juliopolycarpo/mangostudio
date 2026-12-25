@@ -38,9 +38,8 @@ import { stateLeftBefore } from './outside-changes';
 export class FileCheckpointConflictError extends Error {
   constructor(
     readonly resolvedPath: string,
-    message = `Cannot revert "${resolvedPath}": the file changed on disk since this assistant message completed.`,
-    /** Set when what is on disk at `resolvedPath` stopped the revert. */
-    readonly reason?: RevertConflictReason
+    readonly reason: RevertConflictReason,
+    message: string
   ) {
     super(message);
     this.name = 'FileCheckpointConflictError';
@@ -123,12 +122,16 @@ function diskConflictError(
 ): FileCheckpointConflictError {
   const left = expected.find((entry) => entry.path === path)?.afterHash ?? RUNTIME_ABSENT_HASH;
   if (left !== RUNTIME_ABSENT_HASH) {
-    return new FileCheckpointConflictError(path, undefined, 'changed');
+    return new FileCheckpointConflictError(
+      path,
+      'changed',
+      `Cannot revert "${path}": the file changed on disk since this assistant message completed.`
+    );
   }
   return new FileCheckpointConflictError(
     path,
-    `Cannot revert: "${path}" is in the way. Move it somewhere else, then revert again.`,
-    'in-the-way'
+    'in-the-way',
+    `Cannot revert: "${path}" is in the way. Move it somewhere else, then revert again.`
   );
 }
 
@@ -227,7 +230,7 @@ async function buildRevertOperations(
         });
         break;
       case 'move':
-        if (!row.movedTo) throw new FileCheckpointConflictError(row.path);
+        if (!row.movedTo) throw blobUnavailableError(row);
         operations.push({
           type: 'move',
           path: row.path,
@@ -275,6 +278,7 @@ async function restoreContent(
   if (!row.blobKey) {
     throw new FileCheckpointConflictError(
       row.path,
+      'no-copy',
       `Cannot revert "${row.path}": its content before this assistant message was not captured, ` +
         'so there is nothing to restore.'
     );
@@ -292,6 +296,7 @@ async function restoreContent(
     if (hashCheckpointBytes(bytes) !== row.blobKey) {
       throw new FileCheckpointConflictError(
         row.path,
+        'no-copy',
         `Cannot revert "${row.path}": its stored content from before this assistant message is ` +
           'damaged, so the file was left as it is.'
       );
@@ -301,6 +306,7 @@ async function restoreContent(
   if (!stagesSnapshots) {
     throw new FileCheckpointConflictError(
       row.path,
+      'runtime-too-old',
       `Cannot revert "${row.path}": its stored content is ${size} bytes, and the runtime on this ` +
         `environment accepts at most ${SNAPSHOT_LEGACY_INLINE_MAX_BYTES} bytes per file. ` +
         'Update that runtime to revert it.'
@@ -330,6 +336,7 @@ async function restoreContent(
 function blobUnavailableError(row: FileCheckpointSelect): FileCheckpointConflictError {
   return new FileCheckpointConflictError(
     row.path,
+    'no-copy',
     `Cannot revert "${row.path}": its stored content from before this assistant message is no ` +
       'longer available.'
   );

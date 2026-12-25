@@ -55,13 +55,9 @@ export function RevertFileChangesDialog({
       onCancel={onCancel}
     >
       {conflict && (
-        <Callout
-          role="alert"
-          tone="danger"
-          title={conflict.reason === 'in-the-way' ? labels.inTheWayTitle : labels.changedTitle}
-        >
+        <Callout role="alert" tone="danger" title={labels.conflicts[conflict.reason].title}>
           <p className="break-all font-mono text-xs">{conflict.path}</p>
-          <p>{conflict.reason === 'in-the-way' ? labels.inTheWayHint : labels.changedHint}</p>
+          <p>{labels.conflicts[conflict.reason].hint}</p>
         </Callout>
       )}
       {pathsChangedByOthers.length > 0 && (

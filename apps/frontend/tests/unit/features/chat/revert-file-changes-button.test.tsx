@@ -37,18 +37,19 @@ describe('RevertFileChangesButton', () => {
     return user;
   }
 
-  it.each([
-    ['in-the-way', labels.inTheWayTitle, labels.inTheWayHint],
-    ['changed', labels.changedTitle, labels.changedHint],
-  ] as const)('names the path and the way out when it is %s', async (reason, title, hint) => {
-    answerConflict({ path: '/home/me/project/notes', reason });
-    await confirmRevert();
+  it.each(['in-the-way', 'changed', 'no-copy', 'runtime-too-old'] as const)(
+    'names the path and the way out when the reason is %s',
+    async (reason) => {
+      const { title, hint } = labels.conflicts[reason];
+      answerConflict({ path: '/home/me/project/notes', reason });
+      await confirmRevert();
 
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(title);
-    expect(alert).toHaveTextContent('/home/me/project/notes');
-    expect(alert).toHaveTextContent(hint);
-  });
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(title);
+      expect(alert).toHaveTextContent('/home/me/project/notes');
+      expect(alert).toHaveTextContent(hint);
+    }
+  );
 
   it('reverts from the same dialog once the file has moved', async () => {
     answerConflict({ path: '/home/me/project/notes', reason: 'in-the-way' });
@@ -76,11 +77,11 @@ describe('RevertFileChangesButton', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('closes with a toast when the conflict names no path', async () => {
+  it('closes with a toast when the conflict names no path, as after an update with this page open', async () => {
     answerConflict();
     await confirmRevert();
 
-    expect(await screen.findByText(labels.conflict)).toBeTruthy();
+    expect(await screen.findByText(labels.failed)).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });
