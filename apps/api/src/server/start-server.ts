@@ -7,6 +7,7 @@
 import { app } from '../app';
 import { acquireCaptureLock } from '../backup/capture-lock';
 import { closeDb, getDb } from '../db/database';
+import { deleteExpiredSessions } from '../db/expired-sessions';
 import { getBuildInfo } from '../lib/build-info';
 import {
   assertValidAuthSecret,
@@ -115,6 +116,7 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
 
   await runMigrations();
   await markPrivateConfigFileKeys();
+  await deleteExpiredSessions(getDb());
   // External turns first: they carry their own terminal vocabulary, and the
   // generic sweep below would clear the same rows without recording why.
   await reconcileExternalTurns({ reason: 'hub-restarted' }, getDb());
