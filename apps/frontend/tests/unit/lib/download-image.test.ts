@@ -18,11 +18,11 @@ describe('triggerImageDownload', () => {
       ((node: Node) => node) as typeof document.body.removeChild
     );
 
-    triggerImageDownload('/images/generated-1.png', 'mangostudio');
+    triggerImageDownload('/images/generated-1.jpg', 'mangostudio');
 
     expect(createElement).toHaveBeenCalledWith('a');
-    expect(link.href).toBe('/images/generated-1.png');
-    expect(link.download).toMatch(/^mangostudio-art-.*\.png$/);
+    expect(link.href).toBe('/images/generated-1.jpg');
+    expect(link.download).toMatch(/^mangostudio-art-.*\.jpg$/);
     expect(appendChild).toHaveBeenCalledWith(link);
     expect(click).toHaveBeenCalledTimes(1);
     expect(removeChild).toHaveBeenCalledWith(link);

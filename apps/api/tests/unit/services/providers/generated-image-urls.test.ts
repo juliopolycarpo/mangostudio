@@ -255,6 +255,29 @@ describe('generated image provider URLs', () => {
     expect(existsSync(join(imagesDir, result.imageUrl.replace('/images/', '')))).toBe(true);
   });
 
+  it.each([
+    ['jpg', Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])],
+    ['webp', Buffer.from('RIFF\x1a\x00\x00\x00WEBPVP8L', 'latin1')],
+  ])('names a base64 image .%s after its bytes', async (extension, bytes) => {
+    configureImageDirs();
+    const { generateOpenAIImage } =
+      await import('../../../../src/services/providers/openai/image-generation');
+    const fakeCompatibleClient = {
+      images: {
+        generate: () =>
+          Promise.resolve({ data: [{ b64_json: Buffer.from(bytes).toString('base64') }] }),
+      },
+    } as unknown as OpenAI;
+
+    const { imageUrl } = await generateOpenAIImage(fakeCompatibleClient, {
+      userId: 'user-compat',
+      prompt: 'draw a mango',
+      modelName: 'gpt-image-1',
+    });
+
+    expect(imageUrl.split('.').at(-1)).toBe(extension);
+  });
+
   it('stores Gemini images under /images', async () => {
     const imagesDir = configureImageDirs();
     const { saveGeminiGeneratedImageFromResponse } =
