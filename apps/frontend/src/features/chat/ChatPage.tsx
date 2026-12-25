@@ -26,7 +26,7 @@ import { PinnedTodoPanel } from './components/PinnedTodoPanel';
 import { useChatHasTurns } from './hooks/use-chat-has-turns';
 import { useChatContextControls, useChatPageMessages } from './hooks/use-chat-page-state';
 import { requestComposerFocus, setComposerDraft } from './lib/composer-draft-store';
-import { findLatestInterruptedTurn } from './lib/interrupted-turn';
+import { findInterruptedTurn } from './lib/interrupted-turn';
 
 interface ChatPageProps {
   chatId: string | null;
@@ -174,7 +174,7 @@ export function ChatPage({
   // Reads the same query as `messages` above; this is the conservative framing
   // (an unloaded transcript locks) rather than a bare `messages.length > 0`.
   const hasTurns = useChatHasTurns(chatId);
-  const interruptedTurn = useMemo(() => findLatestInterruptedTurn(messages), [messages]);
+  const interruptedTurn = useMemo(() => findInterruptedTurn(messages), [messages]);
   const userName = useUserFirstName();
   // A starter fills the composer instead of sending: the point of a starter is
   // that you finish the sentence, and a one-click send spends a turn on a
