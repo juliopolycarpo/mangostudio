@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, stat, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ERROR_CODES } from '@mangostudio/shared/errors';
@@ -240,6 +240,32 @@ describe('Git worktree routes', () => {
       ]);
     }
   );
+
+  it.skipIf(!hasGit)('reads ~ in the path as the home folder', async () => {
+    const { root } = await createTempRepo();
+    const home = await realpath(homedir());
+    const folder = `worktree-${crypto.randomUUID()}`;
+    const { app, chatId } = await createChatFixture(root);
+
+    try {
+      const response = await sendJson(app, 'POST', {
+        chatId,
+        path: `~/${folder}/x`,
+        mode: 'new-branch',
+        branch: 'feat/x',
+      });
+      const payload = (await response.json()) as GitWorktreeListResponse;
+
+      expect(response.status).toBe(200);
+      expect(payload.worktrees.map((worktree) => worktree.path)).toEqual([
+        asGitPath(root),
+        asGitPath(join(home, folder, 'x')),
+      ]);
+      expect(existsSync(join(root, '~'))).toBe(false);
+    } finally {
+      await removeFixtureDir({ role: 'git-worktrees', path: join(home, folder) });
+    }
+  });
 
   it.skipIf(!hasGit)('refuses a path another worktree already occupies', async () => {
     const { root, parent } = await createTempRepo();

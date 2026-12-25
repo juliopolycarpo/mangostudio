@@ -6,13 +6,14 @@ import type {
   RemoveWorktreeBody,
 } from '@mangostudio/shared/git';
 
+import { expandHome, type TargetPaths } from '../../../services/runtime-client/target-paths';
 import {
   buildWorktreeAddArgs,
   buildWorktreeRemoveArgs,
   GitWorktreeArgumentError,
 } from '../domain/worktree-command';
 import { parseWorktreeList } from '../domain/worktree-parser';
-import { findWorktree, type WorktreePathSemantics } from '../domain/worktree-selection';
+import { findWorktree } from '../domain/worktree-selection';
 import { GitCliError, type GitRuntimeSelection, runGit } from '../infrastructure/git-cli';
 import { readRuntimePaths, withRepoMutationLock } from './git-mutation-lock';
 import { type GitInvalidationTarget, publishGitWriteInvalidation } from './git-realtime-service';
@@ -85,10 +86,11 @@ export function addWorktree(
     otherChatWorkdirs,
     'Adding worktree',
     'worktreeAdd',
-    async (root, selection) => {
+    async (root, selection, _ownership, paths) => {
       // Built before anything runs so a dashed path or branch is refused
-      // without Git having created or touched anything.
-      const args = buildWorktreeAddArgs(input);
+      // without Git having created or touched anything. No shell runs here to
+      // expand `~`, and Git would create a folder of that name.
+      const args = buildWorktreeAddArgs({ ...input, path: expandHome(input.path, paths) });
       if (input.mode === 'new-branch') {
         await runGit(['check-ref-format', '--branch', input.branch], {
           cwd: root,
@@ -252,7 +254,7 @@ async function runWorktreeMutation(
     root: string,
     selection: GitRuntimeSelection,
     ownership: WorktreeOwnership,
-    paths: WorktreePathSemantics
+    paths: TargetPaths
   ) => Promise<void>
 ): Promise<GitWorktreeListResponse> {
   const selection: GitRuntimeSelection = target;

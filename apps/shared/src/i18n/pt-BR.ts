@@ -2015,7 +2015,7 @@ export const messages = {
       add: 'Adicionar worktree',
       addTitle: 'Nova worktree',
       pathLabel: 'Caminho da worktree',
-      pathHint: 'Absoluto ou relativo à raiz do repositório.',
+      pathHint: 'Absoluto, iniciado com ~ ou relativo à raiz do repositório.',
       pathPlaceholder: '../painel-feature',
       branchLabel: 'Branch',
       branchPlaceholder: 'feat/painel',

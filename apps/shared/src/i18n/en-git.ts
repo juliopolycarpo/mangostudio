@@ -223,7 +223,7 @@ export const messages: FeatureMessages<'git'> = {
       add: 'Add worktree',
       addTitle: 'New worktree',
       pathLabel: 'Worktree path',
-      pathHint: 'Absolute, or relative to the repository root.',
+      pathHint: 'Absolute, starting with ~, or relative to the repository root.',
       pathPlaceholder: '../feature-panel',
       branchLabel: 'Branch',
       branchPlaceholder: 'feat/panel',
