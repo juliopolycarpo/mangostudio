@@ -3,7 +3,7 @@
  * Searches files for lines matching a regular expression.
  */
 
-import { GrepPatternError } from '@mangostudio/shared/runtime-contract';
+import { GrepPatternError, type RuntimeGrepResult } from '@mangostudio/shared/runtime-contract';
 
 import {
   clampIntegerSetting,
@@ -47,21 +47,7 @@ export interface GrepToolArgs {
   caseInsensitive?: boolean;
 }
 
-interface GrepMatch {
-  file: string;
-  line: number;
-  text: string;
-}
-
-export interface GrepToolResult {
-  pattern: string;
-  path: string;
-  matches: GrepMatch[];
-  filesScanned: number;
-  truncated: boolean;
-  /** `node_modules` directories left out of the search; absent when there were none. */
-  skippedNodeModules?: number;
-}
+export type GrepToolResult = RuntimeGrepResult;
 
 export interface GrepToolSettings extends PathValidationSettings {
   maxResults: number;
@@ -78,7 +64,11 @@ const definition = {
     'Each reported file is relative to the chat working directory rather than to the searched path — absolute ' +
     'when it lies outside, or when no working directory is bound — so it can be passed straight to another tool. ' +
     'Directories named node_modules are not searched unless path or glob names node_modules; ' +
-    'skippedNodeModules in the result counts the ones left out.',
+    'skippedNodeModules in the result counts the ones left out. ' +
+    'A folder search also leaves out hidden files and folders, large files, binary files and files it cannot read. ' +
+    'The result counts them in skippedHidden, skippedLargeFiles, skippedBinaryFiles and skippedUnreadableFiles, ' +
+    'so no matches together with one of these counts does not prove that the text is absent. ' +
+    'Name a hidden folder in path or glob (".github/**"), or a large file in path, to search it.',
   parameters: {
     type: 'object',
     properties: {
@@ -96,7 +86,7 @@ const definition = {
       glob: {
         type: 'string',
         description:
-          'Glob filter applied to directory searches (e.g. "*.ts", "src/**/*.tsx"). Ignored when path is a single file. Omit or pass null for no filter.',
+          'Glob filter applied to directory searches. Without a slash it matches file names at any depth ("*.ts"); with one it matches paths relative to the searched folder ("src/**/*.tsx", "./*.ts" for that folder only). Ignored when path is a single file. Omit or pass null for no filter.',
       },
       caseInsensitive: {
         type: 'boolean',
@@ -230,7 +220,8 @@ export function register(): void {
         {
           name: 'maxFileSizeBytes',
           label: 'Maximum file size (bytes)',
-          description: 'Files larger than this are skipped to avoid slow scans.',
+          description:
+            'A folder search skips and counts files larger than this to avoid slow scans. A file named directly is searched up to 10 MB.',
           type: 'number',
           required: true,
           defaultValue: GREP_DEFAULT_MAX_FILE_BYTES,

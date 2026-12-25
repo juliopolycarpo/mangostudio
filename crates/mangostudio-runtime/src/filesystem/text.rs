@@ -1,5 +1,7 @@
 //! Byte-preserving text operations shared by filesystem handlers.
 
+use std::borrow::Cow;
+
 const MAX_LINE_CHARS: usize = 2_000;
 const MAX_WINDOW_BYTES: usize = 256 * 1024;
 const WINDOW_NOTICE: &str = "\n\n[truncated: use startLine/maxLines to read more]";
@@ -35,10 +37,9 @@ pub(super) fn format_window(bytes: &[u8], start_line: usize, max_lines: usize) -
             line
         };
         let decoded = String::from_utf8_lossy(line);
-        let (body, shortened) = truncate_utf16(&decoded, MAX_LINE_CHARS);
-        let marker = if shortened { "…[truncated]" } else { "" };
-        truncated |= shortened;
-        let numbered = format!("{:>6}\t{body}{marker}", offset + 1);
+        let line = clip_line(&decoded);
+        truncated |= matches!(line, Cow::Owned(_));
+        let numbered = format!("{:>6}\t{line}", offset + 1);
         let separator = usize::from(!content.is_empty());
         if content.len() + separator + numbered.len() > MAX_WINDOW_BYTES {
             truncated = true;
@@ -65,6 +66,21 @@ pub(super) fn format_window(bytes: &[u8], start_line: usize, max_lines: usize) -
         content,
         end_line,
         truncated,
+    }
+}
+
+/// Cuts a line that is too long for an answer and marks the cut. A line that
+/// fits stays borrowed.
+///
+/// # Example
+///
+/// ```ignore
+/// assert_eq!(clip_line("short"), "short");
+/// ```
+pub(super) fn clip_line(line: &str) -> Cow<'_, str> {
+    match truncate_utf16(line, MAX_LINE_CHARS) {
+        (_, false) => Cow::Borrowed(line),
+        (start, true) => Cow::Owned(format!("{start}…[truncated]")),
     }
 }
 

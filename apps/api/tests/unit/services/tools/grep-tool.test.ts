@@ -154,6 +154,39 @@ describe('executeGrep', () => {
     expect(result.matches.some((m) => m.file === join('nested', 'c.txt'))).toBe(false);
   });
 
+  it('matches a glob without a slash at any depth, as its description says', async () => {
+    await seedFile(join(tempDir, 'src', 'a.ts'), 'needle');
+
+    const result = await executeGrep(
+      { pattern: 'needle', glob: '*.ts' },
+      { ...makeContext(), workdir: tempDir }
+    );
+
+    expect(result.matches.map((match) => match.file)).toEqual([join('src', 'a.ts')]);
+  });
+
+  it('says which files it left out of a folder and why', async () => {
+    await seedFile(join(tempDir, 'big.log'), 'needle\n'.repeat(500));
+    await seedFile(join(tempDir, 'data.bin'), 'needle\0');
+    await seedFile(join(tempDir, '.github', 'ci.yml'), 'needle');
+    const context = { ...makeContext({ maxFileSizeBytes: 1000 }), workdir: tempDir };
+
+    const folder = await executeGrep({ pattern: 'needle' }, context);
+    expect(folder).toMatchObject({
+      matches: [],
+      filesScanned: 0,
+      skippedHidden: 1,
+      skippedLargeFiles: 1,
+      skippedBinaryFiles: 1,
+    });
+
+    const named = await executeGrep({ pattern: 'needle', path: 'big.log' }, context);
+    expect(named.matches[0]).toEqual({ file: 'big.log', line: 1, text: 'needle' });
+    await expect(executeGrep({ pattern: 'needle', path: 'data.bin' }, context)).rejects.toThrow(
+      'Cannot search "data.bin": it is a binary file.'
+    );
+  });
+
   it('answers from the project, not from node_modules, and says what it left out', async () => {
     await seedFile(join(tempDir, 'src', 'app.js'), 'needle');
     for (let index = 0; index < 10; index += 1) {
