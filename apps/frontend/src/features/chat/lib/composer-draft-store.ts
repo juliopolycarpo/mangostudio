@@ -65,6 +65,24 @@ export function setComposerDraft(chatId: string | null, text: string): void {
   for (const listener of listeners) listener();
 }
 
+/** Puts an unsent message back in the draft, in front of what was typed since. */
+export function returnToComposer(chatId: string | null, prompt: string): void {
+  const typedSince = getComposerDraft(chatId);
+  setComposerDraft(chatId, typedSince.trim() ? `${prompt}\n\n${typedSince}` : prompt);
+}
+
+/**
+ * Takes back what {@link returnToComposer} put in the draft, once the message turns out to be
+ * sent. A draft that no longer starts with it was edited, and stays as it is.
+ */
+export function withdrawFromComposer(chatId: string, prompt: string): void {
+  const draft = getComposerDraft(chatId);
+  if (draft === prompt) setComposerDraft(chatId, '');
+  else if (draft.startsWith(`${prompt}\n\n`)) {
+    setComposerDraft(chatId, draft.slice(prompt.length + 2));
+  }
+}
+
 export function subscribeComposerDrafts(listener: () => void): () => void {
   listeners.add(listener);
   return () => {

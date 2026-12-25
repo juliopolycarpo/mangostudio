@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 
 import type { Message } from '@mangostudio/shared/chat';
 
+import { getComposerDraft, setComposerDraft } from '@/features/chat/lib/composer-draft-store';
 import {
   forgetRefusedSend,
   isRefusedRow,
@@ -85,6 +86,42 @@ describe('withRefusedSend', () => {
     forgetRefusedSend(CHAT_ID);
 
     expect(idsByPage(withRefusedSend(CHAT_ID, shown))).toEqual([['a']]);
+  });
+});
+
+describe('a send nobody confirmed', () => {
+  function lose(...stored: Message[]): void {
+    const sent = [row('question', 5), row('card', 5)];
+    keepRefusedSend(CHAT_ID, transcript([...stored, ...sent]), ['question', 'card'], true);
+    setComposerDraft(CHAT_ID, 'question');
+  }
+  const asked = (id: string, timestamp: number) => ({ ...row(id, timestamp), text: 'question' });
+
+  it('gives way to the row the hub stored for it, and leaves the composer', () => {
+    lose(row('a', 1));
+
+    const next = withRefusedSend(CHAT_ID, transcript([row('a', 1), asked('b', 9)]));
+
+    expect(idsByPage(next)).toEqual([['a', 'b']]);
+    expect(getComposerDraft(CHAT_ID)).toBe('');
+  });
+
+  it('is not taken for an older question with the same words', () => {
+    lose(row('a', 1));
+
+    const next = withRefusedSend(CHAT_ID, transcript([row('a', 1)], [asked('z', 0)]));
+
+    expect(idsByPage(next)).toEqual([['a', 'refused-question', 'refused-card'], ['z']]);
+    expect(getComposerDraft(CHAT_ID)).toBe('question');
+  });
+
+  it('keeps a draft the person changed', () => {
+    lose(row('a', 1));
+    setComposerDraft(CHAT_ID, 'a better question');
+
+    withRefusedSend(CHAT_ID, transcript([row('a', 1), asked('b', 9)]));
+
+    expect(getComposerDraft(CHAT_ID)).toBe('a better question');
   });
 });
 

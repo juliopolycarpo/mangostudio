@@ -1589,6 +1589,7 @@ export const messages: CoreMessages = {
   errors: {
     unknown: 'An unknown error occurred',
     textGenerationFailed: 'Failed to get a response. Please try again.',
+    connectionLost: 'Lost the connection to the hub.',
     imageGenerationInterrupted: 'The turn was interrupted before this image was generated.',
     // Autosave can fail from any page that toggles a setting, so these stay out of the
     // deferred `settings` namespace.

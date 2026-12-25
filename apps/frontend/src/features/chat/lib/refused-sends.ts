@@ -1,6 +1,7 @@
 import type { Message } from '@mangostudio/shared/chat';
 
 import { flattenTranscript, type MessagesCache } from '../transcript-pages';
+import { withdrawFromComposer } from './composer-draft-store';
 
 const REFUSED_ID_PREFIX = 'refused-';
 
@@ -9,7 +10,15 @@ const REFUSED_ID_PREFIX = 'refused-';
  *
  * They exist only in this tab, so every read of the transcript puts them back.
  */
-const refusedSends = new Map<string, readonly Message[]>();
+const refusedSends = new Map<string, RefusedSend>();
+
+interface RefusedSend {
+  readonly rows: readonly Message[];
+  /** The newest row the hub had stored before this send; undefined in a chat without any. */
+  readonly lastStoredId: string | undefined;
+  /** The connection was lost before the hub said whether it took the message. */
+  readonly isUnconfirmed: boolean;
+}
 
 /**
  * True for a row of a refused send: the hub does not have it. It is on screen, but
@@ -40,7 +49,8 @@ export function withoutRefusedRows(transcript: MessagesCache): MessagesCache {
 export function keepRefusedSend(
   chatId: string,
   transcript: MessagesCache,
-  sentIds: readonly string[]
+  sentIds: readonly string[],
+  isUnconfirmed = false
 ): MessagesCache {
   const isSent = (row: Message) => sentIds.includes(row.id);
   const stored = {
@@ -51,7 +61,8 @@ export function keepRefusedSend(
     })),
   };
   // A browser clock behind the hub's must not place the refusal above what was already said.
-  const lastSaid = flattenTranscript(withoutRefusedRows(stored)).at(-1)?.timestamp ?? 0;
+  const lastStored = flattenTranscript(withoutRefusedRows(stored)).at(-1);
+  const lastSaid = lastStored?.timestamp ?? 0;
   const rows = flattenTranscript(transcript)
     .filter(isSent)
     .map((row) => ({
@@ -59,7 +70,7 @@ export function keepRefusedSend(
       id: `${REFUSED_ID_PREFIX}${row.id}`,
       timestamp: Math.max(row.timestamp, lastSaid),
     }));
-  refusedSends.set(chatId, rows);
+  refusedSends.set(chatId, { rows, lastStoredId: lastStored?.id, isUnconfirmed });
   return withRefusedSend(chatId, stored);
 }
 
@@ -68,17 +79,36 @@ export function forgetRefusedSend(chatId: string): void {
   refusedSends.delete(chatId);
 }
 
+/** True when the hub's rows hold the question of `send` after what was there before it. */
+function wasStoredAfterAll(send: RefusedSend, stored: MessagesCache): boolean {
+  const question = send.rows.find((row) => row.role === 'user');
+  const rows = flattenTranscript(stored);
+  const before = rows.findIndex((row) => row.id === send.lastStoredId);
+  // Without the row to count from, an older question with the same words would match.
+  if (!question || (send.lastStoredId !== undefined && before === -1)) return false;
+  return rows
+    .slice(before + 1)
+    .some((row) => row.role === 'user' && row.text.trim() === question.text.trim());
+}
+
 /**
  * Puts the refused rows of `chatId` where they belong by time: after what was said
- * before the send, and before the turns that followed it.
+ * before the send, and before the turns that followed it. An unconfirmed send the hub
+ * turns out to have is forgotten instead, and its text leaves the composer.
  *
  * @example
  * return withRefusedSend(chatId, await catchUpNewestPages(current, fetchPage));
  */
 export function withRefusedSend(chatId: string, transcript: MessagesCache): MessagesCache {
   const stored = withoutRefusedRows(transcript);
-  const refused = refusedSends.get(chatId);
-  if (!refused?.length || stored.pages.length === 0) return stored;
+  const send = refusedSends.get(chatId);
+  if (!send?.rows.length || stored.pages.length === 0) return stored;
+  const refused = send.rows;
+  if (send.isUnconfirmed && wasStoredAfterAll(send, stored)) {
+    refusedSends.delete(chatId);
+    for (const row of refused) if (row.role === 'user') withdrawFromComposer(chatId, row.text);
+    return stored;
+  }
   const { timestamp } = refused[0];
   // Newest page first: the refusal follows the newest row that is not newer than it.
   const found = stored.pages.findIndex((page) =>

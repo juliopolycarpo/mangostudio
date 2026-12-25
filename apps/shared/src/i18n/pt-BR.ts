@@ -5071,6 +5071,7 @@ export const messages = {
   errors: {
     unknown: 'Ocorreu um erro desconhecido',
     textGenerationFailed: 'Falha ao obter uma resposta. Tente novamente.',
+    connectionLost: 'A conexão com o hub caiu.',
     imageGenerationInterrupted: 'O turno foi interrompido antes desta imagem ser gerada.',
     // Autosave can fail from any page that toggles a setting, so these stay out of the
     // deferred `settings` namespace.

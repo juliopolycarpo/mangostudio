@@ -251,6 +251,12 @@ subscribing to additional topics, refresh again after `subscribed`. Reconnects
 must use bounded backoff and must stop on `4401`, unless the browser turns out
 to hold a new session.
 
+When a client that was connected fails its first retry, the page says that the hub does not answer
+(`HubNotice`), until the socket is ready again. A client that never connected says nothing: behind a
+proxy without WebSockets the page still works. A chat message that got no answer goes back into the
+composer, and a reply that was cut off says so; the read after `subscribed` brings the stored one,
+or takes the message out of the composer when the hub had it after all.
+
 A known gap: after a laptop wake, a socket sitting in a 30 s backoff is not
 short-circuited by `online` or `visibilitychange`. TanStack Query's
 `refetchOnReconnect` already covers freshness in that window, so the socket
