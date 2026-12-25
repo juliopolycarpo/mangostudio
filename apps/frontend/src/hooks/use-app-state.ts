@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router';
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { useChatHasTurns, useChatLastUsedModel } from '@/features/chat/hooks/use-chat-has-turns';
 import { useChats } from '@/features/chat/hooks/use-chats';
@@ -32,11 +32,13 @@ export function useAppState() {
     addRecentWorkdir: settings.addRecentWorkdir,
   });
 
+  // Picked before the first message, while there is no chat to store it in.
+  const [newChatModel, setNewChatModel] = useState<string | null>(null);
   const lastUsed = useChatLastUsedModel(chats.currentChatId);
   const modelState = useActiveChatModel({
     catalog: catalog.catalog,
     isCatalogResolved: catalog.isResolved,
-    currentTextModel: currentChat?.textModel,
+    currentTextModel: chats.currentChatId ? currentChat?.textModel : newChatModel,
     currentChatModel: currentChat?.model,
     agentModel: runnerSelection.selectedAgent?.model,
     lastUsedModel: lastUsed.lastUsedModel,
@@ -82,6 +84,19 @@ export function useAppState() {
     return runner.kind === 'external' ? runner.targetId : undefined;
   }, []);
 
+  /** Null, as `bindNewChat` answers it, stops the send: the chat does not hold what was picked. */
+  const bindNewChat = async (chatId: string) => {
+    if (newChatModel) {
+      try {
+        await chats.updateChat(chatId, { textModel: newChatModel });
+      } catch {
+        return null;
+      }
+      setNewChatModel(null);
+    }
+    return runnerSelection.bindNewChat(chatId);
+  };
+
   const textGen = useTextGeneration({
     chats,
     getActiveModel: modelState.getActiveModel,
@@ -100,7 +115,7 @@ export function useAppState() {
     getExternalTurnRequest,
     getExternalRunnerTargetId,
     whenRunnerPersisted: runnerSelection.whenRunnerPersisted,
-    onChatCreated: runnerSelection.bindNewChat,
+    onChatCreated: bindNewChat,
   });
   useChatContextSync(chats.chats, textGen.seedContextInfo);
 
@@ -165,7 +180,10 @@ export function useAppState() {
     restrictToolsToWorkdirOverride: currentChat?.restrictToolsToWorkdir ?? null,
     handleNewChat: chatActions.handleNewChat,
     handleRenameChat: chatActions.handleRenameChat,
-    handleChangeChatModel: chatActions.handleChangeChatModel,
+    handleChangeModel: (model: string) =>
+      chats.currentChatId
+        ? void chatActions.handleChangeChatModel(chats.currentChatId, model)
+        : setNewChatModel(model),
     handleChangeToolRestriction: chatActions.handleChangeToolRestriction,
     handleNewChatWithRunner: chatActions.handleNewChatWithRunner,
     handleNewChatInWorkdir: chatActions.handleNewChatInWorkdir,

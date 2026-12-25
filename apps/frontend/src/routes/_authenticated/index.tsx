@@ -71,9 +71,7 @@ function ChatRoute() {
         modelCatalog: app.catalog,
         lockedProvider: app.lockedProvider,
         isModelSelectorDisabled: app.isModelSelectorDisabled,
-        onModelChange: (model) => {
-          if (app.currentChatId) void app.handleChangeChatModel(app.currentChatId, model);
-        },
+        onModelChange: app.handleChangeModel,
         // What the composer's built-in `/clear` runs: the same action as the
         // sidebar's New chat button.
         onNewChat: app.handleNewChat,
