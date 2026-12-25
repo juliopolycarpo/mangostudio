@@ -16,15 +16,23 @@ import type { ModelInfo } from '../types';
 import { buildChatGptHeaders } from './client';
 
 /**
- * Baseline ChatGPT-plan model set (verified against the Codex model lineup at
- * implementation time). Plan-dependent entries the account cannot serve are
- * rejected by the backend at request time.
+ * Baseline ChatGPT-plan model set, in the order the Codex model picker uses:
+ * the entries with visibility `list` in openai/codex
+ * `codex-rs/models-manager/models.json` (2026-12-11), without the ones that
+ * https://learn.chatgpt.com/docs/models says are retired for ChatGPT sign-in
+ * (GPT-5.5, GPT-5.6 Sol and Terra). Plan-dependent entries the account cannot
+ * serve are rejected by the backend at request time.
  */
 export const CHATGPT_STATIC_MODEL_IDS = [
-  'gpt-5.5',
-  'gpt-5.4',
-  'gpt-5.4-mini',
-  'gpt-5.3-codex-spark',
+  'gpt-6.3-astra',
+  'gpt-6.2-sol',
+  'gpt-6.2-astra',
+  'gpt-6.1-terra',
+  'gpt-6.1-sol',
+  'gpt-6-astra',
+  'gpt-6-sol',
+  'gpt-6-luna',
+  'gpt-5.6-luna',
 ] as const;
 
 /**
@@ -80,7 +88,8 @@ export function getChatGptContextLimit(modelId: string): number {
   );
 }
 
-function toChatGptModelInfo(modelId: string): ModelInfo {
+/** What MangoStudio knows of a ChatGPT-plan model. // Usage: toChatGptModelInfo('gpt-6.2-sol') */
+export function toChatGptModelInfo(modelId: string): ModelInfo {
   return {
     modelId,
     displayName: modelId,

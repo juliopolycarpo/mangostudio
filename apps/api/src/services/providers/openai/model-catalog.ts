@@ -17,14 +17,15 @@ import { createProviderSecretService, type UsableConnector } from '../core/secre
 import type { ModelInfo } from '../types';
 import { createOpenAIClient, type OpenAIAuthContext } from './client';
 
+/**
+ * Image models offered even when `/models` leaves them out, so each must still
+ * be served and not deprecated: https://developers.openai.com/api/docs/deprecations
+ */
 const KNOWN_OPENAI_IMAGE_MODEL_IDS = [
-  'gpt-image-2',
-  'gpt-image-1.5',
-  'chatgpt-image-latest',
-  'gpt-image-1',
-  'gpt-image-1-mini',
-  'dall-e-3',
-  'dall-e-2',
+  'gpt-image-2.6-sunburst',
+  'gpt-image-2.6-flare',
+  'gpt-image-2.5-sunburst',
+  'gpt-image-2.5-flare',
 ] as const;
 
 function createImageModelInfo(modelId: string): ModelInfo {
@@ -48,6 +49,37 @@ function createImageModelInfo(modelId: string): ModelInfo {
       textFileInput: false,
     },
   };
+}
+
+function toOpenAIModelInfo(modelId: string): ModelInfo {
+  const isImage = isImageModelId(modelId);
+  const isReasoning = isReasoningModel(modelId);
+  return {
+    modelId,
+    displayName: modelId,
+    provider: 'openai',
+    inputTokenLimit: getModelContextLimit(modelId),
+    capabilities: {
+      text: !isImage,
+      image: isImage,
+      streaming: !isImage,
+      reasoning: isReasoning,
+      tools: !isImage,
+      statefulContinuation: !isImage,
+      promptCaching: true,
+      parallelToolCalls: !isImage,
+      reasoningWithTools: isReasoning && !isImage,
+      structuredOutput: !isImage,
+      imageInput: !isImage,
+      pdfInput: !isImage,
+      textFileInput: !isImage,
+    },
+  };
+}
+
+/** An OpenAI model known by id only. // Usage: describeUnlistedOpenAIModel('gpt-image-2') */
+export function describeUnlistedOpenAIModel(modelId: string): ModelInfo {
+  return isImageModelId(modelId) ? createImageModelInfo(modelId) : toOpenAIModelInfo(modelId);
 }
 
 export function includeKnownOpenAIImageModels(models: ModelInfo[]): ModelInfo[] {
@@ -132,29 +164,7 @@ async function listConnectorModels(connector: UsableConnector): Promise<ModelInf
       ) {
         continue;
       }
-      const isImage = isImageModelId(model.id);
-      const isReasoning = isReasoningModel(model.id);
-      models.push({
-        modelId: model.id,
-        displayName: model.id,
-        provider: 'openai',
-        inputTokenLimit: getModelContextLimit(model.id),
-        capabilities: {
-          text: !isImage,
-          image: isImage,
-          streaming: !isImage,
-          reasoning: isReasoning,
-          tools: !isImage,
-          statefulContinuation: !isImage,
-          promptCaching: true,
-          parallelToolCalls: !isImage,
-          reasoningWithTools: isReasoning && !isImage,
-          structuredOutput: !isImage,
-          imageInput: !isImage,
-          pdfInput: !isImage,
-          textFileInput: !isImage,
-        },
-      });
+      models.push(toOpenAIModelInfo(model.id));
     }
   } catch (err) {
     if (models.length === 0) throw err;

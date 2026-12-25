@@ -128,4 +128,21 @@ describe('ConnectorModelsModal', () => {
     expect(screen.getByRole('checkbox', { name: /composer-2\.5/i })).toBeChecked();
     expect(screen.queryByText(/no models have been discovered/i)).not.toBeInTheDocument();
   });
+
+  it('shows a stored image model the provider no longer lists as an image model', () => {
+    render(
+      <ConnectorModelsModal
+        connector={{ ...CONNECTOR, provider: 'openai', enabledModels: ['dall-e-3'] }}
+        modelCatalog={{ ...MODEL_CATALOG, discoveredTextModels: [], discoveredImageModels: [] }}
+        modelSearchQuery=""
+        onSearchChange={jest.fn()}
+        onToggleModel={jest.fn()}
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(screen.getByRole('checkbox', { name: /dall-e-3/i })).toBeChecked();
+    expect(screen.getByText('Image models')).toBeInTheDocument();
+    expect(screen.queryByText('Text models')).not.toBeInTheDocument();
+  });
 });

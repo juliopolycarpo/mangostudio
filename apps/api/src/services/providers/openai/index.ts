@@ -25,7 +25,12 @@ import { generateChatCompletionText, streamChatCompletionText } from './chat-com
 import { createOpenAIClient, type OpenAIAuthContext, validateOpenAIAuthContext } from './client';
 import { createOpenAIClientRuntimeLoader, type OpenAIClientRuntime } from './client-runtime';
 import { generateImageWithOpenAIClient } from './image-generation';
-import { listModelsWithCache, resolveAuthContext, secretService } from './model-catalog';
+import {
+  describeUnlistedOpenAIModel,
+  listModelsWithCache,
+  resolveAuthContext,
+  secretService,
+} from './model-catalog';
 import { extractReasoningChunks, extractReasoningFromCompleted } from './normalizers';
 import { openAIPromptCacheParams } from './prompt-cache';
 import { streamAgentTurnWithResponsesAPI, streamWithResponsesAPI } from './responses-stream';
@@ -84,6 +89,7 @@ const openAIProvider: AIProvider = {
 
   listModels: listModelsWithCache,
   isModelListIncomplete: listModelsWithCache.isIncomplete,
+  describeUnlistedModel: describeUnlistedOpenAIModel,
   invalidateModelCache: lifecycle.invalidateModelCache,
   invalidatePreparedRuntime: lifecycle.invalidatePreparedRuntime,
   syncConfigFileConnectors: secretService.syncConfigFileConnectors,

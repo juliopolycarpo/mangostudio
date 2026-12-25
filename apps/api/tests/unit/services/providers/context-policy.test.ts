@@ -138,7 +138,8 @@ describe('getModelContextLimit', () => {
     expect(getModelContextLimit('deepseek-chat')).toBe(65_536);
   });
 
-  it('returns 1M for DeepSeek V4 models', () => {
+  it('returns 1M for DeepSeek Flash and V4 models', () => {
+    expect(getModelContextLimit('deepseek-flash')).toBe(1_048_576);
     expect(getModelContextLimit('deepseek-v4-flash')).toBe(1_048_576);
     expect(getModelContextLimit('deepseek-v4-pro')).toBe(1_048_576);
   });

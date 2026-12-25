@@ -1,5 +1,6 @@
 import type { ModelCatalogResponse, ModelOption } from '@mangostudio/shared/catalog';
 import type { Connector } from '@mangostudio/shared/connectors';
+import { isImageModelId } from '@mangostudio/shared/utils/model-detection';
 
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
@@ -20,13 +21,14 @@ interface ConnectorModelsModalProps {
 }
 
 function tombstoneOption(modelId: string, provider: Connector['provider']): ModelOption {
+  const image = isImageModelId(modelId);
   return {
     modelId,
     resourceName: modelId,
     displayName: modelId,
     supportedActions: [],
     provider,
-    capabilities: { text: true, image: false, streaming: false },
+    capabilities: { text: !image, image, streaming: false },
   };
 }
 
@@ -44,7 +46,10 @@ function modelsForConnector(
   const tombs = connector.enabledModels
     .filter((modelId) => !known.has(modelId))
     .map((modelId) => tombstoneOption(modelId, connector.provider));
-  return { textModels: [...discoveredText, ...tombs], imageModels: discoveredImage };
+  return {
+    textModels: [...discoveredText, ...tombs.filter((model) => model.capabilities?.text)],
+    imageModels: [...discoveredImage, ...tombs.filter((model) => model.capabilities?.image)],
+  };
 }
 
 export function ConnectorModelsModal({

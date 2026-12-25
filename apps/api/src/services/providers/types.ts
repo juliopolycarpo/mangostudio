@@ -258,6 +258,11 @@ export interface AIProvider {
    * partial listing. The catalog then lists again soon instead of keeping it.
    */
   isModelListIncomplete?(userId: string): boolean;
+  /**
+   * What is known of a model `listModels` does not name, from its id alone. The
+   * catalog keeps such a model while a connector has it enabled.
+   */
+  describeUnlistedModel?(modelId: string): ModelInfo;
   invalidateModelCache?(userId?: string): void;
   /** Forgets which key each model runs on, and keeps the cached model list. */
   invalidatePreparedRuntime?(userId?: string): void;

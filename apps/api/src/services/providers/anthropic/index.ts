@@ -161,6 +161,22 @@ async function listKeyModels(apiKey: string): Promise<ModelInfo[]> {
   return models;
 }
 
+/** A Claude model known by id only: the capabilities of a current one, with its own reasoning. */
+function describeUnlistedClaudeModel(modelId: string): ModelInfo {
+  const reasoning = isReasoningModel(modelId);
+  return {
+    modelId,
+    displayName: modelId,
+    provider: 'anthropic',
+    inputTokenLimit: getAnthropicContextLimit(modelId),
+    capabilities: {
+      ...FALLBACK_MODELS[0].capabilities,
+      reasoning,
+      reasoningWithTools: reasoning,
+    },
+  };
+}
+
 interface PreparedAnthropicRuntime {
   readonly apiKey: string;
   readonly client: ReturnType<typeof createAnthropicClient>;
@@ -280,6 +296,7 @@ const anthropicProvider: AIProvider = {
   },
 
   isModelListIncomplete: listModelsWithCache.isIncomplete,
+  describeUnlistedModel: describeUnlistedClaudeModel,
 
   invalidateModelCache: lifecycle.invalidateModelCache,
   invalidatePreparedRuntime: lifecycle.invalidatePreparedRuntime,

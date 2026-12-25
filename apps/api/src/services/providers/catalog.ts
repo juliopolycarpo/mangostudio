@@ -163,22 +163,51 @@ export function createUnifiedModelCatalogService(
   }
 
   /**
-   * Collects the set of model IDs enabled across all connectors for a user.
+   * Collects the model IDs enabled across all connectors for a user, each with
+   * the providers whose connectors enable it.
    * Uses a single DB round-trip across all providers so that image-only
    * providers (e.g. DALL-E via OpenAI) are included alongside text providers.
    */
-  async function getEnabledModelIds(userId: string): Promise<Set<string>> {
-    const enabled = new Set<string>();
+  async function getEnabledModels(userId: string): Promise<Map<string, Set<ProviderType>>> {
+    const enabled = new Map<string, Set<ProviderType>>();
     const connectors = await listAllSecretMetadataFn(userId);
     for (const c of connectors) {
       try {
-        const models = parseStringArray(c.enabledModels);
-        for (const m of models) enabled.add(m);
+        for (const modelId of parseStringArray(c.enabledModels)) {
+          const providers = enabled.get(modelId) ?? new Set();
+          enabled.set(modelId, providers.add(c.provider as ProviderType));
+        }
       } catch {
         // Ignore parse errors
       }
     }
     return enabled;
+  }
+
+  /**
+   * Enabled models their own provider no longer lists. Without them a chat on a
+   * retired model would move to another one, maybe of another provider, with
+   * nothing said; kept, the vendor either still serves it or says why not.
+   * A provider that lists nothing has no working connector and keeps nothing.
+   */
+  function describeUnlistedModels(
+    enabled: ReadonlyMap<string, ReadonlySet<ProviderType>>,
+    fullCatalog: readonly ModelOption[]
+  ): ModelOption[] {
+    const listedBy = new Map<ProviderType, Set<string>>();
+    for (const { provider, modelId } of fullCatalog) {
+      if (!provider) continue;
+      listedBy.set(provider, (listedBy.get(provider) ?? new Set()).add(modelId));
+    }
+
+    const unlisted: ModelOption[] = [];
+    for (const [modelId, providers] of enabled) {
+      if ([...providers].some((provider) => listedBy.get(provider)?.has(modelId))) continue;
+      const owner = [...providers].find((provider) => listedBy.has(provider));
+      const info = owner && getProviderFn(owner).describeUnlistedModel?.(modelId);
+      if (info) unlisted.push(modelInfoToOption(info));
+    }
+    return unlisted;
   }
 
   interface RecalculateOptions {
@@ -198,23 +227,27 @@ export function createUnifiedModelCatalogService(
     startedAt: number,
     options: RecalculateOptions = {}
   ): Promise<ModelCatalogResponse> {
-    const enabledIds = await getEnabledModelIds(userId);
+    const enabled = await getEnabledModels(userId);
     const fullCatalog = options.catalog ?? fullCatalogs.get(userId) ?? [];
     const snap = snapshots.get(userId) ?? createEmptySnapshot();
 
-    const discoveredText = fullCatalog.filter((m) => m.capabilities?.text);
-    const discoveredImage = fullCatalog.filter((m) => m.capabilities?.image);
+    // Last, so that a turn without a chosen model does not start on one. An
+    // unlisted model replaces its namesake of a provider it is not enabled for.
+    const unlisted = describeUnlistedModels(enabled, fullCatalog);
+    const unlistedIds = new Set(unlisted.map((m) => m.modelId));
+    const allModels = [...fullCatalog.filter((m) => !unlistedIds.has(m.modelId)), ...unlisted];
+    const enabledModels = allModels.filter((m) => enabled.has(m.modelId));
 
     const next: ModelCatalogResponse = {
       ...snap,
       configured: true,
       status: 'ready',
       lastSyncedAt: options.markSynced ? now() : snap.lastSyncedAt,
-      allModels: fullCatalog,
-      discoveredTextModels: discoveredText,
-      discoveredImageModels: discoveredImage,
-      textModels: discoveredText.filter((m) => enabledIds.has(m.modelId)),
-      imageModels: discoveredImage.filter((m) => enabledIds.has(m.modelId)),
+      allModels,
+      discoveredTextModels: fullCatalog.filter((m) => m.capabilities?.text),
+      discoveredImageModels: fullCatalog.filter((m) => m.capabilities?.image),
+      textModels: enabledModels.filter((m) => m.capabilities?.text),
+      imageModels: enabledModels.filter((m) => m.capabilities?.image),
     };
     if (!isCurrent(userId, startedAt)) return next;
 
@@ -224,9 +257,10 @@ export function createUnifiedModelCatalogService(
   }
 
   function getCachedModel(userId: string, modelId: string): ModelOption | undefined {
+    // The snapshot first: it alone knows the models a provider no longer lists.
     return (
-      fullCatalogs.get(userId)?.find((model) => model.modelId === modelId) ??
-      snapshots.get(userId)?.allModels.find((model) => model.modelId === modelId)
+      snapshots.get(userId)?.allModels.find((model) => model.modelId === modelId) ??
+      fullCatalogs.get(userId)?.find((model) => model.modelId === modelId)
     );
   }
 

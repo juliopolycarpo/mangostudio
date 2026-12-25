@@ -28,6 +28,7 @@ import { OPENAI_IMAGE_TYPES } from '../core/attachment-content';
 import { selectConnectorRowsForModel } from '../core/connector-model-rows';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
 import { listModelsFromSources, withModelCache } from '../core/model-cache';
+import { explainUnknownModel } from '../core/model-not-offered';
 import type { ResponsesRequestPolicy } from '../core/responses-protocol/request-builder';
 import { streamAgentTurnWithResponses, streamResponses } from '../core/responses-protocol/stream';
 import { ProviderApiKeyMissingError } from '../core/secret-service';
@@ -48,6 +49,7 @@ import {
   fetchChatGptModelIds,
   getChatGptContextLimit,
   listChatGptModels,
+  toChatGptModelInfo,
 } from './model-catalog';
 
 export const CHATGPT_RESPONSES_POLICY: ResponsesRequestPolicy = {
@@ -215,7 +217,10 @@ const chatGptProvider: AIProvider = {
 
   async *generateAgentTurnStream(req: AgentTurnRequest): AsyncIterable<AgentEvent> {
     yield* streamWithAuthRetry(req.userId, req.modelName, (client) =>
-      streamAgentTurnWithResponses(client, req, CHATGPT_RESPONSES_POLICY)
+      explainUnknownModel(
+        req.modelName,
+        streamAgentTurnWithResponses(client, req, CHATGPT_RESPONSES_POLICY)
+      )
     );
   },
 
@@ -224,6 +229,7 @@ const chatGptProvider: AIProvider = {
   },
 
   isModelListIncomplete: listModelsWithCache.isIncomplete,
+  describeUnlistedModel: toChatGptModelInfo,
 
   invalidateModelCache: listModelsWithCache.invalidate,
 
