@@ -1,19 +1,19 @@
 import { Database } from 'bun:sqlite';
 import { constants } from 'node:fs';
 import {
-  chmod,
   link,
   lstat,
-  mkdir,
   mkdtemp,
   open,
   opendir,
+  readdir,
   realpath,
   rm,
   stat,
   writeFile,
 } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { Readable } from 'node:stream';
 
 import {
   BACKUP_LIMITS,
@@ -25,11 +25,14 @@ import Value from 'typebox/value';
 
 import { getConfigEnvFilePath, type MangoConfig } from '../lib/config';
 import { resolveLegacyAtomicWritePath } from '../lib/path-containment';
+import { type ArchiveMember, writeArchive } from './archive-writer';
 import { acquireCaptureLock } from './capture-lock';
 import { BACKUP_EXCLUSIONS, redactBackupDatabase } from './privacy';
 import { protectStaging } from './private-staging';
 
 export const CAPTURE_LIMITS = BACKUP_LIMITS;
+
+const READ_CHUNK_BYTES = 256 * 1024;
 
 export interface CaptureOptions {
   output: string;
@@ -71,34 +74,34 @@ function describeBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
-function overFileLimit(path: string, bytes: number): Error {
+function overFileLimit(path: string, bytes: number, limit: number): Error {
   return refusal(
     path,
-    `it has ${describeBytes(bytes)}, over the byte limit of ${describeBytes(CAPTURE_LIMITS.fileBytes)} per file.`,
+    `it has ${describeBytes(bytes)}, over the byte limit of ${describeBytes(limit)} per file.`,
     'Move it out of the folder and run the backup again.'
   );
 }
 
-function overDatabaseLimit(bytes: number): Error {
+function overDatabaseLimit(bytes: number, limit: number): Error {
   return refusal(
     'database.sqlite',
-    `the database has ${describeBytes(bytes)}, over the byte limit of ${describeBytes(CAPTURE_LIMITS.fileBytes)} per file.`,
+    `the database has ${describeBytes(bytes)}, over the byte limit of ${describeBytes(limit)} per file.`,
     'Copy the database file by hand while the Hub is stopped.'
   );
 }
 
-function overTotalLimit(path: string): Error {
+function overTotalLimit(path: string, limit: number): Error {
   return refusal(
     path,
-    `the archive would pass the byte limit of ${describeBytes(CAPTURE_LIMITS.totalBytes)} for all files.`,
+    `the archive would pass the byte limit of ${describeBytes(limit)} for all files.`,
     `Move large files out of the folders and run the backup again. ${LEAVE_OUT_CHECKPOINTS}`
   );
 }
 
-function overCountLimit(path: string): Error {
+function overCountLimit(path: string, limit: number): Error {
   return refusal(
     path,
-    `there are more than ${CAPTURE_LIMITS.files} files and folders.`,
+    `there are more than ${limit} files and folders.`,
     `Move some out and run the backup again. ${LEAVE_OUT_CHECKPOINTS}`
   );
 }
@@ -191,14 +194,17 @@ function excludedName(name: string, parent: string): boolean {
   );
 }
 
-/** Copy with bounded reads so a growing source cannot exhaust staging. */
-async function copyBounded(
+/**
+ * Reads a regular file in chunks and requires the size the walk saw, because the archive names
+ * a member's size before its bytes. `onChunk` sees every chunk, for the hash.
+ */
+async function* readFileOfSize(
   source: string,
-  destination: string,
   archivePath: string,
-  maxBytes: number,
+  size: number,
+  onChunk: (chunk: Uint8Array) => void,
   signal?: AbortSignal
-): Promise<void> {
+): AsyncGenerator<Uint8Array> {
   // A regular file from the walk may be replaced by a FIFO before open.
   const input = await open(
     source,
@@ -209,41 +215,113 @@ async function copyBounded(
     if (!metadata.isFile() || metadata.nlink !== 1) {
       throw refusal(archivePath, 'it is not a regular file any more.', STOP_WRITERS);
     }
-    const output = await open(destination, 'wx', 0o600);
-    try {
-      const buffer = Buffer.alloc(64 * 1024);
-      let total = 0;
-      for (;;) {
-        check(signal);
-        const { bytesRead } = await input.read(buffer, 0, buffer.length, null);
-        if (bytesRead === 0) break;
-        total += bytesRead;
-        if (total > maxBytes)
-          throw refusal(
-            archivePath,
-            'it grew over the byte limit during the backup.',
-            STOP_WRITERS
-          );
-        let written = 0;
-        while (written < bytesRead) {
-          check(signal);
-          const { bytesWritten } = await output.write(
-            buffer,
-            written,
-            bytesRead - written,
-            total - bytesRead + written
-          );
-          if (bytesWritten <= 0)
-            throw refusal(archivePath, 'its copy could not be written.', FREE_SPACE);
-          written += bytesWritten;
-        }
+    let total = 0;
+    for (;;) {
+      check(signal);
+      // A new buffer per read: the compressor still holds the previous one.
+      const buffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+      const { bytesRead } = await input.read(buffer, 0, buffer.length, null);
+      total += bytesRead;
+      if (total > size || (bytesRead === 0 && total < size)) {
+        throw refusal(archivePath, 'its size changed during capture.', STOP_WRITERS);
       }
-    } finally {
-      await output.close();
+      if (bytesRead === 0) return;
+      const chunk = buffer.subarray(0, bytesRead);
+      onChunk(chunk);
+      yield chunk;
     }
   } finally {
     await input.close();
   }
+}
+
+/** Removes every directory, also when an earlier one fails, and then reports the first failure. */
+async function removeDirectories(directories: ReadonlyArray<string | undefined>): Promise<void> {
+  const removals = await Promise.allSettled(
+    directories.flatMap((directory) =>
+      directory ? [rm(directory, { recursive: true, force: true })] : []
+    )
+  );
+  const failed = removals.find((removal) => removal.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
+const DATABASE_STAGING_PREFIX = '.mango-backup-database-';
+
+/**
+ * A private folder beside the live database. The first copy still holds every credential, so it
+ * never goes to the folder of the archive, which can be a synced folder or a removable drive.
+ *
+ * Also removes what a capture that crashed left here. The caller holds the capture lock, so no
+ * other capture of this database is running.
+ */
+async function createDatabaseStaging(databasePath: string): Promise<string> {
+  const directory = dirname(databasePath);
+  for (const name of await readdir(directory)) {
+    if (!name.startsWith(DATABASE_STAGING_PREFIX)) continue;
+    await rm(join(directory, name), { recursive: true, force: true });
+  }
+  const staging = await mkdtemp(join(directory, DATABASE_STAGING_PREFIX));
+  try {
+    await protectStaging(staging);
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true });
+    throw error;
+  }
+  return staging;
+}
+
+/**
+ * Writes the redacted database to `<staging>/database.sqlite`. Every step works on files, so a
+ * large database needs disk space and not memory.
+ */
+async function stageDatabase(
+  databasePath: string,
+  staging: string,
+  checkpoints: boolean
+): Promise<string> {
+  const rawPath = join(staging, 'database-unredacted.sqlite');
+  const redactedPath = join(staging, 'database.sqlite');
+  // SQLite accepts an empty target, so neither file is ever readable by others.
+  await writeFile(rawPath, '', { mode: 0o600, flag: 'wx' });
+  await writeFile(redactedPath, '', { mode: 0o600, flag: 'wx' });
+  try {
+    // A second connection: the one that holds the write reservation is inside a transaction,
+    // where SQLite refuses VACUUM. The copy includes the committed write-ahead log.
+    const reader = new Database(databasePath, { create: false });
+    try {
+      reader.query('VACUUM INTO ?').run(rawPath);
+    } finally {
+      reader.close();
+    }
+    const raw = new Database(rawPath, { create: false });
+    try {
+      // This file is thrown away whatever happens, so it needs neither a journal nor a sync.
+      raw.exec('PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;');
+      redactBackupDatabase(raw, checkpoints);
+      // Copies live rows only, which leaves the deleted credential bytes behind.
+      raw.query('VACUUM INTO ?').run(redactedPath);
+    } finally {
+      raw.close();
+    }
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 'SQLITE_FULL') {
+      throw refusal('database.sqlite', 'the disk is full.', FREE_SPACE);
+    }
+    throw error;
+  }
+  await rm(rawPath);
+  return redactedPath;
+}
+
+function encodeManifest(manifest: BackupManifest): Uint8Array {
+  if (!Value.Check(BackupManifestSchema, manifest)) {
+    const [invalid] = Value.Errors(BackupManifestSchema, manifest);
+    throw new Error(
+      `Invalid backup manifest at ${invalid?.instancePath ?? '/'}: ${invalid?.message ?? 'unknown shape'}. This is a bug in MangoStudio; please report it.`
+    );
+  }
+  return new TextEncoder().encode(JSON.stringify(manifest));
 }
 
 /**
@@ -254,8 +332,13 @@ export async function captureBackup(
   config: MangoConfig,
   options: CaptureOptions,
   version: string,
-  hooks: { afterFilesStaged?: () => Promise<void> } = {}
+  hooks: {
+    /** Runs once every file is in the archive, before the check for changes. */
+    afterFilesStaged?: () => Promise<void>;
+    limits?: Partial<Record<keyof typeof BACKUP_LIMITS, number>>;
+  } = {}
 ): Promise<BackupManifest> {
+  const limits = { ...CAPTURE_LIMITS, ...hooks.limits };
   check(options.signal);
   if (config.database.path === ':memory:') throw new Error('Backup requires a persisted database.');
   // Consult the filesystem before simplifying these selectors: lexical '..'
@@ -368,6 +451,7 @@ export async function captureBackup(
   );
   const release = await acquireCaptureLock(databasePath);
   let staging: string | undefined;
+  let databaseStaging: string | undefined;
   let source: Database | undefined;
   let published = false;
   let entriesSeen = 0;
@@ -375,36 +459,15 @@ export async function captureBackup(
     check(options.signal);
     staging = await mkdtemp(join(dirname(output), '.mango-backup-'));
     await protectStaging(staging);
-    if ((await stat(databasePath)).size > CAPTURE_LIMITS.fileBytes)
-      throw overDatabaseLimit((await stat(databasePath)).size);
+    databaseStaging = await createDatabaseStaging(databasePath);
     source = new Database(databasePath, { create: false });
     source.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE');
     const pages = source.query('PRAGMA page_count').get() as { page_count: number };
     const pageSize = source.query('PRAGMA page_size').get() as { page_size: number };
-    if (pages.page_count * pageSize.page_size > CAPTURE_LIMITS.fileBytes) {
-      throw overDatabaseLimit(pages.page_count * pageSize.page_size);
-    }
-    // serialize() includes the committed WAL state while the write reservation
-    // prevents a concurrent DB writer from changing referenced media rows.
-    const serialized = source.serialize();
-    if (serialized.byteLength > CAPTURE_LIMITS.fileBytes) {
-      throw overDatabaseLimit(serialized.byteLength);
-    }
-    // sqlite3_deserialize cannot reopen an in-memory WAL database. The bytes
-    // already contain committed WAL pages; reset only this private image's
-    // read/write format header to rollback mode (SQLite deserialize contract).
-    serialized[18] = 1;
-    serialized[19] = 1;
-    const snapshot = Database.deserialize(serialized);
-    try {
-      redactBackupDatabase(snapshot, options.checkpoints);
-      const bytes = snapshot.serialize();
-      if (bytes.byteLength > CAPTURE_LIMITS.totalBytes) throw overTotalLimit('database.sqlite');
-      await writeFile(join(staging, 'database.sqlite'), bytes, { mode: 0o600 });
-    } finally {
-      snapshot.close();
-    }
-    const files: Record<string, Uint8Array> = {};
+    const databaseBytes = pages.page_count * pageSize.page_size;
+    if (databaseBytes > limits.fileBytes) throw overDatabaseLimit(databaseBytes, limits.fileBytes);
+    // The reservation keeps a concurrent writer from changing the referenced media rows.
+    const stagedDatabase = await stageDatabase(databasePath, databaseStaging, options.checkpoints);
     const manifest: BackupManifest = {
       format: 'mangostudio-backup',
       schemaVersion: 1,
@@ -428,46 +491,35 @@ export async function captureBackup(
       const value = await lstat(path, { bigint: true });
       return `${value.dev}:${value.ino}:${value.mode}:${value.size}:${value.mtimeNs}:${value.ctimeNs}`;
     };
-    const add = async (name: string, path: string) => {
+    /** Adds one file to the manifest while the archive reads it. */
+    const member = (name: string, path: string, size: number): ArchiveMember => {
       check(options.signal);
-      const file = Bun.file(path);
-      const size = (await stat(path)).size;
-      if (size > CAPTURE_LIMITS.fileBytes) throw overFileLimit(name, size);
-      if (totalBytes + size > CAPTURE_LIMITS.totalBytes) throw overTotalLimit(name);
-      if (manifest.files.length >= CAPTURE_LIMITS.files) throw overCountLimit(name);
-      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (size > limits.fileBytes) throw overFileLimit(name, size, limits.fileBytes);
+      if (totalBytes + size > limits.totalBytes) throw overTotalLimit(name, limits.totalBytes);
+      if (manifest.files.length >= limits.files) throw overCountLimit(name, limits.files);
       totalBytes += size;
-      manifest.files.push({
-        path: name,
-        sizeBytes: size,
-        sha256: new Bun.CryptoHasher('sha256').update(bytes).digest('hex'),
-      });
-      files[name] = bytes;
+      async function* hashedContent(): AsyncGenerator<Uint8Array> {
+        const hash = new Bun.CryptoHasher('sha256');
+        try {
+          yield* readFileOfSize(path, name, size, (chunk) => hash.update(chunk), options.signal);
+        } catch (error) {
+          throw unreadable(name, error);
+        }
+        manifest.files.push({ path: name, sizeBytes: size, sha256: hash.digest('hex') });
+      }
+      return { name, size, content: hashedContent() };
     };
-    await add('database.sqlite', join(staging, 'database.sqlite'));
-    // Reconstruct a portable configuration; raw config and .env are never copied.
-    await writeFile(
-      join(staging, 'config.json'),
-      JSON.stringify({
-        schemaVersion: 1,
-        compression: 'gzip',
-        roots: Object.fromEntries(resolvedRoots.map((root) => [root.id, root.id])),
-        ...(options.includeSecrets && { auth: { secret: config.auth.secret } }),
-      }),
-      { mode: 0o600 }
-    );
-    await add('config.json', join(staging, 'config.json'));
-    const walk = async (
+    const walk = async function* (
       root: string,
       path: string,
       prefix: string,
       depth: number
-    ): Promise<void> => {
+    ): AsyncGenerator<ArchiveMember> {
       check(options.signal);
-      if (depth > CAPTURE_LIMITS.depth) {
+      if (depth > limits.depth) {
         throw refusal(
           prefix,
-          `it is nested deeper than the depth limit of ${CAPTURE_LIMITS.depth} folders.`,
+          `it is nested deeper than the depth limit of ${limits.depth} folders.`,
           'Move it closer to the top folder and run the backup again.'
         );
       }
@@ -491,25 +543,13 @@ export async function captureBackup(
       }
       fingerprints.set(prefix, { source: path, seen: await fingerprint(path) });
       if (meta.isFile()) {
-        if (meta.size > CAPTURE_LIMITS.fileBytes) throw overFileLimit(prefix, meta.size);
-        if (totalBytes + meta.size > CAPTURE_LIMITS.totalBytes) throw overTotalLimit(prefix);
-        const staged = join(staging as string, prefix);
-        await mkdir(dirname(staged), { recursive: true, mode: 0o700 });
-        await copyBounded(
-          path,
-          staged,
-          prefix,
-          Math.min(CAPTURE_LIMITS.fileBytes, CAPTURE_LIMITS.totalBytes - totalBytes),
-          options.signal
-        );
-        await chmod(staged, 0o600);
-        await add(prefix, staged);
+        yield member(prefix, path, meta.size);
         return;
       }
       const names: string[] = [];
       const directory = await opendir(path);
       for await (const entry of directory) {
-        if (++entriesSeen > CAPTURE_LIMITS.files) throw overCountLimit(prefix);
+        if (++entriesSeen > limits.files) throw overCountLimit(prefix, limits.files);
         names.push(entry.name);
       }
       const folded = new Set<string>();
@@ -525,75 +565,72 @@ export async function captureBackup(
           continue;
         }
         folded.add(key);
-        await walk(root, join(path, name), child, depth + 1).catch((error: unknown) => {
+        try {
+          yield* walk(root, join(path, name), child, depth + 1);
+        } catch (error) {
           throw unreadable(child, error);
-        });
+        }
       }
     };
-    for (const root of resolvedRoots) {
-      if (!root.present) continue;
-      await walk(root.source, root.source, root.id, 0).catch((error: unknown) => {
-        throw unreadable(root.id, error);
+    /** Every member in archive order. The manifest is last, because it holds their hashes. */
+    const archiveMembers = async function* (): AsyncGenerator<ArchiveMember> {
+      yield member('database.sqlite', stagedDatabase, (await stat(stagedDatabase)).size);
+      // Reconstruct a portable configuration; raw config and .env are never copied.
+      const configPath = join(staging as string, 'config.json');
+      const configText = JSON.stringify({
+        schemaVersion: 1,
+        compression: 'gzip',
+        roots: Object.fromEntries(resolvedRoots.map((root) => [root.id, root.id])),
+        ...(options.includeSecrets && { auth: { secret: config.auth.secret } }),
       });
-    }
-    await hooks.afterFilesStaged?.();
-    for (const root of resolvedRoots.filter((root) => !root.present)) {
-      try {
-        await lstat(root.source);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-        throw error;
+      await writeFile(configPath, configText, { mode: 0o600 });
+      yield member('config.json', configPath, Buffer.byteLength(configText));
+      for (const root of resolvedRoots) {
+        if (!root.present) continue;
+        try {
+          yield* walk(root.source, root.source, root.id, 0);
+        } catch (error) {
+          throw unreadable(root.id, error);
+        }
       }
-      throw refusal(root.id, 'the folder appeared: it changed during capture.', STOP_WRITERS);
-    }
-    // Fail the entire capture if any observed file/directory changed or disappeared.
-    for (const [name, { source: path, seen }] of fingerprints) {
+      await hooks.afterFilesStaged?.();
+      await assertUnchanged();
+      const manifestBytes = encodeManifest(manifest);
+      if (totalBytes + manifestBytes.byteLength > limits.totalBytes) {
+        throw overTotalLimit('manifest.json', limits.totalBytes);
+      }
       check(options.signal);
-      const now = await fingerprint(path).catch((error: unknown) => {
-        throw unreadable(name, error);
-      });
-      if (now !== seen) throw refusal(name, 'it changed during capture.', STOP_WRITERS);
-    }
-    if (!Value.Check(BackupManifestSchema, manifest)) {
-      const [invalid] = Value.Errors(BackupManifestSchema, manifest);
-      throw new Error(
-        `Invalid backup manifest at ${invalid?.instancePath ?? '/'}: ${invalid?.message ?? 'unknown shape'}. This is a bug in MangoStudio; please report it.`
-      );
-    }
-    const manifestBytes = new TextEncoder().encode(JSON.stringify(manifest));
-    if (
-      manifestBytes.byteLength > CAPTURE_LIMITS.fileBytes ||
-      totalBytes + manifestBytes.byteLength > CAPTURE_LIMITS.totalBytes
-    ) {
-      throw overTotalLimit('manifest.json');
-    }
-    await writeFile(join(staging, 'manifest.json'), manifestBytes, { mode: 0o600 });
-    files['manifest.json'] = manifestBytes;
-    check(options.signal);
+      yield {
+        name: 'manifest.json',
+        size: manifestBytes.byteLength,
+        content: Readable.from([manifestBytes]),
+      };
+    };
+    /** Fails the entire capture if any observed file or directory changed or disappeared. */
+    const assertUnchanged = async () => {
+      for (const root of resolvedRoots.filter((root) => !root.present)) {
+        try {
+          await lstat(root.source);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+          throw error;
+        }
+        throw refusal(root.id, 'the folder appeared: it changed during capture.', STOP_WRITERS);
+      }
+      for (const [name, { source: path, seen }] of fingerprints) {
+        check(options.signal);
+        const now = await fingerprint(path).catch((error: unknown) => {
+          throw unreadable(name, error);
+        });
+        if (now !== seen) throw refusal(name, 'it changed during capture.', STOP_WRITERS);
+      }
+    };
     const archivePath = join(staging, 'archive.tar.gz');
-    await Bun.Archive.write(archivePath, files, { compress: 'gzip', level: 6 });
-    // Inspect and flush the same opened file, rather than checking a pathname
-    // and reopening a potentially different entry. Staging is owner-private;
-    // O_NOFOLLOW also refuses a substituted final symlink where supported.
-    // Windows FlushFileBuffers requires write access on the descriptor.
-    const archiveHandle = await open(archivePath, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0));
     try {
-      const archive = await archiveHandle.stat();
-      if (!archive.isFile()) {
-        throw new Error(
-          `Backup archive ${archivePath} is not a regular file any more. Choose a folder that only your user can write to.`
-        );
-      }
-      if (archive.size > CAPTURE_LIMITS.archiveBytes) {
-        throw new Error(
-          `Backup archive has ${describeBytes(archive.size)}, over the compressed byte limit of ${describeBytes(CAPTURE_LIMITS.archiveBytes)}. ${LEAVE_OUT_CHECKPOINTS}`
-        );
-      }
-      check(options.signal);
-      await archiveHandle.chmod(0o600);
-      await archiveHandle.sync();
-    } finally {
-      await archiveHandle.close();
+      await writeArchive(archivePath, archiveMembers(), new Date(manifest.createdAt));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOSPC') throw error;
+      throw refusal(basename(output), 'the disk is full.', FREE_SPACE);
     }
     // Same-directory staging guarantees the same filesystem. Once the
     // exclusive link succeeds, the archive is complete and belongs to its caller.
@@ -607,7 +644,7 @@ export async function captureBackup(
         source?.close();
       } finally {
         try {
-          if (staging) await rm(staging, { recursive: true, force: true });
+          await removeDirectories([databaseStaging, staging]);
         } finally {
           await release();
         }

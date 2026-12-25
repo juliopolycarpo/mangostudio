@@ -85,18 +85,25 @@ sob IDs de raízes. O manifesto schema-first registra versões, data, modo de co
 origens configuradas, exclusões, opções e SHA-256/tamanho de cada membro de dados. Hashes
 não estabelecem confiança. A futura restauração deverá validar caminhos, tipos e limites.
 
-Limites: 10.000 entradas lidas, 10.000 membros de dados, 32 MiB por arquivo (incluindo banco),
-128 MiB de dados expandidos, 140 MiB comprimidos e profundidade 32. A compressão usa gzip
-nível 6. Nomes reservados do Windows, caracteres proibidos, pontos/espaços finais e colisões
-de caixa/Unicode são recusados. O staging fica ao lado do destino, com diretório 0700 e
-arquivos 0600 em POSIX. No Windows, whoami resolve o SID do usuário e icacls remove grants herdados e concede acesso
+O arquivo é escrito em fluxo, então a memória não cresce com o tamanho dos dados; cresce com o
+número de arquivos, porque o manifesto cita cada um. Limites: 200.000 entradas lidas, 200.000
+membros de dados, 256 GiB por arquivo (incluindo o banco), 1 TiB de dados expandidos e
+profundidade 32. O destino precisa de espaço para o arquivo, e a pasta do banco, até terminar, para duas
+cópias dele. A compressão usa gzip nível 6. Nomes com mais de 100 bytes ou não ASCII e arquivos de
+8 GiB ou mais usam um cabeçalho pax, que todo `tar` atual lê. Para conferir os hashes, extraia em
+uma pasta nova e privada; a [página em inglês](../operations/backup.md#format-limits-and-outcomes)
+traz os comandos. Nomes reservados do Windows, caracteres proibidos, pontos/espaços finais e
+colisões de caixa/Unicode ficam de fora. As cópias do banco são feitas em uma pasta
+`.mango-backup-database-*` ao lado do banco, nunca no destino, porque a primeira ainda contém
+credenciais; a próxima captura remove as que uma interrupção deixou. O restante do staging fica ao
+lado do destino. Ambos usam diretório 0700 e arquivos 0600 em POSIX. No Windows, whoami resolve o SID do usuário e icacls remove grants herdados e concede acesso
 somente a esse usuário antes de copiar dados. Se isso falhar, a captura é recusada. Use também
 um diretório de destino privado. Tamanho, permissões e sincronização do arquivo usam o mesmo
 descritor aberto. Quando O_NOFOLLOW é suportado, um link simbólico substituído é recusado.
 O hard link final ainda usa um nome dentro do staging privado: a proteção impede alterações
 por outras contas sem privilégios, não por um processo hostil executado como o mesmo usuário.
 Cancelamentos
-são observados entre operações limitadas; uma operação SQLite/compressão em curso termina
+são observados entre operações limitadas; uma operação SQLite em curso termina
 antes da observação do cancelamento.
 
 O arquivo é sincronizado e publicado por hard link atômico exclusivo. Falhas e

@@ -49,7 +49,10 @@ export const BACKUP_EXCLUSIONS = [
   'symlinks, hard links, special files and names another system cannot store',
 ];
 
-/** Redact only the private snapshot, then vacuum away deleted credential bytes. */
+/**
+ * Redact only a private copy. Deleted bytes can stay in its free pages, so the caller copies the
+ * live rows out with VACUUM INTO before anything leaves the machine.
+ */
 export function redactBackupDatabase(db: Database, checkpoints: boolean): void {
   db.exec('PRAGMA foreign_keys=OFF; PRAGMA secure_delete=ON;');
   const tables = new Set(
@@ -89,7 +92,6 @@ export function redactBackupDatabase(db: Database, checkpoints: boolean): void {
           state=CASE WHEN state IN ('accepted', 'running') THEN 'unresolved' ELSE state END`);
   }
   if (!checkpoints && tables.has('file_checkpoints')) db.exec('DELETE FROM file_checkpoints');
-  db.exec('VACUUM');
 }
 
 /** Keeps the known fields of each provider's settings while their values fit the schema. */

@@ -14,7 +14,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { BackupManifestSchema } from '@mangostudio/shared/backup';
@@ -53,6 +53,29 @@ afterAll(() => {
   if (retainedCaptureRoots.length)
     console.error('[remove-fixture-dir] retained capture roots', retainedCaptureRoots);
 });
+
+/**
+ * Unpacks the archive with the system's own tar and checks every hash, the way
+ * docs/operations/backup.md tells a user to.
+ */
+async function expectVerifiedByTar(
+  archive: string,
+  files: readonly { path: string; sizeBytes: number; sha256: string }[]
+): Promise<void> {
+  const directory = await mkdtemp(join(tmpdir(), 'mango-capture-unpacked-'));
+  captureRoots.push({ role: 'capture-unpacked', path: directory });
+  const tar = Bun.spawnSync(['tar', '-xzf', basename(archive), '-C', directory], {
+    cwd: dirname(archive),
+  });
+  expect(tar.exitCode, tar.stderr.toString()).toBe(0);
+  for (const { path, sizeBytes, sha256 } of files) {
+    const unpacked = Bun.file(join(directory, path));
+    expect(unpacked.size, path).toBe(sizeBytes);
+    const hash = new Bun.CryptoHasher('sha256');
+    for await (const chunk of unpacked.stream()) hash.update(chunk);
+    expect(hash.digest('hex'), path).toBe(sha256);
+  }
+}
 
 async function capturePaths() {
   // Capture resolves paths before I/O. Keep race fixture paths identical
@@ -185,7 +208,9 @@ it('reserves the write boundary, rejects a mutation race and cleans private stag
   const { root, config, db, output } = await fixture();
   const barrier = {
     async afterFilesStaged() {
-      const staging = (await readdir(root)).find((name) => name.startsWith('.mango-backup-'));
+      const staging = (await readdir(root)).find((name) =>
+        name.startsWith('.mango-backup-database-')
+      );
       expect(staging).toBeDefined();
       if (process.platform !== 'win32') {
         expect((await lstat(join(root, staging as string))).mode & 0o777).toBe(0o700);
@@ -211,6 +236,31 @@ it('reserves the write boundary, rejects a mutation race and cleans private stag
     )
   ).toEqual([]);
   expect(await Bun.file(output).exists()).toBe(false);
+});
+
+it('keeps the unredacted database copy out of the destination folder', async () => {
+  const { root, config, output } = await fixture();
+  const destination = join(root, 'synced');
+  await mkdir(destination);
+  // What a capture that was killed left behind.
+  await mkdir(join(root, '.mango-backup-database-killed'));
+  await writeFile(join(root, '.mango-backup-database-killed', 'database-unredacted.sqlite'), 'old');
+  await captureBackup(
+    config,
+    { output: join(destination, basename(output)), checkpoints: true, includeSecrets: false },
+    'test',
+    {
+      async afterFilesStaged() {
+        const inDestination = await readdir(destination, { recursive: true });
+        expect(
+          inDestination.filter((name) => name.endsWith('.sqlite')),
+          'database files in the destination folder'
+        ).toEqual([]);
+        expect(await readdir(root)).not.toContain('.mango-backup-database-killed');
+      },
+    }
+  );
+  expect((await readdir(root)).filter((name) => name.startsWith('.mango-backup'))).toEqual([]);
 });
 
 it('cancels after staging without publishing or retaining temporary files', async () => {
@@ -465,7 +515,7 @@ it.each(['original archive', 'successor'])(
   }
 );
 
-it('opens the staged archive with write access for the publication flush', async () => {
+it('writes and flushes the archive through one exclusive descriptor', async () => {
   const { config, output } = await fixture();
   const open = fs.open;
   const flagsSeen: number[] = [];
@@ -479,7 +529,9 @@ it('opens the staged archive with write access for the publication flush', async
   try {
     await captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test');
     expect(flagsSeen).toHaveLength(1);
-    expect((flagsSeen[0] ?? 0) & constants.O_RDWR).toBe(constants.O_RDWR);
+    // Windows can flush only a descriptor that may write.
+    const expected = constants.O_RDWR | constants.O_CREAT | constants.O_EXCL;
+    expect((flagsSeen[0] ?? 0) & expected).toBe(expected);
     expect(await Bun.file(output).exists()).toBe(true);
   } finally {
     opener.mockRestore();
@@ -688,18 +740,18 @@ it.each(['COM¹', 'lpt².txt', 'COM³.tar.gz'])(
   }
 );
 
-it('rejects an already occupied destination before serializing the database', async () => {
+it('rejects an already occupied destination before staging anything', async () => {
   const { config, output } = await fixture();
   await writeFile(output, 'existing archive', { flag: 'wx' });
-  const serialize = spyOn(Database.prototype, 'serialize');
+  const stage = spyOn(fs, 'mkdtemp');
   try {
     await expect(
       captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
     ).rejects.toThrow('Backup destination already exists');
-    expect(serialize).not.toHaveBeenCalled();
+    expect(stage).not.toHaveBeenCalled();
     expect(await readFile(output, 'utf8')).toBe('existing archive');
   } finally {
-    serialize.mockRestore();
+    stage.mockRestore();
   }
 });
 
@@ -724,12 +776,15 @@ it('preserves a destination that appears after the early availability check', as
 it('refuses an oversized file before copying and preserves an existing destination', async () => {
   const { root, config, output } = await fixture();
   const large = join(config.uploads.dir, 'large.bin');
+  const mebibyte = 1024 * 1024;
   await writeFile(large, '');
-  await truncate(large, CAPTURE_LIMITS.fileBytes + 1);
+  await truncate(large, mebibyte + 1);
   await expect(
-    captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
+    captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test', {
+      limits: { fileBytes: mebibyte },
+    })
   ).rejects.toThrow(
-    'Backup stopped at "uploads/large.bin": it has 32.0 MiB, over the byte limit of 32.0 MiB per file. Move it out'
+    'Backup stopped at "uploads/large.bin": it has 1.0 MiB, over the byte limit of 1.0 MiB per file. Move it out'
   );
   await rm(large);
   await writeFile(output, 'existing archive');
@@ -997,25 +1052,30 @@ it.skipIf(process.platform === 'win32')(
   }
 );
 
-it('refuses an oversized serialized image before deserializing it', async () => {
+it('refuses a database over the limit before copying it', async () => {
+  const { root, config, output } = await fixture();
+  await expect(
+    captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test', {
+      limits: { fileBytes: 4096 },
+    })
+  ).rejects.toThrow('Backup stopped at "database.sqlite": the database has 0.1 MiB');
+  expect((await readdir(root)).some((name) => name.startsWith('.mango-backup'))).toBe(false);
+});
+
+it.each([
+  {
+    limits: { totalBytes: 64 * 1024 },
+    message: /for all files\. Move large files.*--no-checkpoints/,
+  },
+  { limits: { files: 2 }, message: /there are more than 2 files and folders\./ },
+])('says which limit stopped it: $limits', async ({ limits, message }) => {
   const { config, output } = await fixture();
-  const serialize = Database.prototype.serialize;
-  const oversizedSerializer = spyOn(Database.prototype, 'serialize').mockImplementationOnce(
-    function (this: Database, name?: string) {
-      const image = serialize.call(this, name);
-      const oversized = Buffer.alloc(CAPTURE_LIMITS.fileBytes + 1);
-      image.copy(oversized);
-      return oversized;
-    }
-  );
-  try {
-    await expect(
-      captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-    ).rejects.toThrow('Backup stopped at "database.sqlite": the database has 32.0 MiB');
-    expect(await Bun.file(output).exists()).toBe(false);
-  } finally {
-    oversizedSerializer.mockRestore();
-  }
+  await writeFile(join(config.uploads.dir, 'big.bin'), new Uint8Array(64 * 1024));
+  await writeFile(join(config.uploads.dir, 'second.bin'), 'second');
+  await expect(
+    captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test', { limits })
+  ).rejects.toThrow(message);
+  expect(await Bun.file(output).exists()).toBe(false);
 });
 
 it.skipIf(process.platform === 'win32')(
@@ -1024,27 +1084,76 @@ it.skipIf(process.platform === 'win32')(
     const { root, config, output } = await fixture();
     const target = join(root, 'outside-staging.txt');
     await writeFile(target, 'this is not an archive', { mode: 0o644 });
-    const originalMode = (await lstat(target)).mode & 0o777;
-    const writeArchive = Bun.Archive.write;
-    const substituteArchive = spyOn(Bun.Archive, 'write').mockImplementationOnce(
-      async (path, data, options) => {
-        await writeArchive(path, data, options);
-        await rm(path);
-        await symlink(target, path);
-      }
-    );
-    try {
-      await expect(
-        captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-      ).rejects.toThrow(/symbolic link|ELOOP/iu);
-      expect(substituteArchive).toHaveBeenCalledTimes(1);
-      expect(await Bun.file(output).exists()).toBe(false);
-      expect((await lstat(target)).mode & 0o777).toBe(originalMode);
-    } finally {
-      substituteArchive.mockRestore();
-    }
+    await using targetFile = await fs.open(target, 'r');
+    const originalMode = (await targetFile.stat()).mode & 0o777;
+    const substituteArchive = {
+      async afterFilesStaged() {
+        const staging = (await readdir(root)).find((name) =>
+          /^\.mango-backup-(?!database-)/.test(name)
+        );
+        const archive = join(root, staging as string, 'archive.tar.gz');
+        await rm(archive);
+        await symlink(target, archive);
+      },
+    };
+    await expect(
+      captureBackup(
+        config,
+        { output, checkpoints: true, includeSecrets: false },
+        'test',
+        substituteArchive
+      )
+    ).rejects.toThrow(/Backup archive .* was replaced while it was written/);
+    expect(await Bun.file(output).exists()).toBe(false);
+    expect((await targetFile.stat()).mode & 0o777).toBe(originalMode);
+    expect(await targetFile.readFile('utf8')).toBe('this is not an archive');
   }
 );
+
+it('stops when a file changes size while it is read', async () => {
+  const { config, output } = await fixture();
+  const media = join(config.uploads.dir, 'media.txt');
+  const open = fs.open;
+  async function growBeforeOpen(...args: Parameters<typeof open>) {
+    if (args[0] === media) await writeFile(media, 'media fixture that grew');
+    return open(...args);
+  }
+  const opener = spyOn(fs, 'open').mockImplementation(growBeforeOpen);
+  try {
+    await expect(
+      captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
+    ).rejects.toThrow('Backup stopped at "uploads/media.txt": its size changed during capture.');
+  } finally {
+    opener.mockRestore();
+  }
+});
+
+it('captures files and a database over the old limits, with long and non-ASCII names', async () => {
+  const { config, db, output } = await fixture();
+  // Over the 32 MiB per file and 128 MiB in total that earlier versions allowed.
+  db.exec('CREATE TABLE user(id TEXT, bytes BLOB)');
+  db.query('INSERT INTO user VALUES (?, zeroblob(?))').run('large', 40 * 1024 * 1024);
+  const longName = `${'long-folder-name-'.repeat(6)}/${'é'.repeat(60)}.bin`;
+  await mkdir(join(config.uploads.dir, longName.split('/')[0] as string));
+  await writeFile(join(config.uploads.dir, longName), 'long name');
+  const big = new Uint8Array(45 * 1024 * 1024);
+  for (let index = 0; index < big.length; index += 4096) big[index] = index % 251;
+  for (const name of ['a.bin', 'b.bin', 'c.bin']) {
+    await writeFile(join(config.uploads.dir, name), big);
+  }
+
+  const manifest = await captureBackup(
+    config,
+    { output, checkpoints: true, includeSecrets: false },
+    'test'
+  );
+
+  expect(manifest.files.map(({ path }) => path)).toContain(`uploads/${longName}`);
+  expect(manifest.files.reduce((sum, file) => sum + file.sizeBytes, 0)).toBeGreaterThan(
+    170 * 1024 * 1024
+  );
+  await expectVerifiedByTar(output, manifest.files);
+});
 
 it('keeps skills and agents that are named like a runtime folder', async () => {
   const { config, output } = await fixture();
