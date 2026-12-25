@@ -307,12 +307,10 @@ impl Service {
             // lands while it runs cannot report an idempotent success or
             // begin replay.
             io::check_cancel(&cancel)?;
-            let mut in_the_way =
-                directories_in_the_way(&policy, &params.operations, &steps, &current)?;
+            refuse_directories_that_stay(&policy, &params.operations, &steps, &current)?;
             for step in &steps {
-                for directory in in_the_way.remove(step.path).unwrap_or_default() {
-                    io::remove_empty_directory(&policy, &directory)
-                        .map_err(|error| conflict_at(&directory, error))?;
+                if step.puts_back_a_file(&current) {
+                    remove_emptied_directory(&policy, step.path)?;
                 }
                 run_step(&self, &policy, &params.chat_id, step, &mut current)?;
             }
@@ -625,6 +623,11 @@ impl Step<'_> {
         };
         states[self.path] != content
     }
+
+    /// Whether the step needs its name free of a directory.
+    fn puts_back_a_file(&self, states: &PathStates<'_>) -> bool {
+        !matches!(self.change, Change::Delete) && states[self.path] == ABSENT_HASH
+    }
 }
 
 impl<'a> Step<'a> {
@@ -653,7 +656,7 @@ struct Replay<'a> {
 /// each of them, starting from what the message left. The revert goes on from
 /// the first of those states that the disk is in; two equal states lead to the
 /// same end. A disk in none of them was changed by somebody else, which is a
-/// conflict. Paths that no move connects cannot affect each other and are
+/// conflict. Paths that cannot affect each other ([`connected_paths`]) are
 /// compared separately.
 fn plan_replay<'a>(
     policy: &super::policy::CompiledPolicy,
@@ -770,9 +773,9 @@ fn steps_of<'a>(operations: &[&'a SnapshotRevertOperation]) -> Result<Vec<Step<'
     Ok(steps)
 }
 
-/// Numbers the sets of paths that moves connect, directly or through a shared
-/// path, in the order of their first operation. Any other path is a set of its
-/// own.
+/// Numbers the sets of paths that affect each other, in the order of their first
+/// operation: the two ends of a move, and a file and the paths below it, which
+/// cannot exist at the same time. Any other path is a set of its own.
 fn connected_paths<'a>(
     expected: &'a [SnapshotExpectedPath],
     operations: &'a [SnapshotRevertOperation],
@@ -783,31 +786,42 @@ fn connected_paths<'a>(
     for (path, set) in paths.zip(0..) {
         set_of.entry(path).or_insert(set);
     }
-    for operation in operations {
-        if let SnapshotRevertOperation::Move { path, moved_to, .. } = operation {
-            let [kept, joined] = [path, moved_to].map(|path| set_of[path.as_path()]);
-            for set in set_of.values_mut() {
-                if [kept, joined].contains(set) {
-                    *set = kept.min(joined);
-                }
+    let moves = operations.iter().filter_map(|operation| match operation {
+        SnapshotRevertOperation::Move { path, moved_to, .. } => {
+            Some((path.as_path(), moved_to.as_path()))
+        }
+        _ => None,
+    });
+    let nested = set_of.keys().flat_map(|path| {
+        let above = path.ancestors().skip(1);
+        above
+            .filter(|above| set_of.contains_key(above))
+            .map(|above| (*path, above))
+    });
+    let connections: Vec<_> = moves.chain(nested).collect();
+    for (path, other) in connections {
+        let [kept, joined] = [path, other].map(|path| set_of[path]);
+        if kept == joined {
+            continue;
+        }
+        for set in set_of.values_mut() {
+            if [kept, joined].contains(set) {
+                *set = kept.min(joined);
             }
         }
     }
     set_of
 }
 
-/// The directories that stand where a step puts a file back, by the path of the
-/// step and deepest first. The turn replaced the file with a directory, which
-/// the revert has to remove once it is empty.
-///
-/// A directory that will still hold something then is a conflict, found here
-/// before the first change.
-fn directories_in_the_way<'a>(
+/// Refuses the revert if a directory stands where a step puts a file back and
+/// will still hold something then. The turn replaced the file with a directory,
+/// which [`remove_emptied_directory`] removes right before the step.
+fn refuse_directories_that_stay(
     policy: &super::policy::CompiledPolicy,
     operations: &[SnapshotRevertOperation],
-    steps: &[Step<'a>],
+    steps: &[Step<'_>],
     current: &PathStates<'_>,
-) -> Result<HashMap<&'a Path, Vec<PathBuf>>, RemoteError> {
+) -> Result<(), RemoteError> {
     let leaving: HashSet<&Path> = operations
         .iter()
         .filter_map(|operation| match operation {
@@ -816,26 +830,19 @@ fn directories_in_the_way<'a>(
             SnapshotRevertOperation::Restore { .. } => None,
         })
         .collect();
-    let mut in_the_way = HashMap::new();
-    for step in steps {
-        let puts_back = !matches!(step.change, Change::Delete);
-        if puts_back && current[step.path] == ABSENT_HASH && !in_the_way.contains_key(step.path) {
-            let mut directories = Vec::new();
-            collect_emptied(policy, step.path, &leaving, &mut directories)?;
-            in_the_way.insert(step.path, directories);
-        }
+    for step in steps.iter().filter(|step| step.puts_back_a_file(current)) {
+        refuse_directory_that_stays(policy, step.path, &leaving)?;
     }
-    Ok(in_the_way)
+    Ok(())
 }
 
-/// Adds the directory at `path` and those below it, deepest first, if they hold
-/// nothing but files of `leaving`. A directory without any is not one the
-/// revert empties, and stays.
-fn collect_emptied(
+/// Refuses the directory at `path` unless it and those below it hold nothing
+/// but files of `leaving`. A directory without any is not one the revert
+/// empties, and stays.
+fn refuse_directory_that_stays(
     policy: &super::policy::CompiledPolicy,
     path: &Path,
     leaving: &HashSet<&Path>,
-    directories: &mut Vec<PathBuf>,
 ) -> Result<(), RemoteError> {
     let Some(entries) = io::directory_entries(policy, path)? else {
         return Ok(());
@@ -845,13 +852,32 @@ fn collect_emptied(
     }
     for (entry, is_directory) in entries {
         if is_directory {
-            collect_emptied(policy, &entry, leaving, directories)?;
+            refuse_directory_that_stays(policy, &entry, leaving)?;
         } else if !leaving.contains(entry.as_path()) {
             return Err(snapshot_conflict(&entry));
         }
     }
-    directories.push(path.to_path_buf());
     Ok(())
+}
+
+/// Removes the directory at `path`, if one is there, with the empty ones below
+/// it. This looks at the disk right before the step that needs the name: an
+/// earlier step may have emptied the directory, or made it for a file that a
+/// later one moved on.
+fn remove_emptied_directory(
+    policy: &super::policy::CompiledPolicy,
+    path: &Path,
+) -> Result<(), RemoteError> {
+    let Some(entries) = io::directory_entries(policy, path)? else {
+        return Ok(());
+    };
+    for (entry, is_directory) in entries {
+        if !is_directory {
+            return Err(snapshot_conflict(&entry));
+        }
+        remove_emptied_directory(policy, &entry)?;
+    }
+    io::remove_empty_directory(policy, path).map_err(|error| conflict_at(path, error))
 }
 
 /// Runs one step if its paths still hold what `current` says, and records what
@@ -2302,7 +2328,7 @@ mod tests {
     }
 
     #[test]
-    fn moves_connect_the_paths_they_share() {
+    fn moves_and_directories_connect_paths() {
         let moved = |path: &str, moved_to: &str| SnapshotRevertOperation::Move {
             path: path.into(),
             moved_to: moved_to.into(),
@@ -2328,6 +2354,16 @@ mod tests {
         for path in ["a", "x"] {
             assert_ne!(set("alone"), set(path));
         }
+
+        let operations = [
+            restore("dir/deep/file".into(), ""),
+            restore("dir".into(), ""),
+            restore("dirt".into(), ""),
+        ];
+        let sets = connected_paths(&[], &operations);
+        let set = |path: &str| sets[Path::new(path)];
+        assert_eq!(set("dir/deep/file"), set("dir"));
+        assert_ne!(set("dirt"), set("dir"), "a common prefix is no parent");
     }
 
     /// A large file that was only moved is moved back, not written again.
@@ -3050,6 +3086,67 @@ mod tests {
             );
             assert_eq!(std::fs::read(&file).unwrap(), b"before");
         }
+    }
+
+    /// The turn moved `a` to `b`, created `a/created` and deleted `b`. The undo
+    /// has to delete `a/created` before it moves `b` back.
+    #[tokio::test]
+    async fn a_moved_file_comes_back_after_the_directory_under_its_name_is_empty() {
+        for confined in [false, true] {
+            let (home, service) = fixture();
+            let files = home.join("files");
+            let [a, b, created] = ["a", "b", "a/created"].map(|name| files.join(name));
+            std::fs::create_dir_all(&a).unwrap();
+            std::fs::write(&created, "created").unwrap();
+            let params = revert_params(
+                confined.then_some(files.as_path()),
+                vec![
+                    state(&a, None),
+                    state(&b, None),
+                    state(&created, Some(b"created")),
+                ],
+                vec![
+                    restore(b.clone(), &STANDARD.encode("one")),
+                    SnapshotRevertOperation::Create { path: created },
+                    move_back(&files, "a", "b", "one"),
+                ],
+            );
+            let result = revert(&service, params).await;
+            result.unwrap_or_else(|error| panic!("confined: {confined}: {error:?}"));
+            assert_eq!(
+                contents(&files),
+                [("a".to_owned(), "one".to_owned())].into()
+            );
+        }
+    }
+
+    /// The turn deleted `a`, created `a/b/c`, moved it to `c` and removed the
+    /// empty directories, so only the undo makes them again.
+    #[tokio::test]
+    async fn a_directory_the_undo_made_itself_does_not_stay_in_the_way() {
+        let (home, service) = fixture();
+        let files = home.join("files");
+        let [a, nested, moved] = ["a", "a/b/c", "c"].map(|name| files.join(name));
+        std::fs::create_dir(&files).unwrap();
+        std::fs::write(&moved, "created").unwrap();
+        let params = revert_params(
+            None,
+            vec![
+                state(&a, None),
+                state(&nested, None),
+                state(&moved, Some(b"created")),
+            ],
+            vec![
+                move_back(&files, "a/b/c", "c", "created"),
+                SnapshotRevertOperation::Create { path: nested },
+                restore(a, &STANDARD.encode("before")),
+            ],
+        );
+        revert(&service, params).await.unwrap();
+        assert_eq!(
+            contents(&files),
+            [("a".to_owned(), "before".to_owned())].into()
+        );
     }
 
     #[tokio::test]

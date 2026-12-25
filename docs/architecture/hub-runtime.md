@@ -561,8 +561,9 @@ process buffer grows with the file:
 - **Resuming a revert.** Every step of a revert has a known result, and a move that also
   changes content is two steps. The runtime works out what the paths hold after each step and
   goes on from the state it finds, so a revert that stopped anywhere, for example on a full
-  disk, is finished by running it again. Paths that no move connects are compared separately.
-  Files in none of those states were changed by somebody else: the revert is a
+  disk, is finished by running it again. Paths that affect each other are undone together, in
+  the reverse order of the turn: the two ends of a move, and a file and the paths below it, as
+  when a turn replaces a file with a directory. The rest is compared separately. Files in none of those states were changed by somebody else: the revert is a
   `snapshot_conflict` and changes nothing.
 - **Permissions.** On POSIX a capture also records the file's permission bits (`before.mode`,
   stored as `file_checkpoints.beforeMode`), and a revert gives the restored file the same ones,
