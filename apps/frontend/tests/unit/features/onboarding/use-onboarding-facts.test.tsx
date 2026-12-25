@@ -10,7 +10,11 @@
 
 import { beforeEach, describe, expect, it } from 'bun:test';
 
-import { DEFAULT_ONBOARDING_STATE, type OnboardingState } from '@mangostudio/shared/onboarding';
+import {
+  DEFAULT_ONBOARDING_STATE,
+  type OnboardingFact,
+  type OnboardingState,
+} from '@mangostudio/shared/onboarding';
 import { waitFor } from '@testing-library/react';
 
 import { useOnboardingFacts } from '../../../../src/features/onboarding/use-onboarding-facts';
@@ -137,5 +141,41 @@ describe('useOnboardingFacts', () => {
     const { result } = renderHook(() => useOnboardingFacts(CHOSE_CODEX));
 
     await waitFor(() => expect(result.current.agents).toBe('unsatisfied'));
+  });
+
+  const CHOSE_FOLDER: OnboardingState = {
+    ...DEFAULT_ONBOARDING_STATE,
+    welcomeAcknowledged: true,
+    workdir: '/home/dev/demo',
+  };
+
+  it.each([
+    ['satisfied', 'is there', { body: { ok: true, resolvedPath: '/home/dev/demo' } }],
+    ['unsatisfied', 'was deleted', { body: { ok: false, reason: 'not-found' } }],
+    // An offline machine says nothing about the folder, so nobody is sent back.
+    [
+      'unknown',
+      'is on a machine that does not answer',
+      { status: 503, body: { code: 'ENVIRONMENT_UNAVAILABLE', error: 'offline' } },
+    ],
+  ])('reads the chosen folder as %s when it %s', async (expected, _case, response) => {
+    scenario.respondWithJson('POST', '/api/workspace/fs/validate', response);
+
+    const { result } = renderHook(() => useOnboardingFacts(CHOSE_FOLDER));
+    await waitFor(() => {
+      const [, init] =
+        scenario.fetchMock.mock.calls.find(([input]) =>
+          // eslint-disable-next-line @typescript-eslint/no-base-to-string -- The mock records the request target using JavaScript string conversion.
+          String(input).includes('/api/workspace/fs/validate')
+        ) ?? [];
+      expect(JSON.parse(init?.body as string)).toEqual({
+        path: '/home/dev/demo',
+        environmentId: 'local',
+      });
+    });
+    await flushAsyncRender();
+    await flushAsyncRender();
+
+    expect(result.current.folder).toBe(expected as OnboardingFact);
   });
 });

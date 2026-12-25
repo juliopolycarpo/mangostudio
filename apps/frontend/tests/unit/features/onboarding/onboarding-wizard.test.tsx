@@ -54,7 +54,10 @@ function emptyMachine() {
         discoveredImageModels: [],
       },
     })
-    .respondWithJson('GET', '/api/machine/status', { body: machineStatus() });
+    .respondWithJson('GET', '/api/machine/status', { body: machineStatus() })
+    .respondWithJson('POST', '/api/workspace/fs/validate', {
+      body: { ok: true, resolvedPath: '/home/dev/project' },
+    });
 }
 
 function machineStatus() {
@@ -184,11 +187,78 @@ describe('OnboardingWizard', () => {
 
     render(<OnboardingWizard onDone={() => undefined} />);
 
-    // Folder is satisfied — the environment exists and a path is stored — so
+    // Folder is satisfied — the machine says the stored path is there — so
     // the toolchain is the first real question left.
     await waitFor(() =>
       expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/toolchain/i)
     );
+  });
+
+  it('reopens at the folder step, and says why, when the chosen folder was deleted', async () => {
+    const local = { id: 'local', name: 'Local', kind: 'local', transportKind: 'local' };
+    scenario
+      .respondWithJson('GET', '/api/settings/app', {
+        body: settingsWith({ welcomeAcknowledged: true, workdir: '/home/dev/project' }),
+      })
+      .respondWithJson('GET', '/api/environments', { body: [local] })
+      .respondWithJson('POST', '/api/workspace/fs/validate', {
+        body: { ok: false, reason: 'not-found' },
+      });
+
+    render(<OnboardingWizard onDone={() => undefined} />);
+
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+        en.onboarding.folder.title
+      )
+    );
+    expect(screen.getByTestId('onboarding-workdir-unusable')).toHaveTextContent(
+      en.workspace.validationReasons.notFound
+    );
+    expect(
+      screen.getByTestId('onboarding-step-folder').querySelector('[data-status]')
+    ).toHaveAttribute('data-status', 'pending');
+  });
+
+  it('asks about a deleted folder again when the person made it anew and picks it', async () => {
+    const workdir = '/home/dev/project';
+    const settings = settingsWith({ welcomeAcknowledged: true, workdir });
+    scenario
+      .respondWithJson('GET', '/api/settings/app', { body: settings })
+      .respondWithJson('PUT', '/api/settings/app', { body: settings })
+      .respondWithJson('GET', '/api/environments', {
+        body: [{ id: 'local', name: 'Local', kind: 'local', transportKind: 'local' }],
+      })
+      .respondWithJson('POST', '/api/workspace/fs/validate', {
+        body: { ok: false, reason: 'not-found' },
+      })
+      .respondWithJson('GET', '/api/workspace/fs?environmentId=local', {
+        body: {
+          path: workdir,
+          parent: '/home/dev',
+          entries: [],
+          home: '/home/dev',
+          roots: ['/'],
+          separator: '/',
+        },
+      });
+    render(<OnboardingWizard onDone={() => undefined} />);
+    await screen.findByTestId('onboarding-workdir-unusable');
+
+    scenario.respondWithJson('POST', '/api/workspace/fs/validate', {
+      body: { ok: true, resolvedPath: workdir },
+    });
+    await userEvent.click(screen.getByTestId('onboarding-choose-folder'));
+    const select = await screen.findByRole('button', { name: en.workspace.selectFolder });
+    await waitFor(() => expect(select).toBeEnabled());
+    await userEvent.click(select);
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('onboarding-workdir-unusable')).not.toBeInTheDocument()
+    );
+    expect(
+      screen.getByTestId('onboarding-step-folder').querySelector('[data-status]')
+    ).toHaveAttribute('data-status', 'satisfied');
   });
 
   it('says a step is not available here rather than leaving it looking unfinished', async () => {

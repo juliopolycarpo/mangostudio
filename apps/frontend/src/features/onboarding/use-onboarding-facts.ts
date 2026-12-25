@@ -31,6 +31,7 @@ import {
   externalAgentSelectable,
   useExternalAgents,
 } from '@/features/external-agents/useExternalAgents';
+import { useWorkspacePathValidation } from '@/features/workspace/use-directory-listing';
 
 import { useFirstChatOperation } from './use-first-chat-operation';
 
@@ -67,12 +68,15 @@ export function useOnboardingFacts(state: OnboardingState): OnboardingMachineFac
   const messages = useMessagesQuery(state.chatId ?? null);
   const operation = useFirstChatOperation(state.turnOperation?.operationId);
 
+  // Asked only of an environment that is still there: a removed one, like a
+  // folder nobody chose, is a "no" without a request.
+  const environmentExists = (environments.data ?? []).some(({ id }) => id === environmentId);
+  const workdir = environmentExists ? state.workdir : undefined;
+  const workdirCheck = useWorkspacePathValidation(workdir, { environmentId });
   const folder = factOf(
-    environments.isPending,
-    environments.isError,
-    () =>
-      state.workdir !== undefined &&
-      (environments.data ?? []).some((environment) => environment.id === environmentId)
+    environments.isPending || (workdir !== undefined && workdirCheck.isPending),
+    environments.isError || (workdir !== undefined && workdirCheck.isError),
+    () => workdir !== undefined && workdirCheck.data?.ok === true
   );
 
   const toolchain = factOf(runtimes.isPending, runtimes.isError, () =>

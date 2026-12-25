@@ -52,7 +52,7 @@ export interface WorkdirPickerDialogProps {
   onClose: () => void;
 }
 
-function validationMessage(
+export function validationMessage(
   reason: WorkdirValidationReason | undefined,
   messages: {
     notFound: string;
