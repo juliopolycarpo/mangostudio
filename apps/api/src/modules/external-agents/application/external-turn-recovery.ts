@@ -30,7 +30,10 @@ import {
 } from '../../messages/infrastructure/message-checkpoint-deltas';
 import { messagePartsOrEmpty } from '../../messages/infrastructure/message-parts-codec';
 import { endLeavesConversationUnresumable } from '../domain/external-resume-policy';
-import { settleExternalTurnParts } from '../domain/external-turn-settlement';
+import {
+  settleExternalTurnParts,
+  settleUnansweredApprovals,
+} from '../domain/external-turn-settlement';
 import { setContinuationUnresumable } from '../infrastructure/external-session-continuation-repository';
 import {
   listAttemptsForMessage,
@@ -94,7 +97,8 @@ export async function reconcileExternalTurns(
         await setContinuationUnresumable(row.chatId, undefined, true, db);
       }
     }
-    sealPendingApprovals(parts, at);
+    // A hub from before approvals were settled with their turn could die between the two.
+    settleUnansweredApprovals(parts, turnPart.terminalReason ?? input.reason, at);
 
     const result = await db
       .updateTable('messages')
@@ -168,12 +172,4 @@ function reasonFromAttempts(
 
 function isExternalTurnPart(part: MessagePart): part is ExternalTurnPart {
   return part.type === 'external_turn';
-}
-
-function sealPendingApprovals(parts: MessagePart[], at: number): void {
-  for (const part of parts) {
-    if (part.type !== 'external_approval' || part.decisionSource !== undefined) continue;
-    part.decisionSource = 'expired';
-    part.resolvedAt = at;
-  }
 }

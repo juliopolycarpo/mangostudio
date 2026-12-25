@@ -13,6 +13,7 @@ import {
   externalActivityStatusForTerminal,
   externalNoticePart,
   lastContentIndex,
+  unansweredApprovalSourceForTerminal,
 } from '@mangostudio/shared/external-agents/values';
 import type { StreamChunk } from '@mangostudio/shared/streaming';
 import type {
@@ -1044,6 +1045,10 @@ function reduceExternalTurnCompleted(
     reason === 'completed' ? closed.parts : markIncompleteAt(closed.parts, closed.stoppedInside);
   const activityStatus = externalActivityStatusForTerminal(reason);
   const settled = marked.map((part) => {
+    // Nobody can answer it any more, and a status that arrives now is dropped as late.
+    if (part.type === 'external_approval' && part.decisionSource === undefined) {
+      return { ...part, decisionSource: unansweredApprovalSourceForTerminal(reason) };
+    }
     if (part.type !== 'external_activity' || part.status !== 'running') return part;
     return {
       ...part,

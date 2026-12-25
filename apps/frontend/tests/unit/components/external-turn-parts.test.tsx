@@ -34,6 +34,8 @@ void mock.module('../../../src/services/external-agent-service', () => ({
 
 // After the mock, never before: a static import is evaluated first and would
 // bind MessageParts to the real external-agent service.
+const { ExternalApprovalCard } =
+  await import('../../../src/features/chat/components/ExternalApprovalCard');
 const { MessageParts } = await import('../../../src/features/chat/components/MessageParts');
 const { ApiError } = await import('../../../src/lib/utils');
 
@@ -307,6 +309,19 @@ describe('external approval card', () => {
     await screen.findByText(/Permission answered/i);
     expect(screen.queryAllByRole('button')).toHaveLength(0);
     expect(screen.getByText('Approve for this session')).toBeInTheDocument();
+  });
+
+  it('keeps the accepted answer when the turn ends without echoing it', async () => {
+    const { rerender } = render(<ExternalApprovalCard part={approvalPart()} chatId="chat-1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve for this session' }));
+    await waitFor(() => expect(screen.queryAllByRole('button')).toHaveLength(0));
+
+    rerender(
+      <ExternalApprovalCard part={approvalPart({ decisionSource: 'expired' })} chatId="chat-1" />
+    );
+
+    expect(screen.getByText('Approve for this session')).toBeInTheDocument();
+    expect(screen.queryByText(en.externalAgents.approval.expiredHint)).toBeNull();
   });
 
   it('renders an abandoned approval as expired rather than as a live control', () => {

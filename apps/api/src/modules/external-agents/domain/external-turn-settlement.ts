@@ -2,12 +2,14 @@ import type { ExternalTurnTerminalReason } from '@mangostudio/shared/external-ag
 import {
   externalActivityStatusForTerminal,
   lastContentIndex,
+  unansweredApprovalSourceForTerminal,
 } from '@mangostudio/shared/external-agents';
 import type { ExternalTurnPart, MessagePart } from '@mangostudio/shared/types';
 
 /**
  * Settles the parts of an external turn that is over, in place: the turn's own
- * record, the activities still running and the text it stopped in. The live
+ * record, the activities still running, the approvals nobody answered and the
+ * text it stopped in. The live
  * transcript and the boot recovery of a stored one both end a turn here, so a
  * turn reads the same whoever ended it.
  *
@@ -42,10 +44,30 @@ export function settleExternalTurnParts(
     part.status = activityStatus;
     if (activityStatus === 'failed') part.isError = true;
   }
+  settleUnansweredApprovals(parts, reason, at);
 
   turnPart.status = 'terminal';
   // A settled turn is not waiting for anything.
   delete turnPart.waiting;
   turnPart.terminalReason = reason;
   turnPart.updatedAt = at;
+}
+
+/**
+ * Marks every approval nobody answered as dead, in place, so its card stops asking. An answer that
+ * is already recorded stays.
+ *
+ * @example
+ * settleUnansweredApprovals(parts, 'cancelled-by-user', Date.now());
+ */
+export function settleUnansweredApprovals(
+  parts: readonly MessagePart[],
+  reason: ExternalTurnTerminalReason,
+  at: number
+): void {
+  for (const part of parts) {
+    if (part.type !== 'external_approval' || part.decisionSource !== undefined) continue;
+    part.decisionSource = unansweredApprovalSourceForTerminal(reason);
+    part.resolvedAt = at;
+  }
 }
