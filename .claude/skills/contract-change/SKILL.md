@@ -25,7 +25,7 @@ change must land schema + API route + frontend consumer + tests in the same task
 3. **Satellite rules checklist:**
    - Grep for the type name to confirm no duplicate hand-written interface exists.
    - New code imports from the bounded-context entrypoint
-     (`@mangostudio/shared/<module>`), never the `contracts/index.ts` barrel.
+     (`@mangostudio/shared/<module>`); there is no barrel over all of them.
    - Error responses use `ApiErrorResponse` (`@mangostudio/shared/errors`) or
      `SSEErrorEvent` (`@mangostudio/shared/streaming`).
    - Any new user-visible frontend string comes from `@mangostudio/shared/i18n`.

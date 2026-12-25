@@ -4,7 +4,7 @@
 
 1. Registre o tipo de provedor em `apps/shared/src/types/provider.ts`
 2. Adicione a classe do provedor implementando `AIProvider` em `apps/api/src/services/providers/`
-3. Registre o provedor em `apps/api/src/services/providers/core/provider-registry.ts`
+3. Registre o provedor em `apps/api/src/services/providers/register-providers.ts`
 4. Implemente `generateAgentTurnStream` para fluxos agentic com tool calling
 5. Adicione capability flags em `ModelInfo`, especialmente `statefulContinuation`
 6. Adicione a estratégia de continuação em `CONTINUATION_STRATEGIES` dentro de `continuation-runtime.ts`

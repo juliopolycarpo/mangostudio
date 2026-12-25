@@ -277,10 +277,11 @@ Provider settings e tool settings sempre foram persistidos em banco desde sua in
 
 ## Adicionando Um Novo Setting
 
-1. Defina o tipo e o schema em `apps/shared/src/<module>/`.
-2. Adicione o campo ao contrato compartilhado e aos defaults.
-3. Atualize o repository da API para ler/escrever o novo campo.
-4. Atualize a normalização do application service para tratar dados parciais.
-5. Adicione a rota da API, se necessário.
-6. Adicione o hook do frontend e o componente de UI.
-7. Se o setting afetar comportamento no momento da geração, conecte-o ao serviço apropriado, como `resolve-turn-context.ts`, por onde todo turno de texto passa.
+Para uma preferência da conta (app settings):
+
+1. Adicione o campo a `apps/shared/src/app-settings/schemas.ts` e o valor padrão a `defaults.ts`. A
+   API guarda as configurações como um só documento, então rota, service e repository não mudam.
+2. Adicione o setter a `apps/frontend/src/hooks/use-global-settings.ts` e a linha à página de
+   configurações.
+3. Adicione o texto da linha a cada idioma em `apps/shared/src/i18n/`.
+4. Se o setting afetar comportamento no momento da geração, conecte-o ao serviço apropriado, como `resolve-turn-context.ts`, por onde todo turno de texto passa.

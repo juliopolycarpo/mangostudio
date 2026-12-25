@@ -51,6 +51,10 @@ It runs `cargo build -p mangostudio-runtime --locked` first, so Local has a bina
 `MANGOSTUDIO_RUNTIME_BINARY` to use one you already built instead. API tests that reach Local
 need the same binary.
 
+It uses your own `~/.mango`, with your chats and settings. Once a branch with a new migration has run
+there, older code refuses the database; the [backup guide](../operations/backup.md#database-copies-made-before-an-update) says how to restore the
+copy made before the migration, which lacks what you wrote since.
+
 One server, one URL — the API builds and serves the frontend:
 
 - App and API: `http://localhost:3001`

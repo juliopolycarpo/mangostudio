@@ -279,10 +279,10 @@ Provider and tool settings were always database-backed from their introduction (
 
 ## Adding a New Setting
 
-1. Define the type and schema in `apps/shared/src/<module>/`.
-2. Add the field to the shared contract and defaults.
-3. Update the API repository to read/write the new field.
-4. Update the application service normalization to handle partial data.
-5. Add the API route if needed.
-6. Add the frontend hook and UI component.
-7. If the setting affects behavior at generation time, wire it into the appropriate service (e.g., `resolve-turn-context.ts`, which every text turn goes through).
+For a preference of the account (app settings):
+
+1. Add the field to `apps/shared/src/app-settings/schemas.ts` and its default to `defaults.ts`. The API
+   stores the settings as one document, so its route, service and repository need no change.
+2. Add the setter to `apps/frontend/src/hooks/use-global-settings.ts` and the row to the settings page.
+3. Add the row's text to every language in `apps/shared/src/i18n/`.
+4. If the setting affects behavior at generation time, wire it into the appropriate service (e.g., `resolve-turn-context.ts`, which every text turn goes through).
