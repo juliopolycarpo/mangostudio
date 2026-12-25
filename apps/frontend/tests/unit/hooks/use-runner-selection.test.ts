@@ -72,6 +72,7 @@ describe('useRunnerSelection workdir binding', () => {
       useRunnerSelection({
         currentChatId: CHAT.id,
         currentChat: CHAT,
+        currentChatHasTurns: false,
         defaultWorkdir: '/srv/projects/default',
         updateChat: fakeUpdateChat({
           updateChatRunner,
@@ -93,6 +94,7 @@ describe('useRunnerSelection workdir binding', () => {
       useRunnerSelection({
         currentChatId: CHAT.id,
         currentChat: CHAT,
+        currentChatHasTurns: false,
         defaultWorkdir: '',
         updateChat: fakeUpdateChat({
           updateChatRunner,
@@ -104,6 +106,47 @@ describe('useRunnerSelection workdir binding', () => {
     );
 
     await waitFor(() => expect(result.current.isWorkdirPickerOpen).toBe(true));
+  });
+
+  // Every chat of a version without folders, after the update: opening one to read
+  // it asked for a folder on each load, or stored the default in it.
+  it.each([
+    { defaultWorkdir: '', instead: 'opening the picker' },
+    { defaultWorkdir: '/srv/projects/default', instead: 'storing the default' },
+  ])('leaves a chat with messages alone, without $instead', async ({ defaultWorkdir }) => {
+    const { result, rerender } = renderHook(
+      ({ currentChatHasTurns }: { currentChatHasTurns: boolean }) =>
+        useRunnerSelection({
+          currentChatId: CHAT.id,
+          currentChat: CHAT,
+          currentChatHasTurns,
+          defaultWorkdir,
+          updateChat: fakeUpdateChat({
+            updateChatRunner,
+            updateChatRunnerPermissions,
+            updateChatWorkdir,
+          }),
+          addRecentWorkdir,
+        }),
+      { initialProps: { currentChatHasTurns: true } }
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect({
+      picker: result.current.isWorkdirPickerOpen,
+      writes: updateChatWorkdir.mock.calls.length,
+    }).toEqual({ picker: false, writes: 0 });
+
+    // An unloaded transcript counts as having turns. Once it says it is empty, the
+    // chat gets what a new chat gets.
+    rerender({ currentChatHasTurns: false });
+    await waitFor(() =>
+      expect(result.current.isWorkdirPickerOpen || updateChatWorkdir.mock.calls.length === 1).toBe(
+        true
+      )
+    );
   });
 
   /**
@@ -119,6 +162,7 @@ describe('useRunnerSelection workdir binding', () => {
       useRunnerSelection({
         currentChatId: remote.id,
         currentChat: remote,
+        currentChatHasTurns: false,
         defaultWorkdir: '/srv/projects/default',
         updateChat: fakeUpdateChat({
           updateChatRunner,
@@ -140,6 +184,7 @@ describe('useRunnerSelection workdir binding', () => {
       useRunnerSelection({
         currentChatId: CHAT.id,
         currentChat: CHAT,
+        currentChatHasTurns: false,
         defaultWorkdir: '',
         updateChat: fakeUpdateChat({
           updateChatRunner,
@@ -165,6 +210,7 @@ describe('useRunnerSelection workdir binding', () => {
       useRunnerSelection({
         currentChatId: remote.id,
         currentChat: remote,
+        currentChatHasTurns: false,
         defaultWorkdir: '',
         updateChat: fakeUpdateChat({
           updateChatRunner,
@@ -200,6 +246,7 @@ describe('useRunnerSelection workdir binding', () => {
         useRunnerSelection({
           currentChatId: CHAT.id,
           currentChat: props.currentChat,
+          currentChatHasTurns: false,
           defaultWorkdir: '/srv/projects/default',
           updateChat: fakeUpdateChat({
             updateChatRunner,
@@ -243,6 +290,7 @@ describe('useRunnerSelection workdir binding', () => {
         useRunnerSelection({
           currentChatId: CHAT.id,
           currentChat: props.currentChat,
+          currentChatHasTurns: false,
           defaultWorkdir: '/srv/projects/default',
           updateChat: fakeUpdateChat({
             updateChatRunner,
@@ -286,6 +334,7 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
       (props: SelectionProps) =>
         useRunnerSelection({
           ...props,
+          currentChatHasTurns: false,
           defaultWorkdir,
           updateChat: fakeUpdateChat({
             updateChatRunner,
@@ -337,6 +386,7 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
       (props: SelectionProps) =>
         useRunnerSelection({
           ...props,
+          currentChatHasTurns: false,
           defaultWorkdir: '/srv/projects/default',
           updateChat: fakeUpdateChat({
             updateChatRunner: rejectingUpdateChatRunner,
@@ -405,6 +455,7 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
       (props: SelectionProps) =>
         useRunnerSelection({
           ...props,
+          currentChatHasTurns: false,
           defaultWorkdir: '/srv/projects/default',
           updateChat: fakeUpdateChat({
             updateChatRunner,
@@ -488,6 +539,7 @@ describe('useRunnerSelection agent selection', () => {
       useRunnerSelection({
         currentChatId: CHAT.id,
         currentChat: { ...CHAT, workdir: '/srv/projects/bound' },
+        currentChatHasTurns: false,
         defaultWorkdir: '/srv/projects/default',
         updateChat: fakeUpdateChat({
           updateChatRunner,
@@ -514,6 +566,7 @@ describe('useRunnerSelection agent selection', () => {
       useRunnerSelection({
         currentChatId: CHAT.id,
         currentChat: { ...CHAT, workdir: '/srv/projects/bound' },
+        currentChatHasTurns: false,
         defaultWorkdir: '/srv/projects/default',
         updateChat: fakeUpdateChat({
           updateChatRunner,
@@ -546,6 +599,7 @@ describe('useRunnerSelection whenRunnerPersisted', () => {
       useRunnerSelection({
         currentChatId: CHAT.id,
         currentChat: { ...CHAT, workdir: '/srv/projects/bound' },
+        currentChatHasTurns: false,
         defaultWorkdir: '/srv/projects/default',
         updateChat: fakeUpdateChat({
           updateChatRunner,
@@ -663,6 +717,7 @@ describe('useRunnerSelection stored selection', () => {
       useRunnerSelection({
         currentChatId: CHAT.id,
         currentChat: stored.record,
+        currentChatHasTurns: false,
         defaultWorkdir: '',
         updateChat: stored.updateChat,
         addRecentWorkdir: () => undefined,

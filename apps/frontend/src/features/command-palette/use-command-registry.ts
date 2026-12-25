@@ -73,6 +73,7 @@ export function useCommandRegistry(onRun: () => void, query = ''): CommandRegist
   // exists to avoid.
   const { agents, chats: loadedChats, currentChatId, isGenerating } = app;
   const chatHasTurns = useChatHasTurns(currentChatId);
+  const chatHasWorkdir = Boolean(app.currentWorkdir);
 
   // The shell holds the newest pages of the chat list, but the palette finds a
   // session by typing, so what is typed is also searched on the hub: a session
@@ -156,6 +157,7 @@ export function useCommandRegistry(onRun: () => void, query = ''): CommandRegist
       terminalPanelVisible,
       isGenerating,
       chatHasTurns,
+      chatHasWorkdir,
       newChatShortcut: newChatShortcutHint(),
       // Omitted rather than disabled while already running: the shared
       // mutation key only exposes activity through `useIsMutating`, so a
@@ -253,6 +255,7 @@ export function useCommandRegistry(onRun: () => void, query = ''): CommandRegist
     agents,
     chats,
     chatHasTurns,
+    chatHasWorkdir,
     currentChatId,
     environmentsQuery.data,
     external.agents,

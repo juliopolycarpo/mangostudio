@@ -1,6 +1,7 @@
 import { useNavigate } from '@tanstack/react-router';
 import { useCallback, useRef } from 'react';
 
+import { useChatHasTurns } from '@/features/chat/hooks/use-chat-has-turns';
 import { useChats } from '@/features/chat/hooks/use-chats';
 import { useComposerThinking } from '@/features/chat/hooks/use-composer-thinking';
 import { useOptimisticMessages } from '@/features/generation/hooks/use-optimistic-messages';
@@ -30,6 +31,7 @@ export function useAppState() {
   const runnerSelection = useRunnerSelection({
     currentChatId: chats.currentChatId,
     currentChat,
+    currentChatHasTurns: useChatHasTurns(chats.currentChatId),
     updateChat: chats.updateChat,
     defaultWorkdir: settings.workspaceSettings.defaultWorkdir,
     addRecentWorkdir: settings.addRecentWorkdir,

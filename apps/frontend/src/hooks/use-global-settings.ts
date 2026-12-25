@@ -19,7 +19,6 @@ import type { ContextCompactionBehavior, ContextSettings } from '@mangostudio/sh
 import { DEFAULT_COMMIT_MESSAGE_PROMPT } from '@mangostudio/shared/git';
 import type { RuleFileSetting } from '@mangostudio/shared/prompt-rules';
 import {
-  RECENT_WORKDIRS_MAX,
   type WorkspacePanelId,
   type WorkspacePanelSettings,
   type WorkspaceSettings,
@@ -46,6 +45,7 @@ import {
 } from '@/features/settings/app/queries';
 import { rebaseAppSettingsDraft } from '@/features/settings/app/rebase-draft';
 import { useI18n } from '@/hooks/use-i18n';
+import { withRecentWorkdir } from '@/lib/recent-workdirs';
 import { ApiError } from '@/lib/utils';
 
 export { DEFAULT_CHAT_TITLE_SETTINGS, DEFAULT_CONTEXT_SETTINGS, DEFAULT_PROMPT_SETTINGS };
@@ -720,13 +720,7 @@ export function useGlobalSettings() {
     setChatSidebarWidth: (value: number) =>
       updateWorkspaceSettings((current) => ({ ...current, chatSidebarWidth: value })),
     addRecentWorkdir: (value: string) =>
-      updateWorkspaceSettings((current) => ({
-        ...current,
-        recentWorkdirs: [
-          value,
-          ...current.recentWorkdirs.filter((workdir) => workdir !== value),
-        ].slice(0, RECENT_WORKDIRS_MAX),
-      })),
+      updateWorkspaceSettings((current) => withRecentWorkdir(current, value)),
     setChatAutoRenameEnabled: (value: boolean) =>
       updateChatTitleSettings({ autoRenameEnabled: value }),
     setChatTitleStrategy: (value: ChatTitleStrategy) =>

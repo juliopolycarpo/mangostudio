@@ -39,6 +39,8 @@ interface RunnerPermissionsOverride {
 interface UseRunnerSelectionParams {
   readonly currentChatId: string | null;
   readonly currentChat: ChatWithContext | null;
+  /** True also while the transcript has not loaded; see `useChatHasTurns`. */
+  readonly currentChatHasTurns: boolean;
   readonly updateChat: (chatId: string, updates: UpdateChatBody) => Promise<void>;
   readonly defaultWorkdir: string;
   readonly addRecentWorkdir: (workdir: string) => void;
@@ -47,6 +49,7 @@ interface UseRunnerSelectionParams {
 export function useRunnerSelection({
   currentChatId,
   currentChat,
+  currentChatHasTurns,
   updateChat,
   defaultWorkdir,
   addRecentWorkdir,
@@ -318,6 +321,10 @@ export function useRunnerSelection({
     // would write the default over whatever the server actually has — and,
     // because the id is then marked as defaulted, never retry.
     if (!currentChatId || !currentChat || currentChat.workdir) return;
+    // The default is for new chats. One with messages worked without a folder so
+    // far, as every chat of a version that had none did: opening it to read must
+    // neither ask for a folder nor store one. The header offers the picker there.
+    if (currentChatHasTurns) return;
     // A held default is deferred, not skipped: the hold count is state, so its
     // release re-runs this effect against the record the setup actually left —
     // crucially before the id is marked as defaulted.
@@ -346,6 +353,7 @@ export function useRunnerSelection({
   }, [
     addRecentWorkdir,
     currentChat,
+    currentChatHasTurns,
     currentChatId,
     defaultWorkdir,
     updateChat,

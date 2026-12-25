@@ -214,6 +214,7 @@ describe('actionCommands', () => {
       terminalPanelVisible: true,
       isGenerating: false,
       chatHasTurns: false,
+      chatHasWorkdir: true,
       newChatShortcut: 'Ctrl+N',
       quotaRefresh: null,
       onNewChat: jest.fn(),
@@ -288,6 +289,12 @@ describe('actionCommands', () => {
   // one surface that still offers to move it after the header stopped.
   it('hides the workdir row once the chat has turns', () => {
     expect(build({ chatHasTurns: true }).some((item) => item.id === 'action:workdir')).toBe(false);
+  });
+
+  // A chat from a version without folders has turns and no folder, and is not asked for one.
+  it('keeps the workdir row for a chat with turns and no folder', () => {
+    const rows = build({ chatHasTurns: true, chatHasWorkdir: false });
+    expect(rows.some((item) => item.id === 'action:workdir')).toBe(true);
   });
 
   it('offers a quota refresh only when the active runner reports one', () => {

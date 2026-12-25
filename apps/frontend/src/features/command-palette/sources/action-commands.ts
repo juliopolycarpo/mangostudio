@@ -69,11 +69,13 @@ export interface ActionCommandParams {
    */
   readonly isGenerating: boolean;
   /**
-   * True once the active chat has turns, at which point its workdir is settled.
+   * True once the active chat has turns, at which point the folder it has is settled.
    * This gate is what keeps the palette from being the one surface that still
    * repoints a locked chat's folder after the header stopped offering it.
    */
   readonly chatHasTurns: boolean;
+  /** False for a chat that still has no folder; turns do not settle that. */
+  readonly chatHasWorkdir: boolean;
   readonly newChatShortcut: string;
   /** Null unless the active runner is an external one that reports usage. */
   readonly quotaRefresh: QuotaRefreshAction | null;
@@ -124,6 +126,7 @@ export function actionCommands({
   terminalPanelVisible,
   isGenerating,
   chatHasTurns,
+  chatHasWorkdir,
   newChatShortcut,
   quotaRefresh,
   onNewChat,
@@ -204,10 +207,10 @@ export function actionCommands({
     run: onToggleTheme,
   });
 
-  // Omitted rather than disabled while a turn streams or once turns exist: a
+  // Omitted rather than disabled while a turn streams or once turns settled a folder: a
   // CommandItem has no disabled affordance, and offering the row would invite
   // exactly the write the header's breadcrumb withholds on a settled chat.
-  if (hasChat && !isGenerating && !chatHasTurns) {
+  if (hasChat && !isGenerating && (!chatHasTurns || !chatHasWorkdir)) {
     items.push({
       id: 'action:workdir',
       section: 'actions',
