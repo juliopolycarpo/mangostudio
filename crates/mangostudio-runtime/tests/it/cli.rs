@@ -229,6 +229,31 @@ fn setup_reports_when_it_replaces_an_unusable_runtime_config_without_printing_it
 }
 
 #[test]
+fn setup_says_what_shell_means_only_where_it_is_allowed() {
+    let home = scratch_mango_home("shell-notice");
+    for (args, expected) in [
+        (vec!["--profile", "full"], true),
+        (vec!["--profile", "full", "--allow", "shell=off"], false),
+        (vec!["--profile", "readonly"], false),
+        (vec!["--profile", "full", "--json"], false),
+    ] {
+        let output = Command::new(binary_path())
+            .args(["setup", "--slot", "remote"])
+            .args(&args)
+            .env("MANGO_HOME", &home)
+            .output()
+            .expect("the binary runs");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{args:?} failed: {stderr}");
+        assert_eq!(
+            stderr.contains("Shell is allowed"),
+            expected,
+            "expected the Shell notice for {args:?}: {expected} | received: {stderr:?}"
+        );
+    }
+}
+
+#[test]
 fn serve_and_connect_report_replaced_credentials_without_printing_stored_values() {
     use std::io::{BufRead as _, BufReader};
 

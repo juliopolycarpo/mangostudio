@@ -148,7 +148,8 @@ async function setRustRuntimeProfile(mangoHome: string, profile: 'full' | 'none'
   ]);
   expect(exitCode).toBe(0);
   expect(stdout.trim()).toBe(`Configured the remote runtime as ${profile}.`);
-  expect(stderr).toBe('');
+  // Only `full` allows Shell, and setup says what that means.
+  expect(stderr.startsWith('Shell is allowed')).toBe(profile === 'full');
 }
 
 describe('Real Rust runtime qualification', () => {

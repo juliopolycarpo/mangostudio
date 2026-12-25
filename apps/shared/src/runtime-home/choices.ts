@@ -36,7 +36,7 @@ export const RUNTIME_SLOTS = RuntimeSlotSchema.anyOf.map(
 export const RuntimeCapabilityAllowSchema = Type.Object({
   fsRead: Type.Boolean(),
   fsWrite: Type.Boolean(),
-  /** Grants everything a shell can reach. See {@link SHELL_TRUST_NOTICE}. */
+  /** Grants everything the account of the runtime can run, whatever else is denied. */
   shell: Type.Boolean(),
   git: Type.Boolean(),
   probing: Type.Boolean(),
@@ -58,16 +58,3 @@ export type RuntimeCapabilityAllow = Static<typeof RuntimeCapabilityAllowSchema>
 export type ResolvedRuntimeCapabilityAllow = Omit<RuntimeCapabilityAllow, 'externalAgents'> & {
   readonly externalAgents: boolean;
 };
-
-/**
- * The one sentence every consent surface has to say, in the CLI that writes
- * consent and in the UI that displays it.
- *
- * It lives here rather than in a comment because it is the difference between a
- * user choosing `full` knowingly and choosing it because the word sounded
- * routine. A hub with `allow.shell` can run anything the account running the
- * runtime can run; the capability list below it is a description of the
- * intended surface, not a sandbox.
- */
-export const SHELL_TRUST_NOTICE =
-  'Allowing shell gives the hub everything this account can run. Only "readonly" meaningfully limits what a hub can do here.';

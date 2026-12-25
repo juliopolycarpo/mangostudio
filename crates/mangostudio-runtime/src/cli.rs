@@ -573,11 +573,18 @@ fn run_setup(args: SetupArgs, env: &impl EnvSource, version: &str) -> i32 {
                 "Configured the {slot} runtime as {}.",
                 outcome.profile.as_str()
             );
+            if outcome.allow.shell {
+                eprintln!("{SHELL_TRUST_NOTICE}");
+            }
             i32::from(outcome.exit_code())
         }
         Err(error) => report_error(args.json, &error.to_string()),
     }
 }
+
+/// What allowing shell means. The capability list describes the intended surface, it is no sandbox.
+const SHELL_TRUST_NOTICE: &str = "Shell is allowed, so the hub can run any command this account \
+     can run here. Denying other permissions does not limit those commands.";
 
 fn setup_health_json(slot: RuntimeSlot, home: &std::path::Path, version: &str) -> i32 {
     match native_operation::health_value_for(slot, home, version) {
