@@ -136,6 +136,9 @@ describe('provider settings contracts', () => {
       promptCachingSupported: true,
       promptCachePreferences: ['auto', 'stable-prefix', 'off'],
       toolUseSupported: true,
+      reasoningEffortSupported: true,
+      parallelToolCallsSupported: true,
+      providerCompactionSupported: true,
       structuredOutputSupported: true,
       maxOutputTokensLimit: 128000,
       settings: {
@@ -177,6 +180,9 @@ describe('provider settings contracts', () => {
         promptCachingSupported: false,
         promptCachePreferences: [],
         toolUseSupported: true,
+        reasoningEffortSupported: true,
+        parallelToolCallsSupported: true,
+        providerCompactionSupported: true,
         structuredOutputSupported: false,
         maxOutputTokensLimit: 128000,
         settings: {
@@ -206,6 +212,9 @@ describe('provider settings contracts', () => {
         promptCachingSupported: false,
         promptCachePreferences: [],
         toolUseSupported: true,
+        reasoningEffortSupported: true,
+        parallelToolCallsSupported: true,
+        providerCompactionSupported: true,
         structuredOutputSupported: false,
         maxOutputTokensLimit: 128000,
         settings: {

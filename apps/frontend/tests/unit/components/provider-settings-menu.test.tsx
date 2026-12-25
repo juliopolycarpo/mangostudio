@@ -32,6 +32,9 @@ const MOCK_DESCRIPTORS = {
       promptCachingSupported: false,
       promptCachePreferences: [],
       toolUseSupported: true,
+      reasoningEffortSupported: true,
+      parallelToolCallsSupported: true,
+      providerCompactionSupported: true,
       structuredOutputSupported: false,
       maxOutputTokensLimit: 64000,
       settings: {
@@ -56,6 +59,9 @@ const MOCK_DESCRIPTORS = {
       promptCachingSupported: true,
       promptCachePreferences: ['auto', 'stable-prefix', 'off'],
       toolUseSupported: true,
+      reasoningEffortSupported: true,
+      parallelToolCallsSupported: true,
+      providerCompactionSupported: true,
       structuredOutputSupported: false,
       maxOutputTokensLimit: 64000,
       settings: {
@@ -80,6 +86,9 @@ const MOCK_DESCRIPTORS = {
       promptCachingSupported: false,
       promptCachePreferences: [],
       toolUseSupported: true,
+      reasoningEffortSupported: true,
+      parallelToolCallsSupported: true,
+      providerCompactionSupported: true,
       structuredOutputSupported: false,
       maxOutputTokensLimit: 128000,
       settings: {

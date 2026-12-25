@@ -1,7 +1,7 @@
 /**
- * Prompt caching and provider compaction section. A provider that leaves no
- * choice about caching keeps only the compaction switch, so the heading names
- * what is actually there.
+ * Prompt caching and provider compaction section. Each control shows only where
+ * the provider's requests carry it, the heading names what is there, and a
+ * provider with neither has no section.
  */
 
 import type {
@@ -20,6 +20,8 @@ interface CacheSettingsSectionProps {
   /** The preferences the provider can honour; empty hides the control. */
   preferences: ReadonlyArray<PromptCachePreference>;
   alwaysOnForSomeModels?: boolean;
+  /** False hides the compaction switch: nothing would read it. */
+  compactionSupported: boolean;
   form: UpdateProviderRuntimeSettingsBody;
   onChange: (form: UpdateProviderRuntimeSettingsBody) => void;
 }
@@ -33,6 +35,7 @@ const CACHE_LABEL_KEYS = {
 export function CacheSettingsSection({
   preferences,
   alwaysOnForSomeModels,
+  compactionSupported,
   form,
   onChange,
 }: CacheSettingsSectionProps) {
@@ -40,8 +43,15 @@ export function CacheSettingsSection({
   const s = t.settings.providers;
   const cachingOffered = preferences.length > 0;
 
+  if (!cachingOffered && !compactionSupported) return null;
+  const title = !cachingOffered
+    ? s.sectionCompaction
+    : compactionSupported
+      ? s.sectionCache
+      : s.sectionCacheOnly;
+
   return (
-    <SettingsSection title={cachingOffered ? s.sectionCache : s.sectionCompaction}>
+    <SettingsSection title={title}>
       {cachingOffered && (
         <SettingsRow
           label={s.cachePreference}
@@ -64,12 +74,14 @@ export function CacheSettingsSection({
         </SettingsRow>
       )}
 
-      <SettingToggle
-        label={s.compaction}
-        description={s.compactionHint}
-        checked={form.providerCompactionEnabled ?? false}
-        onChange={(providerCompactionEnabled) => onChange({ ...form, providerCompactionEnabled })}
-      />
+      {compactionSupported && (
+        <SettingToggle
+          label={s.compaction}
+          description={s.compactionHint}
+          checked={form.providerCompactionEnabled ?? false}
+          onChange={(providerCompactionEnabled) => onChange({ ...form, providerCompactionEnabled })}
+        />
+      )}
     </SettingsSection>
   );
 }

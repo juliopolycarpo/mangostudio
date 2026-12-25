@@ -29,7 +29,7 @@ export function ProviderSettingsRow({ descriptor }: ProviderSettingsRowProps) {
   const { t } = useI18n(settingsMessages);
   const s = t.settings.providers;
   const providerName = t.providers[descriptor.provider] ?? descriptor.displayName;
-  const efforts = descriptor.reasoning.supportedEfforts
+  const efforts = (descriptor.reasoningEffortSupported ? descriptor.reasoning.supportedEfforts : [])
     .map((e) => t.thinking[EFFORT_LABEL_KEYS[e] as keyof typeof t.thinking])
     .join(', ');
   // The efforts are a list of bare words; say what they are the efforts of.

@@ -1120,6 +1120,7 @@ export const messages = {
       sectionReasoning: 'Raciocínio',
       sectionTools: 'Configuração de ferramentas',
       sectionCache: 'Cache e compactação',
+      sectionCacheOnly: 'Cache',
       sectionCompaction: 'Compactação',
       saving: 'Salvando…',
       saveError: 'Falha ao salvar configurações do provedor',
