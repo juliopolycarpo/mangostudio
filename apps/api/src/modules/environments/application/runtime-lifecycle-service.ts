@@ -912,6 +912,11 @@ async function moveToInstalledRuntime(input: MoveToInstalledRuntimeInput): Promi
     await manager.connect(userId, environmentId, { force: true });
     await manager.refreshManifest(userId, environmentId);
   } catch (error) {
+    // A first install always ends here: the runtime refuses to serve before setup.
+    if (error instanceof RemoteError && error.details?.sshFailureReason === 'setup-pending') {
+      stream.log('Installed. Next, choose its permissions.');
+      return;
+    }
     logger.warn('reconnect_after_install_failed', {
       environmentId,
       error: error instanceof Error ? error.message : String(error),
