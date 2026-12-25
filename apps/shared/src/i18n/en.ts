@@ -113,6 +113,9 @@ export const messages: CoreMessages = {
       selectEnvironment: 'Select execution environment',
       environmentsLoading: 'Loading environments…',
       environmentUpdateFailed: 'The execution environment could not be changed.',
+      attachFiles: 'Attach',
+      attachFilesHint:
+        'Attach images, PDFs or text files, up to {size} MB each. You can also paste or drop them.',
       dropHint: 'Drop to attach',
       attachUploading: 'Uploading {name}…',
       sendWaitsForUpload: 'You can send once the upload finishes.',

@@ -1,5 +1,6 @@
 /**
- * Chat-scoped file uploads, for the composer's paste and drop paths.
+ * Chat-scoped file uploads, for the files the composer is given: chosen, pasted
+ * or dropped.
  *
  * The route validates by magic bytes and rejects anything outside the image /
  * text / PDF set, so nothing is pre-filtered here beyond what the browser

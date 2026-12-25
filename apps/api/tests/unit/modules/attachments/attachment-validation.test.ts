@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
+import { CHAT_ATTACHMENT_ACCEPT } from '@mangostudio/shared/chat';
+
 import {
   hasAcceptedExtension,
   IMAGE_MIME_TYPES,
@@ -103,5 +105,17 @@ describe('hasAcceptedExtension', () => {
 
   it.each(['page.html', 'drawing.svg', 'noextension'])('refuses %s', (name) => {
     expect(hasAcceptedExtension(name)).toBe(false);
+  });
+});
+
+describe('the file chooser filter', () => {
+  it('lists the types and extensions the hub accepts, and none it refuses', () => {
+    const entries = CHAT_ATTACHMENT_ACCEPT.split(',');
+    const extensions = entries.filter((entry) => entry.startsWith('.'));
+
+    expect(extensions.filter((extension) => !hasAcceptedExtension(`file${extension}`))).toEqual([]);
+    expect(entries).toEqual(
+      expect.arrayContaining([...IMAGE_MIME_TYPES, 'application/pdf', '.pdf', '.md', '.json'])
+    );
   });
 });
