@@ -9,7 +9,11 @@
  * leaves a normal environment card rather than something stranded.
  */
 
-import type { CreateEnvironmentBody, Environment } from '@mangostudio/shared/environments';
+import type {
+  CreateEnvironmentBody,
+  Environment,
+  UpdateEnvironmentBody,
+} from '@mangostudio/shared/environments';
 import { Cable, KeyRound } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 
@@ -103,10 +107,16 @@ export function EndStateStep({
       if (!environmentId) {
         environmentId = (await create.mutateAsync(body)).id;
         onCreated(environmentId);
-      } else if (endState === 'ssh') {
-        // Back from the install step, with the address, user, port or key corrected.
-        // A paired row stores none of them: the provision step sends them itself.
-        await update.mutateAsync({ id: environmentId, updates: { config: body.config } });
+      } else {
+        // Back from the install step, with the address, user, port or key corrected, and the
+        // name with it when the address had given it its typo. A paired row stores only the
+        // name: the provision step sends the rest itself.
+        const updates: UpdateEnvironmentBody = {
+          ...(trimmedName !== existing?.name && { name: trimmedName }),
+          ...(endState === 'ssh' && { config: body.config }),
+        };
+        if (Object.keys(updates).length > 0)
+          await update.mutateAsync({ id: environmentId, updates });
       }
     } catch (caught) {
       setError(
@@ -169,31 +179,29 @@ export function EndStateStep({
         </Callout>
       ) : null}
 
+      <Input
+        id="onboarding-name"
+        label={add.nameLabel}
+        value={name}
+        maxLength={ENVIRONMENT_NAME_MAX_LENGTH}
+        error={name.length > 0 && trimmedName.length === 0 ? add.nameRequired : undefined}
+        onChange={(event) => setName(event.target.value)}
+      />
       {existing ? null : (
-        <>
+        <div className="space-y-1">
           <Input
-            id="onboarding-name"
-            label={add.nameLabel}
-            value={name}
-            maxLength={ENVIRONMENT_NAME_MAX_LENGTH}
-            error={name.length > 0 && trimmedName.length === 0 ? add.nameRequired : undefined}
-            onChange={(event) => setName(event.target.value)}
+            id="onboarding-id"
+            label={add.idLabel}
+            value={effectiveId}
+            maxLength={ENVIRONMENT_ID_MAX_LENGTH}
+            error={idInvalid ? add.idInvalid : undefined}
+            onChange={(event) => {
+              setIdEdited(true);
+              setId(event.target.value);
+            }}
           />
-          <div className="space-y-1">
-            <Input
-              id="onboarding-id"
-              label={add.idLabel}
-              value={effectiveId}
-              maxLength={ENVIRONMENT_ID_MAX_LENGTH}
-              error={idInvalid ? add.idInvalid : undefined}
-              onChange={(event) => {
-                setIdEdited(true);
-                setId(event.target.value);
-              }}
-            />
-            {!idInvalid && <p className="text-xs text-fg-muted">{add.idHint}</p>}
-          </div>
-        </>
+          {!idInvalid && <p className="text-xs text-fg-muted">{add.idHint}</p>}
+        </div>
       )}
 
       {error ? (
@@ -209,7 +217,7 @@ export function EndStateStep({
         backDisabled={pending}
         continuePending={pending}
         continueDisabled={
-          !existing && (trimmedName.length === 0 || effectiveId.length === 0 || idInvalid)
+          trimmedName.length === 0 || (!existing && (effectiveId.length === 0 || idInvalid))
         }
         onContinue={() => void submit()}
       />

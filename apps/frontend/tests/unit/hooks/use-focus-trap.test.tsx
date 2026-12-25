@@ -209,6 +209,25 @@ describe('useFocusTrap with a control that takes focus as it mounts', () => {
   });
 });
 
+describe('useFocusTrap when one dialog replaces another', () => {
+  it('leaves focus on the control of the new dialog, and returns it to the first opener', () => {
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    trigger.focus();
+
+    const { rerender, unmount } = render(
+      <TrappedDialog key="1" label="First" onEscape={jest.fn()} />
+    );
+    screen.getByRole('button', { name: 'First action' }).focus();
+    rerender(<DialogWithAutofocusField key="2" />);
+    expect(screen.getByRole('textbox', { name: 'Field' })).toHaveFocus();
+
+    unmount();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
+});
+
 /**
  * A row whose actions are drawn only while it holds focus. happy-dom focuses an undrawn button, so
  * the button refuses focus here as a browser does; `menu-focus.spec.ts` covers a real one.

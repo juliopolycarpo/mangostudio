@@ -28,7 +28,7 @@
  * dialog actually appears, regardless of which pattern the caller uses.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { isComposingKey } from '@/lib/keyboard';
 
@@ -113,6 +113,15 @@ function restoreFocus(opener: HTMLElement): void {
 
 export function useFocusTrap(onEscape: () => void) {
   const [dialog, setDialog] = useState<HTMLElement | null>(null);
+  // The control that took focus as the dialog mounted, read before a dialog that this one
+  // replaces has given focus back to its own opener.
+  const autofocused = useRef<HTMLElement | null>(null);
+  const attach = useCallback((node: HTMLElement | null) => {
+    const active = document.activeElement as HTMLElement | null;
+    autofocused.current =
+      node && active && node !== active && node.contains(active) ? active : null;
+    setDialog(node);
+  }, []);
 
   // What had focus while the dialog was still being rendered, i.e. what opened
   // it. Read here rather than in the effect below because a control inside the
@@ -138,7 +147,7 @@ export function useFocusTrap(onEscape: () => void) {
     // the user should start; pulling focus back out to the panel would undo it.
     const startedInside = dialog.contains(focused);
     const previouslyFocused = startedInside ? opener.current : focused;
-    if (!startedInside) dialog.focus();
+    if (!startedInside) (autofocused.current ?? dialog).focus();
     // Copied first: a listener that closes an overlay can unsubscribe another
     // one in the same tick, and mutating the set mid-iteration would skip it.
     for (const listener of [...engagedListeners]) listener();
@@ -200,5 +209,5 @@ export function useFocusTrap(onEscape: () => void) {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [dialog, onEscape]);
 
-  return setDialog;
+  return attach;
 }

@@ -267,6 +267,23 @@ describe('MachineOnboardingWizard', () => {
     expect(requestsTo('POST', '/api/environments')).toHaveLength(1);
   });
 
+  // The name defaults to the host, so a typo in the host is in both.
+  it('corrects the name of the environment along with the host', async () => {
+    scenario.respondWithJson('PUT', '/api/environments/vps', { body: SSH });
+    await createThroughWizard(SSH, 'deploy');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: labels.changeConnection }));
+    await user.click(await screen.findByRole('button', { name: labels.continue }));
+    const name = await screen.findByRole('textbox', { name: add.nameLabel });
+    expect(name).toHaveValue(SSH.name);
+    await user.clear(name);
+    await user.type(name, 'Build box');
+    await user.click(screen.getByRole('button', { name: labels.continue }));
+
+    expect(await screen.findByTestId('onboarding-provision-step')).toBeInTheDocument();
+    expect(requestsTo('PUT', '/api/environments/vps')).toMatchObject([{ name: 'Build box' }]);
+  });
+
   it('stays on the step when the corrected details cannot be saved', async () => {
     scenario.respondWithJson('PUT', '/api/environments/vps', {
       status: 409,
