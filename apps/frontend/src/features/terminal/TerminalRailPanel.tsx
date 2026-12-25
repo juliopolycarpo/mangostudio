@@ -47,6 +47,9 @@ export function TerminalRailPanel({ chatId, environmentId }: TerminalRailPanelPr
   const { toast } = useToast();
   const refreshTerminals = useRefreshTerminals();
   const [activeId, setActiveId] = useState<string | null>(null);
+  // The session "New terminal" just opened, until the user picks a tab: only
+  // that one takes the keyboard.
+  const [justOpenedId, setJustOpenedId] = useState<string | null>(null);
   const [closingId, setClosingId] = useState<string | null>(null);
 
   const {
@@ -81,7 +84,10 @@ export function TerminalRailPanel({ chatId, environmentId }: TerminalRailPanelPr
     openTerminal(
       { environmentId, chatId },
       {
-        onSuccess: (session) => setActiveId(session.id),
+        onSuccess: (session) => {
+          setActiveId(session.id);
+          setJustOpenedId(session.id);
+        },
         onError: (error) => toast(openFailureMessage(t, error), 'error'),
       }
     );
@@ -97,6 +103,11 @@ export function TerminalRailPanel({ chatId, environmentId }: TerminalRailPanelPr
     () => (environmentId ? onNewTerminalSessionRequest(openSession) : undefined),
     [environmentId, openSession]
   );
+
+  function selectSession(id: string): void {
+    setJustOpenedId(null);
+    setActiveId(id);
+  }
 
   function confirmClose(): void {
     if (!closingId) return;
@@ -187,7 +198,7 @@ export function TerminalRailPanel({ chatId, environmentId }: TerminalRailPanelPr
       <SessionTabs
         sessions={sessions}
         activeId={activeId}
-        onSelect={setActiveId}
+        onSelect={selectSession}
         onNew={openSession}
         newSessionPending={openMutation.isPending}
         newSessionDisabled={unavailable}
@@ -207,7 +218,12 @@ export function TerminalRailPanel({ chatId, environmentId }: TerminalRailPanelPr
           wrapper paints `canvas` so the extra strip matches the view. */}
       <div className="min-h-0 flex-1 bg-canvas pl-2">
         {activeId ? (
-          <LazyTerminalView key={activeId} sessionId={activeId} onExit={refreshTerminals} />
+          <LazyTerminalView
+            key={activeId}
+            sessionId={activeId}
+            takesFocus={activeId === justOpenedId}
+            onExit={refreshTerminals}
+          />
         ) : null}
       </div>
       {closingSession ? (

@@ -52,6 +52,24 @@ describe('TerminalView', () => {
     expect(getByTestId('terminal-view')).toBeTruthy();
   });
 
+  it('takes the keyboard for a terminal the user just opened, and not for a restored one', () => {
+    const view = (takesFocus: boolean) => (
+      <TerminalView
+        sessionId="session-1"
+        takesFocus={takesFocus}
+        createSocket={(url) => new FakeTerminalSocket(url) as unknown as WebSocket}
+        resolveUrl={() => 'ws://terminal.test/api/terminal/session-1'}
+      />
+    );
+    const { getByTestId, rerender } = render(view(false));
+    const hasKeyboard = () => getByTestId('terminal-view').contains(document.activeElement);
+    expect(hasKeyboard(), '(restored): expected focus outside the terminal').toBe(false);
+
+    // The refreshed list can mount the view before the open request reports back.
+    rerender(view(true));
+    expect(hasKeyboard(), '(just opened): expected focus in the terminal').toBe(true);
+  });
+
   it('unmounts cleanly (disposes xterm and its ResizeObserver)', () => {
     const { unmount } = render(
       <TerminalView

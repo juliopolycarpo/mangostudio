@@ -60,8 +60,8 @@ test('terminal session survives renderer fallback, remounts and pop-out takeover
   const terminal = page.getByTestId('terminal-view');
   await expect(terminal).toBeVisible({ timeout: 15_000 });
 
-  // Focuses the xterm surface before typing, the same as a click would.
-  await terminal.click();
+  // A terminal the user just opened takes the keyboard: no click before typing.
+  await expect(terminal.locator('.xterm-helper-textarea')).toBeFocused();
   // The shell has to compute the marker: the typed command echoes back on the
   // same screen, so asserting on a literal would pass before anything ran.
   await page.keyboard.type('echo MANGO_$((20+3))');
@@ -116,6 +116,8 @@ test('terminal session survives renderer fallback, remounts and pop-out takeover
   await railButton.click();
   await expect(terminal).toContainText('MANGO_23', { timeout: 15_000 });
   await expect(terminal).toHaveCount(1);
+  // Shown again, not opened: the keyboard stays with the rail.
+  await expect(terminal.locator('.xterm-helper-textarea')).not.toBeFocused();
 
   await newSession.click();
   await expect(tabs.getByRole('tab')).toHaveCount(2);

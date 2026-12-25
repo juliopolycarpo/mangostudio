@@ -10,8 +10,12 @@ import { installFetchScenario } from '../../../support/mocks/create-fetch-scenar
 // Stubbed so the panel test never needs a real WebSocket or an xterm mount —
 // the socket protocol has its own coverage in `use-terminal-socket.test.ts`
 // and the xterm mount has its own in `TerminalView.test.tsx`.
-function TerminalViewStub({ sessionId }: { sessionId: string }) {
-  return <div data-testid="terminal-view-stub">{sessionId}</div>;
+function TerminalViewStub({ sessionId, takesFocus }: { sessionId: string; takesFocus?: boolean }) {
+  return (
+    <div data-testid="terminal-view-stub" data-takes-focus={String(takesFocus)}>
+      {sessionId}
+    </div>
+  );
 }
 
 void mock.module('../../../../src/features/terminal/TerminalView', () => ({
@@ -211,6 +215,45 @@ describe('TerminalRailPanel', () => {
   function postCount(): number {
     return fetchScenario.fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').length;
   }
+
+  it('gives the keyboard to a session it just opened, not to one it shows again', async () => {
+    const user = userEvent.setup();
+    const first = session();
+    const second = session({ id: 'term-2', title: 'Terminal 2' });
+    const listOf = (sessions: TerminalSession[]) =>
+      fetchScenario.respondWithJson(
+        'GET',
+        `/api/terminals?environmentId=${ENVIRONMENT_ID}&chatId=${CHAT_ID}`,
+        { body: { sessions } }
+      );
+    const expectShown = (id: string, takesFocus: boolean) =>
+      waitFor(() => {
+        const view = screen.getByTestId('terminal-view-stub');
+        expect({ id: view.textContent, takesFocus: view.dataset.takesFocus }).toEqual({
+          id,
+          takesFocus: String(takesFocus),
+        });
+      });
+    mockAvailable();
+    listOf([first]);
+    render(<TerminalRailPanel chatId={CHAT_ID} environmentId={ENVIRONMENT_ID} />);
+    await expectShown('term-1', false);
+
+    listOf([first, second]);
+    fetchScenario.respondWithJson('POST', '/api/terminals', {
+      status: 201,
+      body: { session: second },
+    });
+    await user.click(screen.getByRole('button', { name: 'New terminal' }));
+    await expectShown('term-2', true);
+
+    const selectTab = (id: string) =>
+      user.click(within(screen.getByTestId(`terminal-tab-${id}`)).getByRole('tab'));
+    await selectTab('term-1');
+    await expectShown('term-1', false);
+    await selectTab('term-2');
+    await expectShown('term-2', false);
+  });
 
   it('shows the refusal reason of a rejected open and returns the button to idle', async () => {
     const user = userEvent.setup();
