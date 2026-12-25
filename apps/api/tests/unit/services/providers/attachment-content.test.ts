@@ -194,4 +194,29 @@ describe('the limits of one request', () => {
       selected.notes.map((note) => note.slice(note.indexOf('because ') + 'because '.length, -2))
     ).toEqual(reasons);
   });
+
+  it('counts only the limited kinds as documents, and pages per PDF', () => {
+    const { sent, notes } = selectAttachments(
+      [
+        sized('image', 'image', 300),
+        sized('text', 'text', 300),
+        sized('pdf', 'a', 30, { pdf: { pages: 10, encrypted: false } }),
+        sized('pdf', 'b', 30, { pdf: { pages: 10, encrypted: false } }),
+        sized('pdf', 'long', 30, { pdf: { pages: 11, encrypted: false } }),
+        sized('pdf', 'big', 33),
+      ],
+      undefined,
+      { ...LIMITED, limits: { pagesPerPdf: 10, documents: { kinds: ['pdf'], base64Bytes: 120 } } }
+    );
+
+    expect(sent.map(({ attachment: { originalName } }) => originalName)).toEqual([
+      'image',
+      'text',
+      'a',
+      'b',
+    ]);
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toContain('it has 11 pages and this provider accepts at most 10 in a PDF');
+    expect(notes[1]).toContain('of PDF files in one message');
+  });
 });

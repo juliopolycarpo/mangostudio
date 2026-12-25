@@ -12,15 +12,20 @@ import {
   OPENAI_IMAGE_TYPES,
   selectAttachments,
 } from '../core/attachment-content';
+import { getOpenAIAttachmentLimits } from './attachments';
 
 export { buildResponsesUserMessage as buildOpenAIResponsesUserMessage } from '../core/responses-protocol/request-builder';
 
 import type { AgentTurnRequest, TextGenerationRequest } from '../types';
 
-export const OPENAI_CHAT_ATTACHMENTS: AttachmentRoute = {
-  kinds: ['image'],
-  imageTypes: OPENAI_IMAGE_TYPES,
-};
+/** Files of a Chat Completions request to OpenAI itself. */
+function getOpenAIChatAttachments(modelId: string): AttachmentRoute {
+  return {
+    kinds: ['image'],
+    imageTypes: OPENAI_IMAGE_TYPES,
+    limits: getOpenAIAttachmentLimits(modelId),
+  };
+}
 
 /**
  * Builds a Chat Completions messages array from a TextGenerationRequest.
@@ -28,7 +33,7 @@ export const OPENAI_CHAT_ATTACHMENTS: AttachmentRoute = {
  */
 export function buildChatMessages(
   req: TextGenerationRequest,
-  route: AttachmentRoute = OPENAI_CHAT_ATTACHMENTS
+  route: AttachmentRoute = getOpenAIChatAttachments(req.modelName)
 ): OpenAI.ChatCompletionMessageParam[] {
   return [
     ...(req.systemPrompt?.trim() ? [{ role: 'system' as const, content: req.systemPrompt }] : []),
@@ -46,7 +51,7 @@ export function buildChatMessages(
  * Without an image the content stays a string: servers for text models can
  * reject the array form.
  *
- * // Usage: buildChatUserMessage(req, OPENAI_CHAT_ATTACHMENTS);
+ * // Usage: buildChatUserMessage(req, DEEPSEEK_ATTACHMENTS);
  */
 export function buildChatUserMessage(
   req: Pick<AgentTurnRequest, 'prompt' | 'attachments' | 'modelCapabilities'>,

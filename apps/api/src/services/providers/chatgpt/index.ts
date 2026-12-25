@@ -55,7 +55,8 @@ import {
 export const CHATGPT_RESPONSES_POLICY: ResponsesRequestPolicy = {
   provider: 'chatgpt',
   // The Codex client, the only documented user of this backend, sends images
-  // but has no file input item.
+  // but has no file input item. No size limit of the backend is documented, and
+  // the one in the client's source is its own guard, so none is checked here.
   attachments: { kinds: ['image'], imageTypes: OPENAI_IMAGE_TYPES },
   store: false,
   continuation: 'stateless-replay',

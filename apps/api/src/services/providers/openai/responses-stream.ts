@@ -10,11 +10,16 @@ import { rejectCredentialFailures } from '../core/provider-credential-rejected';
 import type { ResponsesRequestPolicy } from '../core/responses-protocol/request-builder';
 import { streamAgentTurnWithResponses, streamResponses } from '../core/responses-protocol/stream';
 import type { AgentEvent, AgentTurnRequest, StreamingChunk, TextGenerationRequest } from '../types';
+import { getOpenAIAttachmentLimits } from './attachments';
 import { openAIPromptCacheParams } from './prompt-cache';
 
 const OPENAI_RESPONSES_POLICY: ResponsesRequestPolicy = {
   provider: 'openai',
-  attachments: { kinds: ['image', 'pdf', 'text'], imageTypes: OPENAI_IMAGE_TYPES },
+  attachments: (modelId) => ({
+    kinds: ['image', 'pdf', 'text'],
+    imageTypes: OPENAI_IMAGE_TYPES,
+    limits: getOpenAIAttachmentLimits(modelId),
+  }),
   store: true,
   continuation: 'previous-response-id',
   instructions: 'system-prompt',

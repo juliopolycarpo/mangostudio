@@ -23,6 +23,7 @@ import { asCredentialRejection } from '../core/provider-credential-rejected';
 import { buildGeminiInteractionsReplay } from '../core/replay-builder';
 import { toolDefsToGeminiInteractions } from '../core/tool-mapper';
 import type { AgentEvent, AgentTurnRequest } from '../types';
+import { GEMINI_ATTACHMENT_LIMITS } from './attachments';
 import { createGeminiClient } from './client';
 import { createGeminiInteractionAccumulator } from './interaction-accumulator';
 import { type InteractionSSEEvent, toInteractionParams } from './normalizers';
@@ -33,6 +34,7 @@ import { getResolvedGeminiApiKey } from './secret';
 const GEMINI_INTERACTIONS_ATTACHMENTS: AttachmentRoute = {
   kinds: ['image', 'pdf', 'text'],
   imageTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif', 'image/gif'],
+  limits: GEMINI_ATTACHMENT_LIMITS,
 };
 
 type GeminiInteractionInput = string | Array<Record<string, unknown>>;

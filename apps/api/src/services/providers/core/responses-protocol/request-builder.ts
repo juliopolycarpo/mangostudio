@@ -43,8 +43,8 @@ export interface ResponsesRequestHeaderContext {
 
 export interface ResponsesRequestPolicy {
   readonly provider: ProviderType;
-  /** Files this backend takes in a request. */
-  readonly attachments: AttachmentRoute;
+  /** Files this backend takes in a request, for each model where that differs. */
+  readonly attachments: AttachmentRoute | ((modelId: string) => AttachmentRoute);
   readonly store: boolean;
   readonly continuation: ResponsesContinuationPolicy;
   readonly instructions: 'system-prompt' | { pinned: string };
@@ -262,11 +262,12 @@ export function buildResponsesTextInput(
 function buildResponsesCurrentUserInput(
   req: Pick<
     AgentTurnRequest | TextGenerationRequest,
-    'prompt' | 'attachments' | 'modelCapabilities'
+    'modelName' | 'prompt' | 'attachments' | 'modelCapabilities'
   >,
-  policy: Pick<ResponsesRequestPolicy, 'attachments'>
+  { attachments }: Pick<ResponsesRequestPolicy, 'attachments'>
 ): Record<string, unknown>[] {
-  const userMessage = buildResponsesUserMessage(req, policy);
+  const route = typeof attachments === 'function' ? attachments(req.modelName) : attachments;
+  const userMessage = buildResponsesUserMessage(req, { attachments: route });
   return userMessage ? [userMessage] : [];
 }
 
@@ -318,7 +319,7 @@ export function buildResponsesAgentTurnInput({
 
 export function buildResponsesUserMessage(
   req: OpenAIUserContentRequest,
-  { attachments: route }: Pick<ResponsesRequestPolicy, 'attachments'>
+  { attachments: route }: { readonly attachments: AttachmentRoute }
 ): Record<string, unknown> | null {
   const attachments = req.attachments ?? [];
   if (attachments.length === 0) {

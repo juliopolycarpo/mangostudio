@@ -107,9 +107,15 @@ o que ficou de fora. Um arquivo é enviado quando tudo isto vale:
    | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
    | Anthropic | Imagem: 7,5 MB e 8000 pixels por lado. PDFs: 600 páginas somadas, 100 em um modelo com janela de contexto abaixo de 1M de tokens, nenhum criptografado. Textos: a janela de contexto. Todos os arquivos: 75 MB. |
    | DeepSeek  | Imagem: 8192 pixels por lado, 4096 em uma mensagem com 15 ou mais imagens. Todos os arquivos: 31,4 MB.                                                                                                          |
+   | OpenAI    | Imagem: 30 megapixels no `gpt-6-astra` e nos modelos GPT-5.6. PDFs e textos: 50 MB somados. Todos os arquivos: 375 MB.                                                                                          |
+   | Gemini    | PDFs: 1000 páginas cada, 37,5 MB somados. Todos os arquivos: 67,5 MB.                                                                                                                                           |
 
-   Os totais ficam abaixo do tamanho de requisição do fornecedor (128 MB e 48 MiB, com os arquivos em
-   base64) para deixar espaço para a conversa. Os limites dos outros provedores não são verificados.
+   Os totais ficam abaixo do tamanho de requisição do fornecedor (128 MB, 48 MiB, 512 MB e 100 MB, com os
+   arquivos em base64) para deixar espaço para a conversa. A OpenAI conta o limite de imagem como 30.000
+   patches de 32 por 32 pixels. Modelos anteriores da OpenAI reduzem uma imagem maior, e para os posteriores
+   a OpenAI não documenta o que acontece, então o arquivo é enviado. Nenhum limite é documentado para o
+   backend do ChatGPT, e os de um endpoint OpenAI-compatible são dele próprio, então o MangoStudio não
+   verifica nenhum ali.
 
 As `ModelCapabilities` vêm do catálogo de modelos em memória, vazio depois de um restart. Um turno com
 attachments carrega o catálogo antes de decidir. Se o catálogo ainda não tem o modelo, nada se sabe
