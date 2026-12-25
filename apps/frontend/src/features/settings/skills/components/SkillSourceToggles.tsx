@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { useToast } from '@/components/ui/Toast';
 import { ToggleSwitch } from '@/components/ui/Toggle';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
@@ -31,7 +32,7 @@ interface SkillSourceTogglesProps {
 const SOURCE_KEYS: SkillSourceKey[] = ['agents', 'claude'];
 
 export function SkillSourceToggles({ sources }: SkillSourceTogglesProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { toast } = useToast();
   const s = t.settings.skills;
   const { mutate, isPending } = useToggleSkillSource();

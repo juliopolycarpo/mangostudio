@@ -7,6 +7,7 @@ import { SettingsSection } from '@/components/settings/SettingsSection';
 import { SettingsSegmented } from '@/components/settings/SettingsSegmented';
 import { SettingToggle } from '@/components/settings/SettingToggle';
 import { SELECTION_BAR } from '@/components/ui/selection-bar';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useGlobalSettings } from '@/hooks/use-global-settings';
 import { useI18n } from '@/hooks/use-i18n';
 import type { CodeThemeConfig, ThemeConfig } from '@/hooks/use-theme';
@@ -85,7 +86,7 @@ const DIFF_PREVIEW_MODES = ['expanded', 'collapsed', 'collapse_older'] as const;
  * card, then code theme and file change previews.
  */
 export function AppearanceSettings() {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { config, setConfig } = useTheme();
   const { chatDisplaySettings, setDiffPreviewsEnabled, setDiffPreviewMode } = useGlobalSettings();
   const s = t.settings.appearance;

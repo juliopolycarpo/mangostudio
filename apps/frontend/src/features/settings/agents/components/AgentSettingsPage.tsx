@@ -18,6 +18,7 @@ import { Card } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { useModelCatalog } from '@/hooks/use-model-catalog';
 import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
@@ -37,7 +38,7 @@ import { AgentList } from './AgentList';
 const NEW_AGENT_ID = 'user:new-agent' as const;
 
 export function AgentSettingsPage() {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const labels = t.settings.agents;

@@ -11,6 +11,7 @@ import { SettingsSection } from '@/components/settings/SettingsSection';
 import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG } from '@/lib/icon-sizes';
 
@@ -20,7 +21,7 @@ import { ToolSettingsRow } from './ToolSettingsRow';
 const CATEGORIES: ToolSettingsCategory[] = ['system', 'image', 'interaction', 'mcp'];
 
 export function ToolSettingsPage() {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { descriptors, isLoading, error, refetch } = useToolSettings();
   const s = t.settings.tools;
 

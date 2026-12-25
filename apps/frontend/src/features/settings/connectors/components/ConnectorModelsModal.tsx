@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
@@ -60,7 +61,7 @@ export function ConnectorModelsModal({
   onToggleModel,
   onClose,
 }: ConnectorModelsModalProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.connectors;
 
   const discoveredText = modelCatalog.discoveredTextModels.filter(

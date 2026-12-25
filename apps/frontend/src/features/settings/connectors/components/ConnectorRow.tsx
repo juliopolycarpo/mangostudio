@@ -17,6 +17,7 @@ import {
 import { Badge } from '@/components/ui/Badge';
 import { Button, buttonClassName } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
@@ -58,7 +59,7 @@ export function ConnectorRow({
   onDelete,
   onReauthenticated,
 }: ConnectorRowProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.connectors;
   const isReadOnlyShared = isReadOnlySharedConnector(c);
   const isChatGpt = c.provider === 'chatgpt';

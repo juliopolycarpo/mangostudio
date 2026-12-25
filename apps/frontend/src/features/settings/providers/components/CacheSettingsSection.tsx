@@ -13,6 +13,7 @@ import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
 import { SettingToggle } from '@/components/settings/SettingToggle';
 import { Select } from '@/components/ui/Select';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 
 interface CacheSettingsSectionProps {
@@ -35,7 +36,7 @@ export function CacheSettingsSection({
   form,
   onChange,
 }: CacheSettingsSectionProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.providers;
   const cachingOffered = preferences.length > 0;
 

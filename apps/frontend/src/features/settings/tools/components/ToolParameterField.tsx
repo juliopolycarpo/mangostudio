@@ -14,6 +14,7 @@ import { Checkbox } from '@/components/ui/Checkbox';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { ToggleSwitch } from '@/components/ui/Toggle';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { useModelCatalog } from '@/hooks/use-model-catalog';
 import { formatMessage } from '@/lib/i18n-format';
@@ -94,7 +95,7 @@ function PathListField({
   ariaLabel: string;
   hint?: string;
 }) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.tools.pathList;
 
   const items = isPathListItemArray(value) ? value : [];
@@ -253,7 +254,7 @@ export function ToolParameterField({
   disabled,
 }: ToolParameterFieldProps) {
   const fieldId = useId();
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { catalog } = useModelCatalog();
 
   const imageModels = useMemo(() => {

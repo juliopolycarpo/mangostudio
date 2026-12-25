@@ -10,6 +10,7 @@ import { SettingsSection } from '@/components/settings/SettingsSection';
 import { SettingsSliderRow } from '@/components/settings/SettingsSliderRow';
 import { Callout } from '@/components/ui/Callout';
 import { Select } from '@/components/ui/Select';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { modelSelectOptions } from '@/lib/model-select-options';
 
@@ -39,7 +40,7 @@ export function ContextSettings({
   setHardStopThreshold,
   setPreferredSummaryModel,
 }: ContextSettingsProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.context;
 
   return (

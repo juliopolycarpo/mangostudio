@@ -1,12 +1,10 @@
 /**
- * The first-paint chat route reads no deferred namespace.
+ * The first-paint chat route reads no `settings` or `onboarding` key.
  *
- * `settings` and `onboarding` are not in the entry chunk, so anything the chat
- * route renders before a settings page or the setup flow has loaded must come
- * from an eager namespace. This renders the chat surface (the page, the sidebar,
- * the header and its account menu) over a dictionary store whose deferred chunks
- * never arrive: a read of a deferred namespace would suspend and show the
- * fallback, or request a chunk, and either fails the test.
+ * Neither namespace is in the entry chunk, so anything the chat route renders
+ * must come from the eager dictionary. This renders the chat surface (the page,
+ * the sidebar, the header and its account menu) over dictionaries without them:
+ * a read of one of their keys throws on `undefined` and fails the test.
  */
 
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
@@ -14,9 +12,9 @@ import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import { DEFAULT_WORKSPACE_SETTINGS } from '@mangostudio/shared/app-settings';
 import type { Chat } from '@mangostudio/shared/chat';
 import { en, ptBR } from '@mangostudio/shared/i18n';
+import { messages as eagerEnglish } from '@mangostudio/shared/i18n/en';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Suspense } from 'react';
 
 import { setTestSession } from '../../support/setup/auth-client-stub';
 
@@ -55,27 +53,15 @@ const { I18nProvider } = await import('../../../src/hooks/use-i18n');
 const { DEFAULT_CONTEXT_SETTINGS } = await import('../../../src/hooks/use-global-settings');
 const { createLocaleDictionaryStore } = await import('../../../src/lib/locale-dictionaries');
 const { render } = await import('../../support/harness/render');
-const { englishWithoutDeferredNamespaces } =
-  await import('../../support/mocks/fake-locale-dictionaries');
 
-/**
- * Both locales with no deferred namespace to be had: the English chunks fail the test
- * if asked for, and Portuguese is a dictionary without them. Asking is the bug.
- */
+/** English as the entry chunk ships it, and Portuguese cut down to the same namespaces. */
 function createFirstPaintStore() {
-  const requested: string[] = [];
-  const refuse = (namespace: string) => () => {
-    requested.push(namespace);
-    return new Promise<never>(() => undefined);
-  };
   const { settings: _settings, onboarding: _onboarding, ...portugueseCore } = ptBR;
-  const store = createLocaleDictionaryStore({
-    eager: { locale: 'en', messages: englishWithoutDeferredNamespaces },
-    eagerNamespaces: { settings: refuse('settings'), onboarding: refuse('onboarding') },
+  return createLocaleDictionaryStore({
+    eager: { locale: 'en', messages: eagerEnglish },
     loaders: { 'pt-BR': () => Promise.resolve({ ...portugueseCore } as typeof ptBR) },
     onLoadError: () => undefined,
   });
-  return { store, requested };
 }
 
 const CHAT = {
@@ -88,7 +74,7 @@ const CHAT = {
 
 function ChatSurface() {
   return (
-    <Suspense fallback={<p data-testid="first-paint-fallback">suspended</p>}>
+    <>
       <Header
         currentPage="chat"
         onNewChat={jest.fn()}
@@ -125,7 +111,7 @@ function ChatSurface() {
         onImageToolIntentChange={jest.fn()}
         workspaceSettings={DEFAULT_WORKSPACE_SETTINGS}
       />
-    </Suspense>
+    </>
   );
 }
 
@@ -134,9 +120,9 @@ beforeEach(() => {
   window.localStorage.setItem('mangostudio:locale', 'en');
 });
 
-describe('the first-paint chat route with no deferred namespace loaded', () => {
-  it('renders in English, shows the Settings entry points, and requests no deferred chunk', async () => {
-    const { store, requested } = createFirstPaintStore();
+describe('the first-paint chat route without the settings and onboarding strings', () => {
+  it('renders in English and shows the Settings entry points', async () => {
+    const store = createFirstPaintStore();
 
     render(
       <I18nProvider dictionaries={store}>
@@ -146,23 +132,15 @@ describe('the first-paint chat route with no deferred namespace loaded', () => {
     const user = userEvent.setup();
     await user.click(screen.getByTestId('account-menu-trigger'));
 
-    expect(
-      screen.queryByTestId('first-paint-fallback'),
-      'expected the chat surface to render without suspending on a deferred namespace'
-    ).toBeNull();
     // The sidebar button and the account menu item both come from `common.settings`.
     expect(screen.getAllByRole('button', { name: en.common.settings }).length).toBeGreaterThan(0);
     expect(screen.getByRole('menuitem', { name: en.common.settings })).toBeInTheDocument();
     expect(screen.getByTestId('composer')).toBeInTheDocument();
-    expect(
-      requested,
-      `expected deferred namespace chunk requests on first paint: none | received: ${requested.join(', ')}`
-    ).toEqual([]);
   });
 
-  it('renders in Portuguese from a dictionary that has no deferred namespace either', async () => {
+  it('renders in Portuguese', async () => {
     window.localStorage.setItem('mangostudio:locale', 'pt-BR');
-    const { store, requested } = createFirstPaintStore();
+    const store = createFirstPaintStore();
     await store.load('pt-BR');
 
     render(
@@ -173,8 +151,6 @@ describe('the first-paint chat route with no deferred namespace loaded', () => {
     const user = userEvent.setup();
     await user.click(screen.getByTestId('account-menu-trigger'));
 
-    expect(screen.queryByTestId('first-paint-fallback')).toBeNull();
     expect(screen.getByRole('menuitem', { name: ptBR.common.settings })).toBeInTheDocument();
-    expect(requested).toEqual([]);
   });
 });

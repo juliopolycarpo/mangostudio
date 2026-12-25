@@ -30,6 +30,7 @@ import { SELECTION_BAR } from '@/components/ui/selection-bar';
 import { Spinner } from '@/components/ui/Spinner';
 import { ExternalDisclosureGate } from '@/features/external-agents/ExternalDisclosureGate';
 import { ExternalWorkspaceTrustGate } from '@/features/external-agents/ExternalWorkspaceTrustGate';
+import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { useSignOut } from '@/hooks/use-sign-out';
 import { formatMessage } from '@/lib/i18n-format';
@@ -55,7 +56,7 @@ interface OnboardingWizardProps {
 }
 
 export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
-  const { t } = useI18n('onboarding');
+  const { t } = useI18n(onboardingMessages);
   const s = t.onboarding;
   const progress = useOnboardingProgress();
   const { signOut, isSigningOut } = useSignOut();

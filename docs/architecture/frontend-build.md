@@ -397,8 +397,9 @@ owns focus and the keys from the first commit, so characters typed while the res
 in flight stay in the input and become the results' initial query rather than reaching the
 composer. Until the results mount, Enter and the navigation keys are swallowed; Escape closes.
 
-**English strings of lazy features ride with their chunk.** The Environments, Library, Git and
-GitHub namespaces are split by key: what the first paint reads stays in `en.ts`, the rest is
+**English strings of lazy features ride with their chunk.** The Environments, Library, Git,
+GitHub, Settings and Onboarding namespaces are split by key: what the first paint reads stays in
+`en.ts` (nothing, for the last two), the rest is
 `en-<name>.ts`, which the feature's own components import statically and pass to
 `useI18n(libraryMessages)`. The bundler places it in the feature's chunk (a chunk shared by several
 routes when more than one imports it), so the strings arrive in the same round as the code and
@@ -423,9 +424,6 @@ and a closed overlay). Not through it:
   appears there too.
 - The pt-BR dictionary (`locale-dictionaries.ts`). A failed load already rendered English;
   it now also probes for a stale build.
-- The English `settings` and `onboarding` namespaces (`en-settings`, `en-onboarding`), one chunk
-  each, loaded by the owning route's `loader`. A failure throws to the route's error component
-  and is replayed for one second so React's re-render does not refetch on every pass.
 - The optional WebGL renderer of the terminal (`terminal-webgl.ts`): a failed load keeps the
   default renderer and shows nothing.
 

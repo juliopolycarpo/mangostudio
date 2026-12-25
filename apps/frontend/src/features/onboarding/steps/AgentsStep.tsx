@@ -25,6 +25,7 @@ import {
   externalAgentSelectable,
   useExternalAgents,
 } from '@/features/external-agents/useExternalAgents';
+import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { catalogQueryOptions } from '@/hooks/use-model-catalog';
 import { agentIdentityTokens, MANGO_IDENTITY } from '@/lib/agent-identity';
@@ -74,7 +75,7 @@ function IdentityDot({ dotClassName }: { readonly dotClassName: string }) {
 }
 
 export function AgentsStep({ environmentId, state, onChange, isSaving }: AgentsStepProps) {
-  const { t } = useI18n('onboarding');
+  const { t } = useI18n(onboardingMessages);
   const s = t.onboarding.agents;
   const groupName = useId();
   const external = useExternalAgents(environmentId);
@@ -205,7 +206,7 @@ function AgentOption({
   readonly checked: boolean;
   readonly onSelect: () => void;
 }) {
-  const { t } = useI18n('onboarding');
+  const { t } = useI18n(onboardingMessages);
   const s = t.onboarding.agents;
   const selectable = externalAgentSelectable(agent);
   const badge = authBadge(agent, s);

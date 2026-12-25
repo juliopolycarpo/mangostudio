@@ -2,6 +2,7 @@ import type { ChatGptUsageSnapshot } from '@mangostudio/shared/connectors';
 import type { Messages } from '@mangostudio/shared/i18n';
 
 import { Callout } from '@/components/ui/Callout';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { cn } from '@/lib/utils';
@@ -104,7 +105,7 @@ function UsageWindowBar({
  * countdowns, plus reset-credit and pay-as-you-go credit lines when present.
  */
 export function ChatGptUsageMeter({ usage }: { usage: ChatGptUsageSnapshot }) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.connectors;
   const now = Date.now();
 

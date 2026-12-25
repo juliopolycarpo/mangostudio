@@ -8,6 +8,7 @@ import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG } from '@/lib/icon-sizes';
 
@@ -21,7 +22,7 @@ import { ProviderSettingsRow } from './ProviderSettingsRow';
  * names. `overflow-hidden` clips each row's hover fill to the card's corners.
  */
 export function ProviderSettingsMenu() {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.providers;
   const { providers, isLoading, error, refetch } = useProviderSettingsList();
 

@@ -14,6 +14,7 @@ import { Callout } from '@/components/ui/Callout';
 import { Dialog } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useClipboard } from '@/hooks/use-clipboard';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
@@ -28,7 +29,7 @@ interface CreateApiKeyDialogProps {
 }
 
 export function CreateApiKeyDialog({ onClose }: CreateApiKeyDialogProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.externalApi;
   const labels = s.createDialog;
   const reveal = s.reveal;

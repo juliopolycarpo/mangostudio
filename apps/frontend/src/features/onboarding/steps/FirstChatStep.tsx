@@ -19,6 +19,7 @@ import {
   useUpdateChatMutation,
 } from '@/features/chat/queries';
 import { sendWithExternalConsent } from '@/features/external-agents/send-with-consent';
+import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ApiError } from '@/lib/utils';
@@ -55,7 +56,7 @@ export function FirstChatStep({
   onWritingChange,
   onGoToFolder,
 }: FirstChatStepProps) {
-  const { t } = useI18n('onboarding');
+  const { t } = useI18n(onboardingMessages);
   const s = t.onboarding.chat;
   const queryClient = useQueryClient();
   const [prompt, setPrompt] = useState(state.turnOperation?.prompt ?? s.defaultPrompt);

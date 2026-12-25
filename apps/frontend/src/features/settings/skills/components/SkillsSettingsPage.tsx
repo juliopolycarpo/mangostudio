@@ -10,6 +10,7 @@ import { SettingsLoadError, SettingsLoading } from '@/components/settings/Settin
 import { Callout } from '@/components/ui/Callout';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG } from '@/lib/icon-sizes';
 
@@ -18,7 +19,7 @@ import { SkillRow } from './SkillRow';
 import { SkillSourceToggles } from './SkillSourceToggles';
 
 export function SkillsSettingsPage() {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.skills;
   const { skills, sources, isLoading, error, refetch } = useSkillSettings();
 

@@ -1,11 +1,10 @@
 /**
  * The English dictionary is shipped in pieces: an eager part that rides in the
- * frontend's entry chunk, the deferred namespaces (`settings`, `onboarding`)
- * that load with the routes reading them, and the feature namespaces
- * (`environments`, `git`, `github`, `library`) split by key between the eager part
- * and a file the feature's lazy chunk imports. These tests pin the split: nothing
- * deferred in the eager part, each file owns exactly its namespace, and the
- * barrel's complete `en` is the union with no key lost or doubled.
+ * frontend's entry chunk, and the feature namespaces, split by key between the
+ * eager part and a file the feature's lazy chunk imports. `settings` and
+ * `onboarding` have no eager key. These tests pin the split: each file owns exactly
+ * its namespace, and the barrel's complete `en` is the union with no key lost or
+ * doubled.
  */
 
 import { describe, expect, it } from 'bun:test';
@@ -18,18 +17,22 @@ import { messages as github } from '../../src/i18n/en-github';
 import { messages as library } from '../../src/i18n/en-library';
 import { messages as onboarding } from '../../src/i18n/en-onboarding';
 import { messages as settings } from '../../src/i18n/en-settings';
-import type { DeferredNamespace, FeatureNamespace } from '../../src/i18n/types';
+import type { FeatureNamespace } from '../../src/i18n/types';
 
-const DEFERRED: readonly DeferredNamespace[] = ['settings', 'onboarding'];
+const featureFiles: Record<FeatureNamespace, object> = {
+  environments,
+  git,
+  github,
+  library,
+  onboarding,
+  settings,
+};
+const FEATURE_NAMESPACES = Object.keys(featureFiles) as FeatureNamespace[];
 
-/** The namespaces split in two: some keys eager, the rest in `en-<name>.ts` for the feature's chunk. */
-const FEATURE_NAMESPACES: readonly FeatureNamespace[] = [
-  'environments',
-  'git',
-  'github',
-  'library',
-];
-const featureFiles = { environments, git, github, library };
+/** What `dictionary` holds of `namespace`; nothing for a namespace it leaves out. */
+function namespaceOf(dictionary: object, namespace: FeatureNamespace): object {
+  return (dictionary as Partial<Record<FeatureNamespace, object>>)[namespace] ?? {};
+}
 
 /** Every message of a tree as a dotted path (`entities.status.connected`). */
 function messagePaths(tree: object, prefix = ''): string[] {
@@ -54,18 +57,13 @@ function joinMessages(base: object, added: object): object {
 }
 
 describe('English dictionary pieces', () => {
-  it('keeps every deferred namespace out of the eager dictionary', () => {
-    const leaked = DEFERRED.filter((namespace) => namespace in core);
+  it('keeps settings and onboarding out of the eager dictionary', () => {
+    const leaked = ['settings', 'onboarding'].filter((namespace) => namespace in core);
 
     expect(
       leaked,
-      `expected the eager dictionary to hold no deferred namespace | received: ${leaked.join(', ')}`
+      `expected the eager dictionary to hold neither namespace | received: ${leaked.join(', ')}`
     ).toEqual([]);
-  });
-
-  it('gives each deferred file exactly its own namespace', () => {
-    expect(Object.keys(settings)).toEqual(['settings']);
-    expect(Object.keys(onboarding)).toEqual(['onboarding']);
   });
 
   it('assembles the complete dictionary from the pieces with the same top-level keys as pt-BR', () => {
@@ -76,11 +74,11 @@ describe('English dictionary pieces', () => {
   });
 
   describe.each(FEATURE_NAMESPACES)('the split %s namespace', (namespace) => {
-    const file: Record<string, object> = featureFiles[namespace];
+    const file = featureFiles[namespace];
     // A key split one level down (`environments.entities`) is half in each file, so
     // the halves are compared by the path of every message, not by top-level key.
-    const eagerPaths = messagePaths(core[namespace]);
-    const featurePaths = messagePaths(file[namespace] ?? {});
+    const eagerPaths = messagePaths(namespaceOf(core, namespace));
+    const featurePaths = messagePaths(namespaceOf(file, namespace));
 
     it('gives its feature file exactly its own namespace', () => {
       expect(Object.keys(file)).toEqual([namespace]);
@@ -107,7 +105,9 @@ describe('English dictionary pieces', () => {
       const complete: object = en[namespace];
 
       expect(messagePaths(complete).sort()).toEqual([...eagerPaths, ...featurePaths].sort());
-      expect(complete).toEqual(joinMessages(core[namespace], file[namespace] ?? {}));
+      expect(complete).toEqual(
+        joinMessages(namespaceOf(core, namespace), namespaceOf(file, namespace))
+      );
     });
   });
 

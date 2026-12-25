@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { resolveApiErrorMessage } from '@/lib/utils';
@@ -17,7 +18,7 @@ import { useAccountSessions, useEndAccountSessions } from '../queries';
 
 /** The browsers signed in to the account, and the buttons that sign them out. */
 export function AccountSessions() {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const s = t.settings.account.sessions;
   const { toast } = useToast();
   const { data, error, isFetching, refetch } = useAccountSessions();

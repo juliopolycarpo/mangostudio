@@ -16,6 +16,7 @@ import { SettingsLoadError, SettingsLoading } from '@/components/settings/Settin
 import { Callout } from '@/components/ui/Callout';
 import { Spinner } from '@/components/ui/Spinner';
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
@@ -64,7 +65,7 @@ function BackToProviders({ label }: { label: string }) {
 
 export function ProviderSettingsPage() {
   const { provider } = useParams({ from: '/_authenticated/settings/providers/$provider' });
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { descriptor, isLoading, error, refetch } = useProviderSettings(provider);
   const s = t.settings.providers;
 
@@ -120,7 +121,7 @@ function ProviderSettingsEditor({
   descriptor,
   providerName,
 }: ProviderSettingsEditorProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { toast } = useToast();
   const { mutateAsync, isPending } = useUpdateProviderSettings(provider);
   const s = t.settings.providers;

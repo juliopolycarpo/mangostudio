@@ -2,6 +2,7 @@ import type { ChatGptResetCredit } from '@mangostudio/shared/connectors';
 import type { Messages } from '@mangostudio/shared/i18n';
 
 import { Badge } from '@/components/ui/Badge';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { cn } from '@/lib/utils';
@@ -39,7 +40,7 @@ function statusLabel(status: string, s: ConnectorMessages): string {
  * expires. Spent and expired credits drop to `fg-subtle` as the reset history.
  */
 export function ChatGptResetCreditList({ credits }: { credits: ChatGptResetCredit[] }) {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const s = t.settings.connectors;
   const now = Date.now();
 

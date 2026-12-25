@@ -8,6 +8,7 @@ import { ChatGptUsageHistoryPanel } from '@/features/settings/connectors/compone
 import { ChatGptUsageMeter } from '@/features/settings/connectors/components/ChatGptUsageMeter';
 import { ChatGptUsageStatsPanel } from '@/features/settings/connectors/components/ChatGptUsageStatsPanel';
 import { formatPlan } from '@/features/settings/connectors/lib/format-plan';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
@@ -24,7 +25,7 @@ interface ChatGptMetricsCardProps {
  * connector pill. The panels are divided by hairlines inside the one card.
  */
 export function ChatGptMetricsCard({ connector: c, onRedeemed }: ChatGptMetricsCardProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.connectors;
   const account = c.accountLabel ?? c.maskedSuffix ?? s.chatgptAccountUnknown;
   const planLabel = formatPlan(c.planType, s);

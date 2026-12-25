@@ -1,5 +1,6 @@
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 
 interface EditConflictNoticeProps {
@@ -16,7 +17,7 @@ interface EditConflictNoticeProps {
  * // Usage: {hasNewerVersion && <EditConflictNotice onLoadSaved={reload} onKeepMine={rebase} />}
  */
 export function EditConflictNotice({ onLoadSaved, onKeepMine }: EditConflictNoticeProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.editConflict;
   return (
     <Callout tone="warning" title={s.title} role="alert">

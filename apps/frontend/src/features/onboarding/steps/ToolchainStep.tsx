@@ -22,6 +22,7 @@ import {
   installRecipesQueryOptions,
   runtimeStatusesQueryOptions,
 } from '@/features/environments/queries';
+import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 
@@ -37,7 +38,7 @@ function plainVersion(version: string): string {
 }
 
 export function ToolchainStep({ environmentId }: { readonly environmentId: string }) {
-  const { t } = useI18n('onboarding');
+  const { t } = useI18n(onboardingMessages);
   const s = t.onboarding.toolchain;
   const { resolve } = useToolIdentities();
   const [runtimes, recipes] = useQueries({

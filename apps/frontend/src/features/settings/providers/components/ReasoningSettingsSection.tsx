@@ -11,6 +11,7 @@ import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
 import { SettingsSegmented } from '@/components/settings/SettingsSegmented';
 import { SettingToggle } from '@/components/settings/SettingToggle';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 
 import { EFFORT_DISPLAY_ORDER, EFFORT_LABEL_KEYS } from '../constants';
@@ -26,7 +27,7 @@ export function ReasoningSettingsSection({
   form,
   onChange,
 }: ReasoningSettingsSectionProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.providers;
 
   const efforts = EFFORT_DISPLAY_ORDER.filter((effort) =>

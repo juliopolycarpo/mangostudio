@@ -31,12 +31,13 @@ import { useToast } from '@/components/ui/Toast';
 import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
 import { useExternalDisclosures } from '@/features/external-agents/useExternalDisclosures';
 import { useExternalWorkspaceTrust } from '@/features/external-agents/useExternalWorkspaceTrust';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG } from '@/lib/icon-sizes';
 
 export function ExternalAgentSettingsPage() {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const { toast } = useToast();
   const disclosures = useExternalDisclosures();
   const labels = t.externalAgents.disclosure;
@@ -104,7 +105,7 @@ export function ExternalAgentSettingsPage() {
  * on that folder is affected, and a turn already running is not stopped.
  */
 function WorkspaceTrustSection({ locale }: { readonly locale: string }) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { toast } = useToast();
   const trust = useExternalWorkspaceTrust();
   const environments = useEnvironmentEntitiesQuery();
@@ -188,7 +189,7 @@ interface DisclosureRowProps {
 }
 
 function DisclosureRow({ targetId, acknowledgedAt, locale, busy, onRevoke }: DisclosureRowProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const labels = t.externalAgents.disclosure;
   // A row the client has no vendor name for is still a consent on record, so it
   // is shown under its stored id rather than hidden. A target this build does

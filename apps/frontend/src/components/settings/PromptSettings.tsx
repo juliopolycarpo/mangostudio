@@ -14,6 +14,7 @@ import { Button, buttonClassName } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Textarea } from '@/components/ui/Textarea';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
 
@@ -37,7 +38,7 @@ export function PromptSettings({
   onAddCustomRule,
   onRemoveCustomRule,
 }: PromptSettingsProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.prompts;
 
   const handleUpdateAgentsMd = useCallback(

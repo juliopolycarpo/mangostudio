@@ -22,6 +22,7 @@ import {
   useChangeMachineServiceMutation,
   useMachineStatus,
 } from '@/features/environments/machine/queries';
+import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 
 import { StepFrame } from '../StepFrame';
@@ -34,7 +35,7 @@ import { StepFrame } from '../StepFrame';
  * thing this page knows.
  */
 function ServiceState({ service }: { readonly service: MachineStatus['service'] }) {
-  const { t } = useI18n('onboarding');
+  const { t } = useI18n(onboardingMessages);
   const s = t.onboarding.service;
 
   if (service.error) {
@@ -71,7 +72,7 @@ function ServiceState({ service }: { readonly service: MachineStatus['service'] 
 }
 
 export function ServiceStep() {
-  const { t } = useI18n('onboarding');
+  const { t } = useI18n(onboardingMessages);
   const s = t.onboarding.service;
   const machine = useMachineStatus();
   const change = useChangeMachineServiceMutation();

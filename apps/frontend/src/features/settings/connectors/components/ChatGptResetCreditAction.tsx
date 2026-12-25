@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
@@ -24,7 +25,7 @@ interface ChatGptResetCreditActionProps {
  * a confirmation dialog because redeeming spends an irreversible perk.
  */
 export function ChatGptResetCreditAction({ connector, onRedeemed }: ChatGptResetCreditActionProps) {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const plural = usePlural();
   const { toast } = useToast();
   const s = t.settings.connectors;

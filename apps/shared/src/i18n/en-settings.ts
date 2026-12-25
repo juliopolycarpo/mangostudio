@@ -1,10 +1,11 @@
-import type { Messages } from './types';
+import type { FeatureMessages } from './types';
 
 /**
- * The English `settings` namespace. It is not part of the eager dictionary: the
- * frontend loads it with the settings route (see `lib/locale-dictionaries.ts`).
+ * The English `settings` namespace, none of which is in the eager dictionary. The
+ * lazy chunks that read it import this file, so the strings arrive with the code
+ * that renders them (see `FeatureNamespace` in `types.ts`).
  */
-export const messages: Pick<Messages, 'settings'> = {
+export const messages: FeatureMessages<'settings'> = {
   settings: {
     autoSave: {
       saving: 'Saving…',

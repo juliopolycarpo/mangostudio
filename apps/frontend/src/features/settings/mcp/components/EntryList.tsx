@@ -8,6 +8,7 @@ import type { ReactNode } from 'react';
 
 import { SettingsField } from '@/components/settings/SettingsField';
 import { Button } from '@/components/ui/Button';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 
@@ -38,7 +39,7 @@ export function EntryList<T>({
   onAdd,
   onRemove,
 }: EntryListProps<T>) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.mcp;
 
   return (
