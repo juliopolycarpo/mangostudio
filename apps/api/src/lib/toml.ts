@@ -74,10 +74,29 @@ export function readTomlStringSections(filePath: string): TomlStringSections {
  * const doc = readTomlDocument(configPath);
  */
 export function readTomlDocument(filePath: string): Record<string, unknown> {
-  const content = readUtf8FileOrNull(filePath);
-  if (content === null) return {};
+  const source = readTomlSource(filePath);
+  return withTomlFilePath(filePath, () => parseTomlDocument(source));
+}
+
+/**
+ * The text of a TOML file, empty when the file is missing.
+ *
+ * @example
+ * const source = readTomlSource(configPath);
+ */
+export function readTomlSource(filePath: string): string {
+  return readUtf8FileOrNull(filePath) ?? '';
+}
+
+/**
+ * Run `parse` and name the file in the error when its TOML is invalid.
+ *
+ * @example
+ * withTomlFilePath(configPath, () => parseTomlDocument(source));
+ */
+export function withTomlFilePath<Result>(filePath: string, parse: () => Result): Result {
   try {
-    return parseTomlDocument(content);
+    return parse();
   } catch (error) {
     const parserError = error as Error;
     throw new Error(
@@ -112,7 +131,8 @@ export function parseTomlDocument(content: string): Record<string, unknown> {
 }
 
 /**
- * Serialize a document to TOML text, the write half of a read-modify-write.
+ * Serialize a document to TOML text. It has no comments: change a file the user edits with
+ * `editTomlFile` from `./toml-edit`.
  *
  * @example
  * const toml = stringifyTomlDocument({ auth: { secret: 's' } });

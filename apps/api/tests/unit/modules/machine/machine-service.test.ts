@@ -52,15 +52,15 @@ class FakeConfigFile {
   writes: Array<{ path: string; contents: string }> = [];
 
   constructor(
-    private doc: Record<string, unknown> = {},
+    private source = '',
     private effectiveInstallsEnabled = true
   ) {}
 
-  read = (_path: string): Record<string, unknown> => this.doc;
+  read = (_path: string): string => this.source;
 
   write = (path: string, contents: string): void => {
     this.writes.push({ path, contents });
-    this.doc = parseTomlDocument(contents);
+    this.source = contents;
   };
 
   reloadEffective = (): boolean => this.effectiveInstallsEnabled;
@@ -579,7 +579,7 @@ describe('machineService.writeConfig', () => {
   function makeConfigService(fake: FakeConfigFile, overrides: Partial<MachineServiceDeps> = {}) {
     return createMachineService({
       configFilePath: () => '/home/j/.mango/config.toml',
-      readConfigDocument: fake.read,
+      readConfigSource: fake.read,
       writeConfigFile: fake.write,
       reloadEffectiveInstallsEnabled: fake.reloadEffective,
       evaluateGuard: (clientIp) =>
@@ -591,7 +591,7 @@ describe('machineService.writeConfig', () => {
   }
 
   it('reads and writes through a symlinked config.toml, reporting the target', async () => {
-    const fake = new FakeConfigFile({});
+    const fake = new FakeConfigFile();
     const service = makeConfigService(fake, {
       resolveConfigPath: (path) =>
         path === '/home/j/.mango/config.toml' ? '/home/j/dotfiles/mango.toml' : path,
@@ -604,7 +604,7 @@ describe('machineService.writeConfig', () => {
   });
 
   it('creates the [environments] table when the file has none', async () => {
-    const fake = new FakeConfigFile({});
+    const fake = new FakeConfigFile();
     const service = makeConfigService(fake);
     const response = await service.writeConfig(BODY, LOCAL);
     expect(Value.Check(MachineConfigWriteResponseSchema, response)).toBe(true);
@@ -620,21 +620,19 @@ describe('machineService.writeConfig', () => {
     });
   });
 
-  it('preserves every other key already in the file', async () => {
-    const fake = new FakeConfigFile({
-      server: { port: 4000 },
-      environments: { lts_refresh: true },
-    });
+  it('changes one line of the file and keeps every other key and comment', async () => {
+    const fake = new FakeConfigFile(
+      '# my notes\n[server]\nport = 4000 # behind nginx\n\n[environments]\nlts_refresh = true\n# spare = 1\n'
+    );
     const service = makeConfigService(fake);
     await service.writeConfig(BODY, LOCAL);
-    expect(parseTomlDocument(fake.writes[0]?.contents ?? '')).toEqual({
-      server: { port: 4000 },
-      environments: { lts_refresh: true, installs_enabled: true },
-    });
+    expect(fake.writes[0]?.contents).toBe(
+      '# my notes\n[server]\nport = 4000 # behind nginx\n\n[environments]\nlts_refresh = true\ninstalls_enabled = true\n# spare = 1\n'
+    );
   });
 
   it('reports applied: false with reason env-override when .env still overrides it', async () => {
-    const fake = new FakeConfigFile({});
+    const fake = new FakeConfigFile();
     fake.setEffective(false);
     const service = makeConfigService(fake);
     const response = await service.writeConfig(BODY, LOCAL);
@@ -650,7 +648,7 @@ describe('machineService.writeConfig', () => {
   });
 
   it('refuses a remote browser with the guard, before touching the file', async () => {
-    const fake = new FakeConfigFile({});
+    const fake = new FakeConfigFile();
     const service = makeConfigService(fake);
     await expect(service.writeConfig(BODY, { clientIp: '10.0.0.7' })).rejects.toBeInstanceOf(
       MachineActionBlockedError

@@ -74,7 +74,8 @@ import { getLogsDir, getServerLogPath } from '../../../lib/mango-paths';
 import { isStandaloneExecutable } from '../../../lib/runtime-paths';
 import { writeFileAtomic } from '../../../lib/safe-file';
 import { readLiveState, readState, type ServerState } from '../../../lib/server-state';
-import { readTomlDocument, setTomlSectionValue, stringifyTomlDocument } from '../../../lib/toml';
+import { readTomlSource } from '../../../lib/toml';
+import { editTomlFile } from '../../../lib/toml-edit';
 import { requestShutdown } from '../../../server/shutdown-request';
 import {
   resolveInstallStatus,
@@ -205,7 +206,7 @@ export interface MachineServiceDeps {
   readonly configFilePath: () => string;
   /** Follows a symlinked `config.toml` (dotfiles) so the read and the write name the same file. */
   readonly resolveConfigPath: (path: string) => string;
-  readonly readConfigDocument: (path: string) => Record<string, unknown>;
+  readonly readConfigSource: (path: string) => string;
   readonly writeConfigFile: (path: string, contents: string) => void;
   /**
    * Reloads the in-process config from disk and reports the effective
@@ -525,9 +526,9 @@ export function createMachineService(deps: Partial<MachineServiceDeps> = {}): Ma
     // A symlinked config.toml (dotfiles) is read through the link's target
     // and written there too; the bounded reader refuses to follow links.
     const configFile = d.resolveConfigPath(d.configFilePath());
-    const doc = d.readConfigDocument(configFile);
-    setTomlSectionValue(doc, 'environments', 'installs_enabled', body.environments.installsEnabled);
-    d.writeConfigFile(configFile, stringifyTomlDocument(doc));
+    const { installsEnabled: value } = body.environments;
+    const edits = [{ section: 'environments', key: 'installs_enabled', value }];
+    d.writeConfigFile(configFile, editTomlFile(configFile, edits, d.readConfigSource));
 
     // The write always happens — even under an env override, the file is
     // meant to say `true` from now on — but the response never claims
@@ -805,7 +806,7 @@ function resolveDeps(deps: Partial<MachineServiceDeps>): MachineServiceDeps {
     secretPersisted: deps.secretPersisted ?? (() => isAuthSecretPersisted()),
     configFilePath: deps.configFilePath ?? (() => getConfig().configFilePath),
     resolveConfigPath: deps.resolveConfigPath ?? realPathOrSelf,
-    readConfigDocument: deps.readConfigDocument ?? readTomlDocument,
+    readConfigSource: deps.readConfigSource ?? readTomlSource,
     writeConfigFile: deps.writeConfigFile ?? ((path, contents) => writeFileAtomic(path, contents)),
     reloadEffectiveInstallsEnabled:
       deps.reloadEffectiveInstallsEnabled ??
