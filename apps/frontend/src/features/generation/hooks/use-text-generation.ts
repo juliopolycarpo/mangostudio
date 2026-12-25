@@ -11,21 +11,14 @@ import {
   isTimestampChatTitle,
 } from '@mangostudio/shared/chat';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
-import type {
-  ExternalAgentUnavailableReason,
-  ExternalReviewTarget,
-} from '@mangostudio/shared/external-agents';
-import {
-  EXTERNAL_AGENT_UNAVAILABLE_REASONS,
-  isExternalAgentKindCode,
-} from '@mangostudio/shared/external-agents/values';
+import type { ExternalReviewTarget } from '@mangostudio/shared/external-agents';
+import { isExternalAgentKindCode } from '@mangostudio/shared/external-agents/values';
 import type {
   ExternalTurnRequest,
   ModelUnavailableDetails,
   RespondStreamBody,
   ToolIntent,
 } from '@mangostudio/shared/generation';
-import type { CoreMessages } from '@mangostudio/shared/i18n';
 import type { PromptSettings } from '@mangostudio/shared/prompt-rules';
 import { CHATS_TOPIC } from '@mangostudio/shared/realtime';
 import type { StreamChunk } from '@mangostudio/shared/streaming';
@@ -43,12 +36,12 @@ import { chatKeys, messageKeys } from '@/features/chat/queries';
 import { generateChatTitleSuggestion } from '@/features/chat/services/chat-title';
 import { compactChat, summarizeToNewChat } from '@/features/chat/services/context-compaction';
 import { publishExternalCommands } from '@/features/external-agents/command-catalog';
+import { externalRefusalReasonText } from '@/features/external-agents/external-unavailable-text';
 import {
   publishExternalAccountLimits,
   publishExternalCommandCatalog,
 } from '@/features/external-agents/queries';
 import { sendWithExternalConsent } from '@/features/external-agents/send-with-consent';
-import { externalUnavailableText } from '@/features/external-agents/useExternalAgents';
 import type { useOptimisticMessages } from '@/features/generation/hooks/use-optimistic-messages';
 import { StreamUpdateCoalescer } from '@/features/generation/stream-update-coalescer';
 import {
@@ -83,32 +76,6 @@ function deprecatedProviderRefusal(error: unknown): ModelUnavailableDetails | un
   const details = error.details as Partial<ModelUnavailableDetails> | undefined;
   if (details?.reason !== 'provider-deprecated' || !details.action) return undefined;
   return { ...details, reason: 'provider-deprecated', action: details.action };
-}
-
-/**
- * The refusal's own reason, said in the user's language.
- *
- * The server sends `unavailableReason` as a field rather than interpolating it
- * into its sentence, and this is the half that makes that worth doing: the wire
- * token is developer vocabulary (`version-unsupported` is not something to show
- * anyone) and the catalog that turns it into a sentence lives here. The English
- * `message` beside it stays as the fallback for an External API consumer that
- * renders nothing itself.
- *
- * `{version}` is the one reason whose copy names a build. The refusal carries it
- * as `requiredVersion` when the descriptor knew one; without it the selector's
- * fallback keeps the sentence readable rather than printing a literal placeholder.
- */
-function unavailableReasonText(error: unknown, t: CoreMessages): string | undefined {
-  if (!(error instanceof ApiError)) return undefined;
-  const reason = error.details?.unavailableReason;
-  if (!reason || !isExternalAgentUnavailableReason(reason)) return undefined;
-  const required = error.details?.requiredVersion;
-  return externalUnavailableText(reason, t, typeof required === 'string' ? required : undefined);
-}
-
-function isExternalAgentUnavailableReason(value: string): value is ExternalAgentUnavailableReason {
-  return (EXTERNAL_AGENT_UNAVAILABLE_REASONS as readonly string[]).includes(value);
 }
 
 interface UseTextGenerationOptions {
@@ -851,7 +818,7 @@ export function useTextGeneration({
           // transcript says what happened, the notice is where the way out is.
           const deprecated = deprecatedProviderRefusal(error);
           if (deprecated) setModelUnavailable({ chatId: activeChatId, details: deprecated });
-          const reasonText = unavailableReasonText(error, t);
+          const reasonText = externalRefusalReasonText(error, t);
           // The hub refused this send before it stored anything, so these optimistic rows are
           // the only copy of the refusal: keep them past the re-read in `finally`.
           // Every error status is answered before the first row is written; a dropped connection

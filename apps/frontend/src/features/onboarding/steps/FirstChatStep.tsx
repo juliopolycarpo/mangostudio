@@ -16,13 +16,15 @@ import {
   chatKeys,
   messageKeys,
   useCreateChatMutation,
+  useMessagesQuery,
   useUpdateChatMutation,
 } from '@/features/chat/queries';
+import { externalRefusalReasonText } from '@/features/external-agents/external-unavailable-text';
 import { sendWithExternalConsent } from '@/features/external-agents/send-with-consent';
 import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
-import { ApiError } from '@/lib/utils';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 import { submitOperation } from '@/services/operation-service';
 
 import { StepFrame } from '../StepFrame';
@@ -48,6 +50,10 @@ interface FirstChatStepProps {
   readonly onGoToFolder: () => void;
 }
 
+function isUnderway({ state }: OperationReceipt): boolean {
+  return state === 'accepted' || state === 'running';
+}
+
 export function FirstChatStep({
   state,
   onChange,
@@ -61,7 +67,8 @@ export function FirstChatStep({
   const queryClient = useQueryClient();
   const [prompt, setPrompt] = useState(state.turnOperation?.prompt ?? s.defaultPrompt);
   const [isSending, setSending] = useState(false);
-  const [hasFailed, setFailed] = useState(false);
+  // What the last send or save threw, which carries the hub's reason when it gave one.
+  const [failure, setFailure] = useState<{ readonly error: unknown }>();
   const [unavailableChat, setUnavailableChat] = useState<{
     chatId?: string;
     creationId?: string;
@@ -72,6 +79,14 @@ export function FirstChatStep({
     state.chatId ? state.turnOperation?.operationId : state.createChatOperation?.operationId
   );
   const receipt = operation.data;
+  // A turn that failed after the hub accepted it: the receipt has no reason, but the
+  // stored reply does.
+  const hasReplyError = receipt?.state === 'failed' || receipt?.state === 'unresolved';
+  const transcript = useMessagesQuery(hasReplyError ? (state.chatId ?? null) : null);
+  const replyError = transcript.data?.pages
+    .flatMap((page) => page.messages)
+    .find((message) => message.id === receipt?.messageId)
+    ?.parts?.find((part) => part.type === 'error')?.text;
   const creationId = state.createChatOperation?.operationId;
   const chatUnavailable =
     unavailableChat !== undefined &&
@@ -116,11 +131,12 @@ export function FirstChatStep({
     }
   }, [isSending, creationId, recoveredChatId, recoverChat]);
   useEffect(() => {
-    if (operation.data?.state === 'completed' && state.chatId) {
+    const settled = operation.data && !isUnderway(operation.data);
+    if (settled && state.chatId) {
       void queryClient.invalidateQueries({ queryKey: messageKeys.list(state.chatId) });
       void queryClient.invalidateQueries({ queryKey: chatKeys.all });
     }
-  }, [operation.data?.state, state.chatId, queryClient]);
+  }, [operation.data, state.chatId, queryClient]);
 
   const runnerName =
     state.runner?.kind === 'external'
@@ -131,7 +147,7 @@ export function FirstChatStep({
     if (sending.current) return;
     sending.current = true;
     setSending(true);
-    setFailed(false);
+    setFailure(undefined);
     let pendingOperationId: string | undefined;
     let pendingCreationId: string | undefined;
     let chatId = state.chatId;
@@ -216,8 +232,7 @@ export function FirstChatStep({
         // A lookup sent before admission may still be returning a 404.
         await queryClient.cancelQueries({ queryKey, exact: true });
         queryClient.setQueryData<OperationReceipt | null>(queryKey, (current) => {
-          if (current && current.state !== 'accepted' && current.state !== 'running')
-            return current;
+          if (current && !isUnderway(current)) return current;
           if (current?.state === 'running' && receipt.state === 'accepted') return current;
           return receipt;
         });
@@ -231,7 +246,7 @@ export function FirstChatStep({
       ) {
         setUnavailableChat({ chatId, creationId: pendingCreationId });
       } else {
-        setFailed(true);
+        setFailure({ error });
       }
       if (pendingCreationId)
         await queryClient.invalidateQueries({ queryKey: ['product-operation', pendingCreationId] });
@@ -245,7 +260,7 @@ export function FirstChatStep({
     }
   };
 
-  const busy = receipt?.state === 'accepted' || receipt?.state === 'running';
+  const busy = receipt ? isUnderway(receipt) : false;
   const expired =
     operation.error instanceof ApiError && operation.error.code === ERROR_CODES.OPERATION_EXPIRED;
   const canStartNewRequest =
@@ -284,8 +299,8 @@ export function FirstChatStep({
           ...(!current.chatId ? { createChatOperation: undefined } : {}),
         };
       });
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailure({ error });
     } finally {
       onWritingChange(false);
     }
@@ -386,6 +401,7 @@ export function FirstChatStep({
         >
           {busy ? <Spinner size="sm" /> : null}
           {s.operationStates[receipt.state]}
+          {replyError ? <p className="mt-1 break-words">{replyError}</p> : null}
         </Callout>
       ) : null}
       {expired && !chatUnavailable ? <Callout tone="warning">{s.operationExpired}</Callout> : null}
@@ -435,9 +451,16 @@ export function FirstChatStep({
         </Button>
       ) : null}
 
-      {hasFailed ? (
-        <Callout tone="danger" data-testid="onboarding-chat-failed">
-          {s.failed}
+      {failure ? (
+        <Callout
+          tone="danger"
+          role="alert"
+          title={s.failed}
+          className="break-words"
+          data-testid="onboarding-chat-failed"
+        >
+          {externalRefusalReasonText(failure.error, t) ??
+            resolveApiErrorMessage(failure.error, state.chatId ? s.failedHint : '')}
         </Callout>
       ) : null}
     </StepFrame>

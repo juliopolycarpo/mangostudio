@@ -135,8 +135,8 @@ profile. Reloading or losing an acknowledgement keeps that ID. The hub admits
 one request per ID; replaying it recovers its receipt instead of creating
 another chat or turn. A different ID can legitimately send the same text again.
 
-The step shows accepted, running, completed, failed or uncertain status. A failed
-accepted turn offers **Start a new request**. For an uncertain outcome, check the
+The step shows accepted, running, completed, failed or uncertain status, and the
+hub's reason when a request was refused or failed. A failed accepted turn offers **Start a new request**. For an uncertain outcome, check the
 chat first: external work may already have run. Starting a new request is an
 explicit action; setup never automatically replays uncertain work. Opening the
 chat or skipping the step remains available.

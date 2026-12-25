@@ -22,6 +22,7 @@ import { SectionCard } from '@/components/ui/SectionCard';
 import { messageKeys } from '@/features/chat/queries';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
+import { resolveApiErrorMessage } from '@/lib/utils';
 import { McpElicitationGoneError, respondMcpElicitation } from '@/services/mcp-elicitation-service';
 
 import { ChoiceButton } from './ChoiceButton';
@@ -86,7 +87,7 @@ export function ElicitationCard({ part }: ElicitationCardProps) {
         // replaces the pending prop instead of inventing a status here.
         await queryClient.invalidateQueries({ queryKey: messageKeys.lists() });
       } else {
-        setError(labels.submitError);
+        setError(resolveApiErrorMessage(respondError, labels.submitError));
       }
     } finally {
       setSubmitting(false);

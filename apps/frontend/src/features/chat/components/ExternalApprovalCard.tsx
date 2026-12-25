@@ -32,6 +32,7 @@ import { Callout } from '@/components/ui/Callout';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
+import { resolveApiErrorMessage } from '@/lib/utils';
 import { answerExternalApproval } from '@/services/external-agent-service';
 
 export interface ExternalApprovalCardProps {
@@ -82,8 +83,8 @@ export function ExternalApprovalCard({ part, chatId = null }: ExternalApprovalCa
         return;
       }
       setOptimisticDecision(result.optionId ?? optionId);
-    } catch {
-      setError(labels.submitError);
+    } catch (submitFailure) {
+      setError(resolveApiErrorMessage(submitFailure, labels.submitError));
     } finally {
       setSubmitting(false);
     }

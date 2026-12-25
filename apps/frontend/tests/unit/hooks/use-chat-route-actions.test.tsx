@@ -11,6 +11,7 @@ import { en } from '@mangostudio/shared/i18n';
 import { act } from '@testing-library/react';
 
 import { useChatRouteActions } from '../../../src/hooks/use-chat-route-actions';
+import { ApiError } from '../../../src/lib/utils';
 import { renderHook, screen } from '../../support/harness/render';
 
 function setup(createdId = 'chat-new') {
@@ -71,6 +72,8 @@ function setup(createdId = 'chat-new') {
   };
 }
 
+type Actions = ReturnType<typeof useChatRouteActions>;
+
 /** Runs an action the way its callers do: a rejection would reach nobody. */
 async function outcomeOf(action: () => Promise<unknown>): Promise<string> {
   let outcome = 'settled';
@@ -125,6 +128,37 @@ describe('a request the hub refuses', () => {
     );
     expect(updateChat).toHaveBeenCalledWith('chat-1', { restrictToolsToWorkdir: true });
     expect(screen.getByText(en.chat.toolRestrictionChangeFailed)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['a new chat', 'createChat', (actions: Actions) => actions.handleNewChat()],
+    ['a rename', 'updateChat', (actions: Actions) => actions.handleRenameChat('chat-1', 'Plans')],
+    ['a model', 'updateChat', (actions: Actions) => actions.handleChangeChatModel('chat-1', 'x')],
+    [
+      'a tool restriction',
+      'updateChat',
+      (actions: Actions) => actions.handleChangeToolRestriction('chat-1', true),
+    ],
+    [
+      'a runner for a new chat',
+      'updateChat',
+      (actions: Actions) =>
+        actions.handleNewChatWithRunner({ kind: 'external', targetId: 'codex' }),
+    ],
+    [
+      'a folder for a new chat',
+      'updateChat',
+      (actions: Actions) => actions.handleNewChatInWorkdir('/srv', 'local'),
+    ],
+  ] as const)('shows the reason the hub gave for refusing %s', async (_name, request, run) => {
+    const reason = 'The folder /srv does not exist on this machine.';
+    const mocks = setup();
+    const refuseWithReason = () => Promise.reject(new ApiError({ error: reason }));
+    if (request === 'createChat') mocks.createChat.mockImplementation(refuseWithReason);
+    else mocks.updateChat.mockImplementation(refuseWithReason);
+
+    expect(await outcomeOf(() => run(mocks.result.current))).toBe('settled');
+    expect(screen.getByText(reason)).toBeInTheDocument();
   });
 
   it('reports a chat for a folder that could not be created', async () => {

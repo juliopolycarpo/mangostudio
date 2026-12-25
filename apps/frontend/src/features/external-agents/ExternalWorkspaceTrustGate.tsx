@@ -20,6 +20,7 @@ import { Callout } from '@/components/ui/Callout';
 import { Dialog } from '@/components/ui/Dialog';
 import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
+import { resolveApiErrorMessage } from '@/lib/utils';
 import { trustExternalWorkspace } from '@/services/external-agent-service';
 
 import {
@@ -65,7 +66,7 @@ export function ExternalWorkspaceTrustGate() {
       environmentId: request.environmentId,
     })
       .then(() => settleExternalWorkspaceTrust(true))
-      .catch(() => toast(labels.saveFailed, 'error'))
+      .catch((error: unknown) => toast(resolveApiErrorMessage(error, labels.saveFailed), 'error'))
       .finally(() => setSaving(false));
   };
 

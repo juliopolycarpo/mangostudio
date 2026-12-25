@@ -486,6 +486,35 @@ describe('InputBar — mid-turn steering', () => {
       scenario.restore();
     }
   });
+
+  it('shows the reason the hub gave when a steer fails', async () => {
+    const reason = 'Too many requests. Try again in 20 seconds.';
+    const scenario = createFetchScenario();
+    scenario
+      .respondWithJson('POST', '/api/chats/chat-1/external-agent/steer', {
+        status: 429,
+        body: { error: reason },
+      })
+      .install();
+
+    try {
+      renderInputBar({
+        chatId: 'chat-1',
+        runner: EXTERNAL_RUNNER,
+        externalDescriptor: steerableDescriptor(),
+        isGenerating: true,
+        disabled: true,
+      });
+
+      await userEvent.type(screen.getByRole('textbox'), 'switch to plan mode');
+      await userEvent.click(screen.getByRole('button', { name: 'Steer' }));
+
+      expect(await screen.findByText(reason)).toBeInTheDocument();
+    } finally {
+      scenario.restore();
+    }
+  });
+
   /** The request bodies the scenario saw, in order. */
   function steerBodies(scenario: ReturnType<typeof createFetchScenario>) {
     return scenario.fetchMock.mock.calls.map(

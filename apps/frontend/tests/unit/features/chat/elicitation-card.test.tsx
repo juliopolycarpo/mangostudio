@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:tes
 
 import type { MessagePart } from '@mangostudio/shared/types';
 
+import { ApiError } from '../../../../src/lib/utils';
 import { fireEvent, render, screen, waitFor, within } from '../../../support/harness/render';
 
 const respondMock = jest.fn();
@@ -128,6 +129,15 @@ describe('ElicitationCard', () => {
     await waitFor(() =>
       expect(screen.getByText('Could not send your response. Try again.')).toBeTruthy()
     );
+  });
+
+  it('shows the reason the hub gave for refusing an answer', async () => {
+    respondMock.mockRejectedValueOnce(new ApiError({ error: 'tier must be one of: free, pro' }));
+    render(<ElicitationCard part={makePart()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+
+    expect(await screen.findByText('tier must be one of: free, pro')).toBeTruthy();
   });
 
   describe('answers a strict MCP server accepts', () => {

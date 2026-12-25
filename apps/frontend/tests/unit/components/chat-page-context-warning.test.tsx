@@ -54,6 +54,7 @@ void mock.module('../../../src/features/home/WorkspaceHub', () => ({
 // bind ChatPage to the real queries and rail components.
 const { ChatPage } = await import('../../../src/features/chat/ChatPage');
 const { DEFAULT_CONTEXT_SETTINGS } = await import('../../../src/hooks/use-global-settings');
+const { ApiError } = await import('../../../src/lib/utils');
 const { render } = await import('../../support/harness/render');
 
 beforeEach(() => {
@@ -221,6 +222,19 @@ describe('ChatPage before the model catalog answers', () => {
 
     expect(props.onStartSummarizedChat).toHaveBeenCalledTimes(1);
     expect(props.onCompactCurrentChat).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['auto_compact_current_chat', 'onCompactCurrentChat'],
+    ['continue_with_summary_new_chat', 'onStartSummarizedChat'],
+  ] as const)('shows the reason the hub gave when %s fails', async (compactionBehavior, action) => {
+    const reason = '401 Incorrect API key provided.';
+    renderAfterWatchedReply({
+      contextSettings: { ...DEFAULT_CONTEXT_SETTINGS, compactionBehavior },
+      [action]: () => Promise.reject(new ApiError({ error: reason })),
+    });
+
+    expect(await screen.findByText(reason)).toBeInTheDocument();
   });
 
   it('holds an automatic compaction until the model resolves, then runs it', async () => {

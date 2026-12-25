@@ -739,6 +739,66 @@ describe('first-chat operation recovery', () => {
     expect(posts()).toHaveLength(1);
   });
 
+  it('shows why the hub refused the first message', async () => {
+    const reason = 'No text model available. Configure a connector in Settings.';
+    scenario
+      .respondWithJson('PUT', '/api/chats/first-chat', { body: { success: true } })
+      .respondWithJson('GET', '/api/operations', { status: 404, body: { error: 'not found' } })
+      .respondWithJson('POST', '/api/respond/stream', { status: 400, body: { error: reason } });
+    render(<Harness initial={base} />);
+
+    await userEvent.click(screen.getByTestId('onboarding-send-prompt'));
+
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent(en.onboarding.chat.failed);
+    expect(notice).toHaveTextContent(reason);
+    expect(notice).not.toHaveTextContent(en.onboarding.chat.failedHint);
+  });
+
+  it('says to try again in the chat when the hub gave no reason', async () => {
+    scenario
+      .respondWithJson('PUT', '/api/chats/first-chat', { body: { success: true } })
+      .respondWithJson('GET', '/api/operations', { status: 404, body: { error: 'not found' } })
+      .failWithNetworkError('POST', '/api/respond/stream');
+    render(<Harness initial={base} />);
+
+    await userEvent.click(screen.getByTestId('onboarding-send-prompt'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(en.onboarding.chat.failedHint);
+  });
+
+  it('shows why an accepted first message failed, from the stored reply', async () => {
+    const reason = '401 Incorrect API key provided.';
+    scenario
+      .respondWithJson('GET', '/api/operations/persisted-turn', {
+        body: { ...existing('failed'), messageId: 'failed-reply' },
+      })
+      .respondWithJson('GET', '/api/chats/first-chat/messages?limit=50&order=desc', {
+        body: {
+          messages: [
+            {
+              id: 'failed-reply',
+              role: 'ai',
+              text: reason,
+              isGenerating: false,
+              parts: [{ type: 'error', text: reason }],
+            },
+          ],
+          nextCursor: null,
+          hasMore: false,
+        },
+      });
+    render(
+      <Harness
+        initial={{ ...base, turnOperation: { operationId: 'persisted-turn', prompt: 'Hello' } }}
+      />
+    );
+
+    const receipt = await screen.findByTestId('onboarding-operation-state');
+    expect(receipt).toHaveTextContent(en.onboarding.chat.operationStates.failed);
+    await waitFor(() => expect(receipt).toHaveTextContent(reason));
+  });
+
   it('reuses the persisted create and turn IDs after a lost creation response', async () => {
     scenario
       .respondWithJson('GET', '/api/operations/persisted-turn', {

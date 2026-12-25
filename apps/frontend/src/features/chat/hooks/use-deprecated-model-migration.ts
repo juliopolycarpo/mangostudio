@@ -14,6 +14,7 @@ import { useCallback, useState } from 'react';
 import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
 import { useApp } from '@/lib/app-context';
+import { resolveApiErrorMessage } from '@/lib/utils';
 import { forkChatWithRunner } from '@/services/external-agent-service';
 
 export function useDeprecatedModelMigration(
@@ -31,7 +32,9 @@ export function useDeprecatedModelMigration(
       setForking(true);
       void forkChatWithRunner(chatId, { kind: 'external', targetId })
         .then((chat) => app.handleSelectChat(chat.id))
-        .catch(() => toast(t.chat.deprecatedModel.forkFailed, 'error'))
+        .catch((error: unknown) =>
+          toast(resolveApiErrorMessage(error, t.chat.deprecatedModel.forkFailed), 'error')
+        )
         .finally(() => setForking(false));
     },
     [app, canForkTarget, chatId, isForking, t.chat.deprecatedModel.forkFailed, toast]

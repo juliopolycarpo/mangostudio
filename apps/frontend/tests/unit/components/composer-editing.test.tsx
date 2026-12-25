@@ -130,6 +130,28 @@ describe('composer editing', () => {
     }
   });
 
+  it('says why the hub refused a file', async () => {
+    const scenario = createFetchScenario();
+    scenario
+      .respondWithJson('POST', '/api/upload/chat', {
+        status: 400,
+        body: { error: 'Unsupported attachment file type.', code: 'VALIDATION' },
+      })
+      .install();
+
+    try {
+      renderComposer({ chatId: 'chat-1' });
+      screen.getByRole('textbox').focus();
+      await userEvent.paste(fileClipboard(new File(['x'], 'notes.docx')));
+
+      expect(
+        await screen.findByText('Could not attach notes.docx. Unsupported attachment file type.')
+      ).toBeInTheDocument();
+    } finally {
+      scenario.restore();
+    }
+  });
+
   describe('files attached in a chat the user then leaves', () => {
     const PNG = () => new File(['x'], 'screenshot.png', { type: 'image/png' });
     const uploaded: ChatAttachment = {

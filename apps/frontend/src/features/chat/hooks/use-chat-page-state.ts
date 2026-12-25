@@ -16,6 +16,7 @@ import {
 } from '@/features/chat/transcript-read-ahead';
 import type { ContextInfo } from '@/features/generation/types';
 import { useI18n } from '@/hooks/use-i18n';
+import { resolveApiErrorMessage } from '@/lib/utils';
 
 interface UseChatPageMessagesParams {
   readonly chatId: string | null;
@@ -276,8 +277,8 @@ export function useChatContextControls({
     try {
       await onCompactCurrentChat();
       toast(t.chat.context.compactedSuccess, 'success');
-    } catch {
-      toast(t.chat.context.compactFailed, 'error');
+    } catch (error) {
+      toast(resolveApiErrorMessage(error, t.chat.context.compactFailed), 'error');
     }
   }, [onCompactCurrentChat, t, toast]);
 
@@ -285,8 +286,8 @@ export function useChatContextControls({
     try {
       await onStartSummarizedChat();
       toast(t.chat.context.summarizedChatSuccess, 'success');
-    } catch {
-      toast(t.chat.context.summarizedChatFailed, 'error');
+    } catch (error) {
+      toast(resolveApiErrorMessage(error, t.chat.context.summarizedChatFailed), 'error');
     }
   }, [onStartSummarizedChat, t, toast]);
 

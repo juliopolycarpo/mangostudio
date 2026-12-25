@@ -13,6 +13,7 @@ import { useCallback, useRef, useState } from 'react';
 
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
+import { resolveApiErrorMessage } from '@/lib/utils';
 import { uploadChatAttachment } from '@/services/attachment-service';
 
 export interface ComposerAttachmentUploads {
@@ -91,12 +92,14 @@ export function useComposerAttachments(
         // template, because listing five rejected filenames in a composer hint
         // is not something anyone reads.
         if (failed.length > 0) {
-          setFailure({
-            chatId,
-            message: formatMessage(labels.attachFailed, {
-              name: failed.length === 1 ? failed[0] : failed.join(', '),
-            }),
-          });
+          const message = formatMessage(labels.attachFailed, { name: failed.join(', ') });
+          // The hub's own words, once each: three files of a refused type share one reason.
+          const reasons = new Set(
+            results.flatMap((result) =>
+              result.status === 'rejected' ? [resolveApiErrorMessage(result.reason, '')] : []
+            )
+          );
+          setFailure({ chatId, message: [message, ...reasons].filter(Boolean).join(' ') });
         }
       });
     },

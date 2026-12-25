@@ -27,6 +27,7 @@ import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { isComposingKey } from '@/lib/keyboard';
+import { resolveApiErrorMessage } from '@/lib/utils';
 import { steerExternalTurn } from '@/services/external-agent-service';
 
 import { filesFromClipboard, useComposerAttachments } from '../hooks/use-composer-attachments';
@@ -391,8 +392,9 @@ export function InputBar({
             : { chatId, tone: 'danger', title: t.externalAgents.steer.reason[result.reasonCode] }
         );
       }
-    } catch {
-      setLastSteerError({ chatId, tone: 'danger', title: t.externalAgents.steer.submitError });
+    } catch (error) {
+      const title = resolveApiErrorMessage(error, t.externalAgents.steer.submitError);
+      setLastSteerError({ chatId, tone: 'danger', title });
     } finally {
       setSteering(false);
     }
