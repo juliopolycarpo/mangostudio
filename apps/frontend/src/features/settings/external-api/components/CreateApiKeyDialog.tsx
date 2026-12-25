@@ -1,6 +1,8 @@
 import {
   API_KEY_EXPIRY_MAX_DAYS,
+  API_KEY_HEADER,
   API_KEY_NAME_MAX_LENGTH,
+  API_KEY_PREFIX,
   API_KEY_SCOPES,
   type ApiKeyScope,
   type CreateApiKeyResponse,
@@ -120,6 +122,10 @@ export function CreateApiKeyDialog({ onClose }: CreateApiKeyDialogProps) {
           </Button>
         </div>
         {copyFailed && <Callout tone="danger">{reveal.copyFailed}</Callout>}
+        <p className="text-sm text-fg-muted">
+          {reveal.usage}{' '}
+          <code className="font-mono text-xs text-fg">{`${API_KEY_HEADER}: ${API_KEY_PREFIX}…`}</code>
+        </p>
       </Dialog>
     );
   }

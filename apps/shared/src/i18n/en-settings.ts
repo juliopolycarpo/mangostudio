@@ -140,6 +140,11 @@ export const messages: FeatureMessages<'settings'> = {
       createTitle: 'New agent',
       newAgentName: 'New agent',
       newAgentDescription: 'Describe when this agent should be used.',
+      /** The hub sends the same two sentences in English; see `agentDescription`. */
+      builtInDescriptions: {
+        default: 'Default task-focused agent profile.',
+        explore: 'Built-in subagent for bounded research and codebase exploration.',
+      },
       builtIn: 'Built-in',
       user: 'User',
       name: 'Name',
@@ -1016,6 +1021,7 @@ export const messages: FeatureMessages<'settings'> = {
       reveal: {
         title: 'Copy your API key',
         notice: 'This is the only time the plaintext key is shown. Store it somewhere safe.',
+        usage: 'Send the key in this header with every request:',
         copy: 'Copy key',
         copied: 'Copied',
         copyFailed: 'Could not copy to the clipboard.',

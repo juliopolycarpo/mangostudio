@@ -119,7 +119,7 @@ export const messages = {
       hideControls: 'Ocultar controles do chat',
       agentLabel: 'agente',
       agentLocked:
-        'Bloqueado após o primeiro turno — escolha um runner no cabeçalho para continuar em um novo chat.',
+        'Bloqueado após o primeiro turno — escolha um runner no cabeçalho para iniciar um novo chat.',
       modelLabel: 'modelo',
       environmentLabel: 'env',
       environmentLocked:
@@ -318,7 +318,7 @@ export const messages = {
     deprecatedModel: {
       title: 'O MangoStudio não executa mais modelos {provider}',
       body: 'Este chat está configurado com {model}. O {provider} agora roda como um agente de CLI próprio, dono das próprias ferramentas e aprovações, então continuar lá significa um novo chat — este mantém o histórico. Escolha outro modelo abaixo para continuar neste chat.',
-      continueInNewChat: 'Continuar em um novo chat com o CLI {target}',
+      continueInNewChat: 'Iniciar um novo chat com o CLI {target}',
       runnerUnavailable:
         'O CLI {target} não está disponível neste ambiente. Instale e entre, ou escolha outro modelo abaixo.',
       dismiss: 'Dispensar',
@@ -756,6 +756,10 @@ export const messages = {
       createTitle: 'Novo agente',
       newAgentName: 'Novo agente',
       newAgentDescription: 'Descreva quando este agente deve ser usado.',
+      builtInDescriptions: {
+        default: 'Perfil padrão, voltado para executar tarefas.',
+        explore: 'Subagente integrado para pesquisa delimitada e exploração do código.',
+      },
       builtIn: 'Integrado',
       user: 'Usuário',
       name: 'Nome',
@@ -1652,6 +1656,7 @@ export const messages = {
         title: 'Copie sua chave de API',
         notice:
           'Esta é a única vez em que a chave em texto puro é mostrada. Guarde-a em local seguro.',
+        usage: 'Envie a chave neste cabeçalho em cada requisição:',
         copy: 'Copiar chave',
         copied: 'Copiada',
         copyFailed: 'Não foi possível copiar para a área de transferência.',
@@ -4521,7 +4526,8 @@ export const messages = {
         'A verificação não confirmou este agente ou sua versão. Você ainda pode tentar enviar uma mensagem.',
       notInstalledIn: 'Não instalado em {environment}',
       unknownVersion: 'uma versão mais recente',
-      continueInNewChat: 'Continuar em um novo chat',
+      continueInNewChat: 'Iniciar um novo chat',
+      historyStays: 'Outro agente inicia um novo chat. Ele não vê o histórico deste.',
       copyLoginCommand: 'Copiar comando de login',
       signInHint: 'Execute isto em um terminal e tente novamente.',
       ownership: '{vendor} controla as próprias ferramentas e permissões.',

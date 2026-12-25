@@ -17,7 +17,7 @@ import {
 import type { Elysia } from 'elysia';
 import Value from 'typebox/value';
 
-import { getApiKeyApi } from '../../../src/auth';
+import { getApiKeyApi, getAuth } from '../../../src/auth';
 import { getDb } from '../../../src/db/database';
 import { apiKeyRoutes } from '../../../src/modules/api-keys/http/api-key-routes';
 import { chatRoutes } from '../../../src/modules/chats/http/chat-routes';
@@ -90,6 +90,45 @@ function cookieHeaders(cookie: string, json = false): Record<string, string> {
 }
 
 describe('API key management', () => {
+  it('keeps an expired key in the list after a script has used it, until it is revoked', async () => {
+    const user = await signUp();
+    await enableExternalApi(user.id);
+    const expired = await seedApiKey(user.id, 'full', 'Nightly export');
+    const working = await seedApiKey(user.id, 'full', 'Working key');
+    await getDb()
+      .updateTable('apikey')
+      .set({ expiresAt: new Date(Date.now() - 1_000).toISOString() })
+      .where('id', '=', expired.id)
+      .execute();
+    const listed = async () => {
+      const response = await app.handle(
+        new Request('http://localhost/api/api-keys/', { headers: cookieHeaders(user.cookie) })
+      );
+      const { keys } = (await response.json()) as { keys: { name: string }[] };
+      return keys.map(({ name }) => name).sort();
+    };
+
+    const used = await app.handle(
+      new Request('http://localhost/api/chats', { headers: { [API_KEY_HEADER]: expired.key } })
+    );
+    // The sweep of every expired key, which Better Auth otherwise runs at most every 10 seconds.
+    await getAuth().api.deleteAllExpiredApiKeys();
+
+    expect(used.status).toBe(401);
+    expect(await listed()).toEqual(['Nightly export', 'Working key']);
+
+    for (const { id } of [expired, working]) {
+      const revoked = await app.handle(
+        new Request(`http://localhost/api/api-keys/${id}`, {
+          method: 'DELETE',
+          headers: cookieHeaders(user.cookie),
+        })
+      );
+      expect(revoked.ok, `(revoke ${id}): expected 2xx | received: ${revoked.status}`).toBe(true);
+    }
+    expect(await listed()).toEqual([]);
+  });
+
   it('creates, lists, authenticates, and revokes a key without re-exposing its secret', async () => {
     const user = await signUp();
 

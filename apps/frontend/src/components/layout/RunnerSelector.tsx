@@ -218,6 +218,7 @@ export function RunnerSelector({
   // The trigger's name is its `aria-label` ("Who runs this chat"), which hides
   // anything written inside it; the availability sentence is its description.
   const availabilityId = useId();
+  const historyId = useId();
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Escape is handled for the trigger and the panel it owns, both inside this wrapper.
@@ -252,8 +253,15 @@ export function RunnerSelector({
           // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The custom listbox renders rich options a native select cannot contain.
           role="listbox"
           aria-label={labels.label}
+          aria-describedby={hasTurns ? historyId : undefined}
           className="dropdown-panel app-scrollbar absolute top-full left-0 mt-1 max-h-[70vh] w-80 overflow-y-auto p-1"
         >
+          {/* Once for the list: every row that says "Start a new chat" means the same. */}
+          {hasTurns ? (
+            <p id={historyId} className="px-2 pt-1 text-xs text-fg-muted">
+              {labels.historyStays}
+            </p>
+          ) : null}
           <GroupHeading>{labels.mangostudioGroup}</GroupHeading>
           {isAgentListLoading ? (
             <p className="px-2 py-2 text-xs text-fg-muted">{labels.loading}</p>
@@ -489,7 +497,7 @@ function ExternalRow({
 
   // The notice is the one refusal this menu clears itself: picking the row opens
   // it (the container routes a pick, and a fork, through the notice first). Its
-  // way through stands where "Continue in a new chat" would, so the row offers
+  // way through stands where "Start a new chat" would, so the row offers
   // the step it will actually take rather than promising a chat it cannot open.
   const disclosureRequired = reason === 'disclosure-required';
   const forkHint = selectable && forks && !disclosureRequired;

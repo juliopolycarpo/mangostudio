@@ -19,6 +19,7 @@ void mock.module('@tanstack/react-router', await routerWithLinkStub());
 import type { AgentProfile } from '@mangostudio/shared/agents';
 import type { EnvironmentTransportKind } from '@mangostudio/shared/environments';
 import type { ExternalAgentUnavailableReason } from '@mangostudio/shared/external-agents';
+import { en } from '@mangostudio/shared/i18n';
 import { fireEvent, screen, within } from '@testing-library/react';
 
 import { RunnerSelector } from '../../../src/components/layout/RunnerSelector';
@@ -144,7 +145,7 @@ describe('external availability states', () => {
     const option = codexOption();
     const name = within(option).getByText('Codex CLI');
     expect(name).not.toHaveClass('truncate');
-    expect(within(option).getByText(/continue in a new chat/i)).toHaveClass('truncate');
+    expect(within(option).getByText(/start a new chat/i)).toHaveClass('truncate');
     // Under the name, in the same block, never on the name's own line.
     expect(name.parentElement).not.toContainElement(within(option).getByText('ada@example.test'));
     expect(option).toHaveAccessibleDescription(/ada@example\.test/);
@@ -242,7 +243,7 @@ describe('external availability states', () => {
   });
 
   // The remedy is on the name's line, beside the agent it fixes, the way a usable
-  // row puts "Continue in a new chat" there: the row is a name and a reason, not a
+  // row puts "Start a new chat" there: the row is a name and a reason, not a
   // name, a reason and a link stacked under them, indented a second time.
   it('puts the remedy on the same line as the agent it is for', () => {
     renderSelector({
@@ -374,7 +375,11 @@ describe('isolation-unproven guidance', () => {
 describe('D14 — one runner kind per chat', () => {
   it('offers a fork rather than a switch once the chat has turns', () => {
     const { props } = renderSelector({ hasTurns: true });
-    expect(screen.getAllByText(/Continue in a new chat/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Start a new chat').length).toBeGreaterThan(0);
+    // The new agent gets only the new message, so the menu says it before the pick.
+    expect(screen.getByRole('listbox')).toHaveAccessibleDescription(
+      en.externalAgents.selector.historyStays
+    );
 
     fireEvent.click(codexOption());
     expect(props.onForkWithRunner).toHaveBeenCalledWith({ kind: 'external', targetId: 'codex' });
@@ -383,7 +388,8 @@ describe('D14 — one runner kind per chat', () => {
 
   it('switches in place while the chat is still empty', () => {
     const { props } = renderSelector({ hasTurns: false });
-    expect(screen.queryByText(/Continue in a new chat/i)).toBeNull();
+    expect(screen.queryByText(/Start a new chat/i)).toBeNull();
+    expect(screen.queryByText(en.externalAgents.selector.historyStays)).toBeNull();
     fireEvent.click(codexOption());
     expect(props.onSelectExternal).toHaveBeenCalledTimes(1);
     expect(props.onForkWithRunner).not.toHaveBeenCalled();

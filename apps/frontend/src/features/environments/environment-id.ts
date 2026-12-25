@@ -1,3 +1,5 @@
+import { suggestSlug } from '@/lib/suggest-slug';
+
 /** The rules an environment's id and name follow while a form is being filled in. */
 
 /** Mirrors `EnvironmentIdSchema`; the server is still the authority. */
@@ -10,16 +12,7 @@ export function isEnvironmentIdMalformed(id: string): boolean {
   return id.length > 0 && !ENVIRONMENT_ID_PATTERN.test(id);
 }
 
-/** Derives an id from a name so the common case needs one field, not two. */
+/** The id the form fills in for a name until the user types one. */
 export function suggestEnvironmentId(name: string): string {
-  return (
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, ENVIRONMENT_ID_MAX_LENGTH)
-      // The cut can land just after an internal dash, and a trailing one fails
-      // the pattern — leaving submit disabled over an id the user never typed.
-      .replace(/-+$/, '')
-  );
+  return suggestSlug(name, ENVIRONMENT_ID_MAX_LENGTH);
 }

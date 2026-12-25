@@ -13,6 +13,7 @@ import type { Kysely } from 'kysely';
 
 import { hadAccounts, hasAnyAccount } from './db/accounts';
 import { getDb } from './db/database';
+import { KeepExpiredApiKeys } from './db/keep-expired-api-keys';
 import type { Database } from './db/types';
 import { assertValidAuthSecret, getConfig } from './lib/config';
 import { isStandaloneExecutable } from './lib/runtime-paths';
@@ -52,7 +53,7 @@ export function createAuthInstance(db: Kysely<Database> = getDb()) {
 
   return betterAuth({
     database: {
-      db,
+      db: db.withPlugin(new KeepExpiredApiKeys()),
       type: 'sqlite',
     },
 

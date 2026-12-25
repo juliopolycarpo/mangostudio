@@ -51,6 +51,7 @@ const OWNED_CHAT_ROW = makeStreamChatRow(TEST_USER.id, { id: 'chat-2' });
 
 function makeDb(onInsert?: ActivityInsertCapture['onInsert']): Record<string, unknown> {
   const db: Record<string, unknown> = {
+    withPlugin: () => db,
     selectFrom: (table: string) =>
       makeChain(
         table === 'activity_events' ||
