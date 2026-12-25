@@ -170,6 +170,7 @@ degradation model, and topic-extension workflow.
 
 Subagent delegation is executed through the `delegate_to_agent` tool. The orchestrator enforces a response contract so the parent agent always receives a usable final result, even when a provider ends a subagent run after tool calls without emitting assistant text.
 
+- **What the model is told**: a turn that has the tool lists the id and description of each subagent its agent allows in an `<available-subagents>` section of the system prompt, next to the skills (at most 32, 512 characters per description). A refused delegation names the allowed ids.
 - **Response contract**: the delegation tool result must be a non-empty `SubagentRunResult` with a non-empty `summary`, `trace.lastMessage`, and at least one assistant message in `trace.messages`.
 - **Tool-only runs**: if a subagent executes tools but produces no assistant text, the runtime synthesizes a summary (including the tool names executed) and emits a `subagent_text` event for UI consistency.
 - **Failures**: a run that fails, is stopped or exceeds its time limit still returns a `SubagentRunResult`, with that status and the reason as its summary. A delegation refused before the run starts (an agent that was deleted or is not allowed, or a call limit reached) is an error tool result with the reason. The hub does not retry a delegation: the parent model decides.

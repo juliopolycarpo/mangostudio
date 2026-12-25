@@ -15,6 +15,7 @@ import { getRuntimeClient } from '../../../services/runtime-client/runtime-conne
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
 import { GENERATE_IMAGE_TOOL_NAME } from '../../../services/tools/builtin/generate-image';
 import type { WorkdirPolicy } from '../../../services/tools/types';
+import { appendSubagentsPromptSection } from '../../agents/application/subagents-prompt-section';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';
 import { getOwnedChatOrThrow } from '../../chats/domain/chat-ownership';
 import type { OwnedChatRecord } from '../../chats/infrastructure/chat-repository';
@@ -146,6 +147,13 @@ export async function resolveTurnContext(
     db,
     input.userId,
     effectiveSystemPrompt,
+    allowedToolNames
+  );
+  effectiveSystemPrompt = await appendSubagentsPromptSection(
+    db,
+    input.userId,
+    effectiveSystemPrompt,
+    agentRuntime.profile,
     allowedToolNames
   );
   const continuationSystemPrompt = effectiveSystemPrompt;
