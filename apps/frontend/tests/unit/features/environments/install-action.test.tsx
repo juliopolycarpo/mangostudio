@@ -155,6 +155,34 @@ describe('InstallAction', () => {
     expect(installRequests()).toHaveLength(0);
   });
 
+  it('says why the hub could not prepare the install', async () => {
+    const reason =
+      'The installer could not be downloaded: the hub could not resolve or connect to the installer host.';
+    fetchMock.mockImplementation((input: unknown) =>
+      Promise.resolve(
+        String(input).includes('/api/environments/install/prepare')
+          ? Response.json({ error: reason, code: 'PROVIDER_ERROR' }, { status: 502 })
+          : json([])
+      )
+    );
+    const recipe = installRecipe({ guard: { allowed: true, reasons: [] } });
+    render(
+      <InstallAction
+        recipe={recipe}
+        catalog={[recipe]}
+        input={{ kind: 'none' }}
+        label="Install Bun"
+      />
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Install Bun' }));
+
+    const failed = await screen.findByText(
+      en.environments.install.runStatus.install['spawn-failed']
+    );
+    expect(failed.parentElement).toHaveTextContent(reason);
+  });
+
   it('offers the install again once the guard that refused it flips', async () => {
     const refused = installRecipe({ guard: { allowed: false, reasons: ['disabled'] } });
     const allowed = installRecipe({ guard: { allowed: true, reasons: [] } });

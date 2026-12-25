@@ -24,6 +24,8 @@ import type {
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { ApiError } from '@/lib/utils';
+
 import { cancelInstall, prepareInstall, startInstall } from '../api';
 import type { InstallChainStep } from '../install-chain';
 import { environmentKeys } from '../queries';
@@ -61,7 +63,12 @@ type InstallFlowState =
       readonly recipe: InstallRecipePreview;
       readonly message: string;
     }
-  | { readonly step: 'error'; readonly recipe: InstallRecipePreview };
+  | {
+      readonly step: 'error';
+      readonly recipe: InstallRecipePreview;
+      /** What the hub said went wrong; null when it said nothing or never answered. */
+      readonly reason: string | null;
+    };
 
 export interface InstallFlow {
   readonly state: InstallFlowState;
@@ -217,9 +224,13 @@ export function useInstallFlow(environmentId?: string): InstallFlow {
     ): Promise<void> => {
       try {
         await action();
-      } catch {
+      } catch (error) {
         if (requestIdRef.current !== requestId) return;
-        stop({ step: 'error', recipe: chainTarget(steps) });
+        stop({
+          step: 'error',
+          recipe: chainTarget(steps),
+          reason: error instanceof ApiError ? error.serverMessage : null,
+        });
       }
     },
     [stop]
