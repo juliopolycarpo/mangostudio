@@ -68,6 +68,28 @@ fn run(home: &Home, backup_id: &str) -> Result<UndoResult, UndoError> {
     )
 }
 
+/// The only entry of the set stays, for `reason`, and the report says `about`
+/// in the paths or the error it gives.
+fn assert_only_skipped(outcome: &Result<UndoResult, UndoError>, reason: &str, about: &str) {
+    let Ok(report) = outcome else {
+        panic!("expected the entry to be skipped as {reason} | received {outcome:?}");
+    };
+    let [skipped] = report.skipped.as_slice() else {
+        panic!("expected one skipped entry | received {report:?}");
+    };
+    let told = format!(
+        "{} {}",
+        skipped.reason_paths.join(" "),
+        skipped.detail.as_deref().unwrap_or_default()
+    );
+    assert_eq!(skipped.reason, reason, "received {skipped:?}");
+    assert!(
+        told.contains(about),
+        "expected the reason to mention {about:?} | received {skipped:?}"
+    );
+    assert!(report.restored.is_empty() && report.removed.is_empty());
+}
+
 #[test]
 fn a_missing_or_malformed_set_is_backup_missing() {
     let home = Home::new("undo-missing");
@@ -105,7 +127,7 @@ fn restores_a_removed_skill_under_a_dangling_directory_root() {
 }
 
 #[test]
-fn an_entry_outside_its_location_refuses_the_whole_undo() {
+fn an_entry_outside_its_location_is_left_alone() {
     let home = Home::new("undo-forged");
     let destination = home.skill(&home.path(&[".claude", "skills", "gh"]), "body");
     let mut entry = removal_set(&home, "set", &destination);
@@ -114,11 +136,8 @@ fn an_entry_outside_its_location_refuses_the_whole_undo() {
     std::fs::create_dir_all(&outsider).unwrap();
     entry.resolved_path = outsider.to_string_lossy().into_owned();
     write(&home, "set", vec![entry]);
-    let refused = run(&home, "set").unwrap_err();
-    assert!(
-        matches!(&refused, UndoError::Refused(error) if error.message.contains("outside location \"claude-skills\"")),
-        "received {refused:?}"
-    );
+    let outside = resolve_through_existing_ancestor(&outsider.to_string_lossy()).unwrap();
+    assert_only_skipped(&run(&home, "set"), "destination-moved", &outside);
     assert!(outsider.exists(), "nothing outside the location is touched");
     assert!(!destination.exists());
 }
@@ -159,14 +178,14 @@ fn undo_checks_the_registry_write_policy_before_removing_resources() {
             "settings",
             settings,
             ResourceKind::File,
-            WriteFailure::ReadOnlyLocation,
+            "claude-settings",
         ),
         (
             "claude-commands",
             "gh",
             command,
             ResourceKind::Directory,
-            WriteFailure::WrongLayout,
+            "claude-commands",
         ),
     ] {
         let destination_path = path.to_string_lossy().into_owned();
@@ -186,11 +205,7 @@ fn undo_checks_the_registry_write_policy_before_removing_resources() {
             }],
         );
 
-        let outcome = run(&home, "set");
-        assert!(
-            matches!(&outcome, Err(UndoError::Refused(error)) if error.reason == refusal),
-            "expected {refusal:?} for location {location} | received {outcome:?}"
-        );
+        assert_only_skipped(&run(&home, "set"), "undo-failed", refusal);
         assert!(path.exists(), "the resource is untouched");
     }
 }
@@ -204,11 +219,7 @@ fn a_directory_location_itself_is_never_a_resource_destination() {
     entry.backup_path = None;
     write(&home, "set", vec![entry]);
 
-    let outcome = run(&home, "set");
-    assert!(
-        matches!(&outcome, Err(UndoError::Refused(error)) if error.reason == WriteFailure::PathEscape),
-        "expected the location root to be refused | received {outcome:?}"
-    );
+    assert_only_skipped(&run(&home, "set"), "undo-failed", "is not a resource");
     assert!(skill.join("SKILL.md").exists(), "the resource is untouched");
 }
 
@@ -328,11 +339,8 @@ fn a_redirected_destination_ancestor_refuses_restore_and_removal() {
         std::fs::remove_dir_all(&ancestor).unwrap();
         symlink_directory(&outside, &ancestor);
 
-        let outcome = run(&home, "set");
-        assert!(
-            matches!(&outcome, Err(UndoError::Refused(error)) if error.reason == WriteFailure::PathEscape),
-            "expected PathEscape for a redirected destination | received {outcome:?}"
-        );
+        let leads_to = resolve_through_existing_ancestor(&outside_skill.to_string_lossy()).unwrap();
+        assert_only_skipped(&run(&home, "set"), "destination-moved", &leads_to);
         assert_eq!(
             std::fs::read(outside_skill.join("SKILL.md")).unwrap(),
             outside_before
@@ -427,11 +435,7 @@ fn a_fifo_at_a_file_destination_is_refused_before_hashing() {
         Err(HashError::Io("attempted to open FIFO for hashing".into())),
     );
 
-    let outcome = run(&home, "set");
-    assert!(
-        matches!(&outcome, Err(UndoError::Refused(error)) if error.reason == WriteFailure::UnexpectedEntryType),
-        "expected the FIFO to be refused before hashing | received {outcome:?}"
-    );
+    assert_only_skipped(&run(&home, "set"), "undo-failed", "not a regular file");
 }
 
 #[test]
@@ -453,10 +457,10 @@ fn an_existing_destination_with_an_unavailable_hash_is_left_alone() {
             Err(HashError::Io("fixture hash read failed".into())),
         );
 
-        let outcome = run(&home, "set");
-        assert!(
-            matches!(&outcome, Err(UndoError::Failed(error)) if error.contains("fixture hash read failed")),
-            "expected an unverifiable destination to be refused | received {outcome:?}"
+        assert_only_skipped(
+            &run(&home, "set"),
+            "undo-failed",
+            "fixture hash read failed",
         );
         assert_eq!(
             std::fs::read_to_string(current).unwrap(),
@@ -538,11 +542,7 @@ fn an_unknown_location_is_refused_rather_than_guessed() {
     let mut entry = removal_set(&home, "set", &destination);
     entry.location_id = "not-a-location".into();
     write(&home, "set", vec![entry]);
-    assert!(matches!(
-        run(&home, "set"),
-        Err(UndoError::Refused(error)) if error.reason == WriteFailure::UnsupportedLocation
-            && error.message.contains("not-a-location")
-    ));
+    assert_only_skipped(&run(&home, "set"), "undo-failed", "not-a-location");
 }
 
 /// Applies `body` from Claude's copy to another location, as propagation does.
@@ -826,5 +826,70 @@ fn undo_puts_the_links_inside_a_skill_back_with_their_own_text() {
         std::fs::read_to_string(destination.join("refs").join("a.md")).unwrap(),
         "a",
         "expected the folder link to open as a folder"
+    );
+}
+
+/// A copy went to two places, and one of them was moved and linked to since.
+#[test]
+fn undo_restores_the_rest_when_one_destination_leads_elsewhere() {
+    let home = Home::new("undo-moved-location");
+    let claude = home.skill(&home.path(&[".claude", "skills", "gh"]), "one");
+    let agents = home.skill(&home.path(&[".agents", "skills", "gh"]), "two");
+    let entries = vec![
+        removal_set(&home, "set", &claude),
+        removal_set_in_location(&home, "set", &agents, "agents-skills"),
+    ];
+    write(&home, "set", entries);
+    std::fs::remove_dir_all(&claude).unwrap();
+    std::fs::remove_dir_all(&agents).unwrap();
+    let moved = home.path(&["dotfiles"]);
+    std::fs::rename(home.path(&[".agents", "skills"]), &moved).unwrap();
+    symlink_directory(&moved, &home.path(&[".agents", "skills"]));
+
+    let outcome = run(&home, "set");
+
+    let Ok(report) = outcome else {
+        panic!("expected a report of both copies | received {outcome:?}");
+    };
+    assert_eq!(report.restored.len(), 1, "received {report:?}");
+    assert!(claude.join("SKILL.md").exists());
+    let skipped = &report.skipped[0];
+    assert_eq!(
+        (skipped.location_id.as_str(), skipped.reason),
+        ("agents-skills", "destination-moved")
+    );
+    let leads_to = resolve_through_existing_ancestor(&moved.join("gh").to_string_lossy()).unwrap();
+    assert_eq!(skipped.reason_paths, [leads_to]);
+    assert!(!moved.join("gh").exists());
+}
+
+#[test]
+fn undo_restores_the_rest_when_one_copy_cannot_be_written() {
+    use crate::library::mutation::fakes::FsOp;
+    let home = Home::new("undo-one-write-fails");
+    let claude = home.skill(&home.path(&[".claude", "skills", "gh"]), "one");
+    let agents = home.skill(&home.path(&[".agents", "skills", "gh"]), "two");
+    let entries = vec![
+        removal_set(&home, "set", &claude),
+        removal_set_in_location(&home, "set", &agents, "agents-skills"),
+    ];
+    write(&home, "set", entries);
+    std::fs::remove_dir_all(&claude).unwrap();
+    std::fs::remove_dir_all(&agents).unwrap();
+    home.fs.fail(FsOp::Rename, ".agents", 0);
+
+    let outcome = run(&home, "set");
+
+    let Ok(report) = outcome else {
+        panic!("expected a report of both copies | received {outcome:?}");
+    };
+    assert_eq!(report.restored.len(), 1, "received {report:?}");
+    assert_eq!(report.skipped[0].reason, "undo-failed");
+    let wire = serde_json::to_value(&report.skipped[0]).unwrap();
+    assert!(
+        wire["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("injected Rename failure")),
+        "expected the error in `detail` | received {wire}"
     );
 }

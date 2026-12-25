@@ -750,9 +750,14 @@ export const PropagationUndoSkippedSchema = Type.Object({
     Type.Literal('shared-copy'),
     /** Such a copy may be in a location that cannot be read. */
     Type.Literal('location-unreadable'),
+    /** The destination was moved, or a link now takes it to the place in `reasonPaths`. */
+    Type.Literal('destination-moved'),
+    /** The machine could not do it; `detail` is its error. */
+    Type.Literal('undo-failed'),
   ]),
   /** The other library paths the reason is about. */
   reasonPaths: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+  detail: Type.Optional(Type.String({ minLength: 1 })),
 });
 
 /**

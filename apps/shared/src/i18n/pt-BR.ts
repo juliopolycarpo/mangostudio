@@ -2856,6 +2856,9 @@ export const messages = {
       undoSkipReason: {
         'changed-since-apply': 'Mudou depois da aplicação; o desfazer não mexeu.',
         'backup-missing': 'O backup não está mais disponível.',
+        'destination-moved':
+          'Este lugar agora leva a {paths}. Deixe-o como era e desfaça novamente.',
+        'undo-failed': 'Não foi possível desfazer: {detail}',
         'shared-copy':
           'A cópia em {paths} usa este mesmo arquivo, e o backup não a conhece. O desfazer não mexeu no arquivo, porque as duas mudariam.',
         'location-unreadable':

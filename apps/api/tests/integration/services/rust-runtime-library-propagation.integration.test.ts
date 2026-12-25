@@ -38,6 +38,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   symlinkSync,
   writeFileSync,
@@ -1126,6 +1127,38 @@ describe('Rust runtime propagation — copies that are one file', () => {
       expect(readFileSync(kept, 'utf8')).toBe('old\n');
       // Both already hold this version, so there is nothing to refuse.
       expect(await chosen('claude-commands')).toMatchObject({ failed: [] });
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'undo of two copies takes back one and says where the other went',
+    async () => {
+      const { box } = await openBox();
+      writeSkill(box, 'claude-skills', 'copied\n');
+      const taken = await previewOf('skill:gh', ['agents-skills', 'claude-skills', 'mango-skills']);
+      const result = await apply(taken, [
+        adoptAll(taken.entry, winnerFrom(taken.entry, 'claude-skills')),
+      ]);
+      expect(result.applied.map((row) => row.locationId).sort()).toEqual([
+        'agents-skills',
+        'mango-skills',
+      ]);
+      const folder = dirname(skillDir(box, 'mango-skills'));
+      const moved = join(dirname(folder), 'moved-skills');
+      renameSync(folder, moved);
+      linkAt('moved-skills', folder);
+
+      const undone = await undo(result.backupId);
+
+      expect(undone.removed.map((row) => row.locationId)).toEqual(['agents-skills']);
+      expect(undone.skipped).toMatchObject([
+        {
+          locationId: 'mango-skills',
+          reason: 'destination-moved',
+          reasonPaths: [join(realpathSync(moved), 'gh')],
+        },
+      ]);
     },
     TIMEOUT_MS
   );
