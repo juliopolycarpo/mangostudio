@@ -586,6 +586,45 @@ describe('Git write routes', () => {
     });
   });
 
+  it.skipIf(!hasGit)('sends hook output as short plain text without the remote login', async () => {
+    const workdir = await createTempRepo();
+    const hookPath = join(workdir, '.git', 'hooks', 'pre-commit');
+    await writeFile(
+      hookPath,
+      [
+        '#!/bin/sh',
+        String.raw`printf '\033[31mlint failed\033[0m\n'`,
+        'echo "remote https://ana:s3cret@git.example/a.git"',
+        'i=0; while [ $i -lt 400 ]; do i=$((i+1)); echo "problem $i"; done',
+        'exit 1',
+        '',
+      ].join('\n')
+    );
+    await chmod(hookPath, 0o755);
+    await writeFile(join(workdir, 'tracked.txt'), 'content\n');
+    await runFixtureGit(workdir, ['add', 'tracked.txt']);
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const response = await postJson(app, '/git/commit', { chatId, title: 'rejected commit' });
+
+    expect(await response.json()).toEqual({
+      error: 'Commit failed.',
+      code: 'GIT_COMMAND_FAILED',
+      details: {
+        stderr: [
+          'lint failed',
+          'remote https://[key]@git.example/a.git',
+          'problem 1',
+          '…',
+          'problem 397',
+          'problem 398',
+          'problem 399',
+          'problem 400',
+        ].join('\n'),
+      },
+    });
+  });
+
   it.skipIf(!hasGit)('rejects escaping paths before they reach Git', async () => {
     const workdir = await createTempRepo();
     const { app, chatId } = await createRouteFixture(workdir);

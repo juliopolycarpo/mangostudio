@@ -5,6 +5,9 @@ import { ToastProvider, useToast } from '@/components/ui/Toast';
 import { act, fireEvent, render, screen } from '../../../support/harness/render';
 import { advanceTimersByTimeAsync, useFakeTimers } from '../../../support/harness/timers';
 
+/** 100 characters on two lines: 6 seconds at 60 ms each. */
+const LONG_TEXT = `${'a'.repeat(49)}\n${'b'.repeat(50)}`;
+
 function ToastTester() {
   const { toast } = useToast();
 
@@ -18,6 +21,9 @@ function ToastTester() {
       </button>
       <button type="button" onClick={() => toast('Just info')}>
         Show Info
+      </button>
+      <button type="button" onClick={() => toast(LONG_TEXT, 'error')}>
+        Show Long
       </button>
     </div>
   );
@@ -173,7 +179,24 @@ describe('ToastProvider + useToast', () => {
       expect(screen.queryByText('Operation successful')).not.toBeInTheDocument();
     });
 
-    // A pending timer outlives its provider by up to 4s. Left uncleared it wakes
+    it('keeps a longer text up for the time it takes to read', async () => {
+      useFakeTimers();
+      render(
+        <ToastProvider>
+          <ToastTester />
+        </ToastProvider>
+      );
+
+      act(() => {
+        screen.getByText('Show Long').click();
+      });
+      await advanceTimersByTimeAsync(5999);
+      expect(screen.getByRole('alert').textContent).toContain(LONG_TEXT);
+      await advanceTimersByTimeAsync(1);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    // A pending timer outlives its provider by 4s or more. Left uncleared it wakes
     // up inside a torn-down environment and takes the whole suite down with
     // "ReferenceError: window is not defined" from React's scheduler.
     it('clears pending timers on unmount', () => {

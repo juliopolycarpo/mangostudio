@@ -105,6 +105,7 @@ import {
   unstagePaths,
 } from '../application/git-write-service';
 import type { OtherChatWorkdirs } from '../application/worktree-ownership';
+import { gitReason } from '../domain/git-reason';
 import { GitCliError } from '../infrastructure/git-cli';
 
 /**
@@ -151,10 +152,15 @@ function gitWriteError(
   return apiErrorStatus(error.status, {
     error: error.message,
     code: error.code,
-    ...(error.detail && {
-      details: typeof error.detail === 'string' ? { stderr: error.detail } : error.detail,
-    }),
+    ...errorDetails(error.detail),
   });
+}
+
+/** Every raw line of Git or hook output leaves the hub through here. */
+function errorDetails(detail: GitWriteError['detail']): Pick<ApiErrorResponse, 'details'> {
+  if (typeof detail !== 'string') return detail ? { details: detail } : {};
+  const stderr = gitReason(detail);
+  return stderr ? { details: { stderr } } : {};
 }
 
 /** The checkout one chat-scoped request acts on, and whom its writes notify. */

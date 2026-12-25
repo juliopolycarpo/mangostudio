@@ -26,8 +26,11 @@ interface ToastContextValue {
   toast: (message: string, type?: Toast['type']) => void;
 }
 
-/** How long a toast stays when nobody is pointing at it or reading it. */
-const AUTO_DISMISS_MS = 4000;
+/**
+ * How long a toast stays when nobody is pointing at it: 4 seconds, or 60 ms per
+ * character for a text that takes longer to read, such as a Git hook's output.
+ */
+const autoDismissMs = (message: string) => Math.min(20_000, Math.max(4000, message.length * 60));
 
 /**
  * One toast's auto-dismiss clock. It stops while the pointer is over the toast
@@ -85,7 +88,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       setToasts((prev) => [...prev, { id, message, type }]);
       countdowns.current.set(id, {
         timer: undefined,
-        remaining: AUTO_DISMISS_MS,
+        remaining: autoDismissMs(message),
         startedAt: 0,
         hovered: false,
         focused: false,
@@ -158,7 +161,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               className="pointer-events-auto flex w-full items-start gap-3 rounded-md border border-stroke bg-surface-raised py-3 pl-4 pr-2 text-sm text-fg shadow-popover"
             >
               <span className="mt-0.5 shrink-0">{typeIcons[toastItem.type]}</span>
-              <span className="min-w-0 flex-1 py-0.5">{toastItem.message}</span>
+              <span className="min-w-0 flex-1 whitespace-pre-line break-words py-0.5">
+                {toastItem.message}
+              </span>
               <Button
                 variant="subtle"
                 size="icon"

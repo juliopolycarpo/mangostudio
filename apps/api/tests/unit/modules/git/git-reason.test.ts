@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'bun:test';
+
+import { gitReason } from '../../../../src/modules/git/domain/git-reason';
+
+describe('gitReason', () => {
+  it.each([
+    ['a colour code', '\x1b[1;31merror\x1b[0m: lint failed\n', 'error: lint failed'],
+    ['a terminal link', '\x1b]8;;file:///a.ts\x07a.ts\x1b]8;;\x07 is wrong', 'a.ts is wrong'],
+    ['a cursor move', '\x1b[?25l\x1b[2K\x1b[1Gchecking', 'checking'],
+    ['a progress line', 'files: 10%\rfiles: 100%\r\ndone\r\n', 'files: 100%\ndone'],
+    ['a bell and a backspace', 'no\x07 tests\b', 'no tests'],
+    [
+      'blank lines and tabs',
+      'error: overwritten:\n\n\ta.ts\nAborting\n',
+      'error: overwritten:\na.ts\nAborting',
+    ],
+    ['only control characters', '\x1b[0m\n\x07', ''],
+  ])('prints %s as plain text', (_, output, expected) => {
+    expect(gitReason(output)).toBe(expected);
+  });
+
+  it.each([
+    'https://ana:s3cret@git.example/a.git',
+    'https://ana:s3@cret@git.example/a.git',
+    'https://s3cret@git.example/a.git',
+    'https://ana:\x1b[1ms3cret\x1b[0m@git.example/a.git',
+  ])('removes the login from %p', (url) => {
+    expect(gitReason(`fatal: unable to access '${url}'`)).toBe(
+      "fatal: unable to access 'https://[key]@git.example/a.git'"
+    );
+  });
+
+  it('keeps the first three and the last four lines of long output', () => {
+    const output = Array.from({ length: 500 }, (_, index) => `line ${index + 1}`).join('\n');
+
+    expect(gitReason(output).split('\n')).toEqual([
+      'line 1',
+      'line 2',
+      'line 3',
+      '…',
+      'line 497',
+      'line 498',
+      'line 499',
+      'line 500',
+    ]);
+  });
+
+  it('cuts a line at 120 characters', () => {
+    expect(gitReason('x'.repeat(5000))).toBe(`${'x'.repeat(119)}…`);
+  });
+});

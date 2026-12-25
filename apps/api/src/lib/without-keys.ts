@@ -2,10 +2,14 @@
  * A key by its shape, some characters of which the vendor may have starred. A key of
  * an unknown format is not recognized.
  */
-const KEY = /\b(?:(?:sk|pk|rk|gsk|xai)-|AIza)[\w*.-]{3,}[\w*]|\bBearer\s+[\w*.~+/=-]{16,}/g;
+const KEY =
+  /\b(?:(?:sk|pk|rk|gsk|xai)-|AIza|gh[oprsu]_|github_pat_)[\w*.-]{3,}[\w*]|\bBearer\s+[\w*.~+/=-]{16,}/g;
 
-/** The name and password in a URL such as `https://user:pass@proxy.example`. */
-const URL_LOGIN = /(?<=\b[a-z][a-z\d+.-]*:\/\/)[^\s/@"'<>]+(?=@)/gi;
+/**
+ * The name and password in a URL such as `https://user:pass@proxy.example`, up to the
+ * last `@`: curl and Git accept a password that holds one.
+ */
+const URL_LOGIN = /(?<=\b[a-z][a-z\d+.-]*:\/\/)[^\s/"'<>]+(?=@)/gi;
 
 /**
  * Replaces the API keys and URL logins that a vendor or gateway quotes in its error,
