@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'bun:test';
+
+import { en } from '@mangostudio/shared/i18n';
+import type {
+  McpPortabilityApplyResponse,
+  McpPortabilityPreviewResponse,
+} from '@mangostudio/shared/mcp';
+import userEvent from '@testing-library/user-event';
+
+import { McpSettingsPage } from '../../../../src/features/settings/mcp/components/McpSettingsPage';
+import { formatMessage } from '../../../../src/lib/i18n-format';
+import { render, screen } from '../../../support/harness/render';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+
+const labels = en.settings.mcp.portability;
+const PREVIEW: McpPortabilityPreviewResponse = {
+  previewToken: 'a'.repeat(64),
+  entries: [
+    {
+      key: 'docs',
+      name: 'Docs',
+      slug: 'docs',
+      transport: 'http',
+      url: 'https://new.example.test/mcp',
+      fingerprint: 'b'.repeat(64),
+      status: 'ready',
+      conflicts: [],
+      allowedDecisions: ['skip', 'add'],
+      suggestedDecision: 'add',
+      secretReferences: [],
+    },
+  ],
+};
+const APPLIED: McpPortabilityApplyResponse = {
+  added: 0,
+  replaced: 1,
+  copied: 0,
+  skipped: 0,
+  invalid: 0,
+  results: [],
+};
+
+describe('the summary of an MCP import', () => {
+  const scenario = installFetchScenario();
+  const entries = ['mcp-headers:srv-1', 'mcp-env:srv-2'];
+
+  it.each([
+    ['the credentials the keychain kept', { place: 'keychain', entries }, 'keychain'],
+    ['the credentials secrets.json kept', { place: 'file', entries }, 'file'],
+    [
+      'credentials nobody could check for',
+      { place: 'keychain', entries, unconfirmed: true },
+      'unconfirmed',
+    ],
+  ] as const)('names %s', async (_what, secretsLeft, message) => {
+    scenario
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } })
+      .respondWithJson('POST', '/api/mcp/servers/portability/import/preview', { body: PREVIEW })
+      .respondWithJson('POST', '/api/mcp/servers/portability/import/apply', {
+        body: { ...APPLIED, secretsLeft },
+      });
+    const user = userEvent.setup();
+    render(<McpSettingsPage />);
+
+    await user.click(await screen.findByRole('button', { name: /^import$/i }));
+    await user.click(screen.getByRole('button', { name: /paste json/i }));
+    await user.type(screen.getByLabelText('JSON'), 'source text');
+    await user.click(screen.getByRole('button', { name: /^preview$/i }));
+    await user.click(await screen.findByRole('button', { name: labels.applyButton }));
+
+    expect(await screen.findByText(labels.summaryTitle)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        formatMessage(labels.secretsLeft[message], { entries: 'mcp-headers:srv-1, mcp-env:srv-2' })
+      )
+    ).toBeInTheDocument();
+  });
+});

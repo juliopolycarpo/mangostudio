@@ -139,7 +139,10 @@ describe('environment removal dialog', () => {
     await waitFor(() => expect(card).not.toBeInTheDocument());
   });
 
-  it('says where the token of a removed environment may still be', async () => {
+  it.each([
+    ['may still be', { place: 'file' }, 'file'],
+    ['would be, if there was one', { place: 'keychain', unconfirmed: true }, 'unconfirmed'],
+  ] as const)('says where the token of a removed environment %s', async (_what, left, message) => {
     const box: Environment = {
       ...SSH_MACHINE,
       transportKind: 'http',
@@ -153,7 +156,7 @@ describe('environment removal dialog', () => {
       .respondWithJson('DELETE', '/api/environments/build-01', {
         body: {
           success: true,
-          secretsLeft: { place: 'file', entries: ['runtime-token:u1:build-01'] },
+          secretsLeft: { ...left, entries: ['runtime-token:u1:build-01'] },
         },
       });
     const user = userEvent.setup();
@@ -165,7 +168,7 @@ describe('environment removal dialog', () => {
 
     expect(
       await screen.findByText(
-        formatMessage(labels.tokenLeft.file, { entries: 'runtime-token:u1:build-01' })
+        formatMessage(labels.tokenLeft[message], { entries: 'runtime-token:u1:build-01' })
       )
     ).toBeInTheDocument();
     expect(screen.queryByTestId('environment-entity-card')).not.toBeInTheDocument();

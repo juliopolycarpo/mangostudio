@@ -3,8 +3,12 @@ import type { StoredSecretsLeft } from '@mangostudio/shared/secrets';
 import { bunSecretStore, type SecretDescriptor, type SecretStore, secretStorePlace } from './store';
 
 export interface RemovableSecret extends SecretDescriptor {
-  /** The hub's records say a value was stored here, so an unanswered question counts as "still there". */
-  readonly expected: boolean;
+  /**
+   * What the hub's records say about a value here. It decides what an unanswered question means:
+   * `stored` counts as "still there", `unknown` as "maybe, if there ever was one" and `none` as
+   * nothing to report.
+   */
+  readonly recorded: 'stored' | 'unknown' | 'none';
 }
 
 /**
@@ -13,23 +17,28 @@ export interface RemovableSecret extends SecretDescriptor {
  * entry, and whoever removed it has to be told what is left.
  *
  * @example
- * const left = await removeStoredSecrets([{ ...descriptor, expected: true }]);
+ * const left = await removeStoredSecrets([{ ...descriptor, recorded: 'stored' }]);
  */
 export async function removeStoredSecrets(
   secrets: readonly RemovableSecret[],
   store: SecretStore = bunSecretStore
 ): Promise<StoredSecretsLeft | undefined> {
   const entries: string[] = [];
+  let unconfirmed = false;
   // One after the other: the file store rewrites one file for every removal.
-  for (const { expected, ...secret } of secrets) {
+  for (const { recorded, ...secret } of secrets) {
     try {
       await store.deleteSecret(secret);
     } catch (error) {
-      const value = await store.getSecret(secret).catch(() => null);
-      if (value === null && !expected) continue;
+      // `null` is the store's word that it has nothing here, `undefined` no word at all.
+      const value = await store.getSecret(secret).catch(() => undefined);
+      if (value === null && recorded !== 'stored') continue;
+      if (value === undefined && recorded === 'none') continue;
+      unconfirmed ||= value === undefined && recorded === 'unknown';
       entries.push(secret.name);
       console.warn(`[secret-store] "${secret.name}" could not be removed:`, error);
     }
   }
-  return entries.length > 0 ? { place: secretStorePlace(), entries } : undefined;
+  if (entries.length === 0) return undefined;
+  return { place: secretStorePlace(), entries, ...(unconfirmed && { unconfirmed }) };
 }

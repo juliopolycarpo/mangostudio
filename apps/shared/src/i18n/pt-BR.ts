@@ -1239,6 +1239,8 @@ export const messages = {
         keychain:
           'Servidor excluído, mas o chaveiro da máquina do hub não removeu as credenciais salvas, que ainda podem estar lá. Para concluir, apague estas entradas de "mangostudio" nesse chaveiro: {entries}',
         file: 'Servidor excluído, mas o hub não conseguiu remover as credenciais salvas do arquivo secrets.json. Para concluir, apague estas entradas nesse arquivo: {entries}',
+        unconfirmed:
+          'Servidor excluído. O hub não conseguiu verificar se havia credenciais salvas. Se havia, apague estas entradas do chaveiro ou do secrets.json do hub: {entries}',
       },
       failedToAdd: 'Falha ao adicionar servidor',
       failedToUpdate: 'Falha ao atualizar servidor',
@@ -1422,6 +1424,8 @@ export const messages = {
           keychain:
             'O chaveiro da máquina do hub não removeu as credenciais dos servidores substituídos, que ainda podem estar lá. Para concluir, apague estas entradas de "mangostudio" nesse chaveiro: {entries}',
           file: 'O hub não conseguiu remover as credenciais dos servidores substituídos do arquivo secrets.json. Para concluir, apague estas entradas nesse arquivo: {entries}',
+          unconfirmed:
+            'O hub não conseguiu verificar se os servidores substituídos tinham credenciais salvas. Se tinham, apague estas entradas do chaveiro ou do secrets.json do hub: {entries}',
         },
         summaryTitle: 'Importação concluída',
         summaryAdded: 'Adicionados: {count}',
@@ -3654,6 +3658,8 @@ export const messages = {
         keychain:
           'Ambiente removido, mas o chaveiro da máquina do hub não removeu o token de conexão, que ainda pode estar lá. Para concluir, apague estas entradas de "mangostudio" nesse chaveiro: {entries}',
         file: 'Ambiente removido, mas o hub não conseguiu remover o token de conexão do arquivo secrets.json. Para concluir, apague estas entradas nesse arquivo: {entries}',
+        unconfirmed:
+          'Ambiente removido. O hub não conseguiu verificar se havia um token salvo. Se havia, apague estas entradas do chaveiro ou do secrets.json do hub: {entries}',
       },
       noManifest: 'Conecte para inspecionar as capacidades do runtime.',
       git: 'Git {version}',

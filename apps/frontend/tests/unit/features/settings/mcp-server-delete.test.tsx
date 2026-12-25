@@ -39,6 +39,11 @@ describe('deleting an MCP server', () => {
       { place: 'keychain', entries: ['mcp-headers:srv-1'] },
       formatMessage(labels.secretsLeft.keychain, { entries: 'mcp-headers:srv-1' }),
     ],
+    [
+      'only where to look when nobody knows whether there was a credential',
+      { place: 'keychain', entries: ['mcp-headers:srv-1'], unconfirmed: true },
+      formatMessage(labels.secretsLeft.unconfirmed, { entries: 'mcp-headers:srv-1' }),
+    ],
     ['only that it is done when nothing is left', undefined, labels.deleteSuccess],
   ])('says %s', async (_what, secretsLeft, message) => {
     scenario

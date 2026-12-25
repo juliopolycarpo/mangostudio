@@ -208,8 +208,10 @@ export async function applyMcpPortabilityImport(
   for (const row of replacedRows) {
     await disposeMcpServer(userId, row.id);
     const left = await removeMcpSecrets(row);
-    if (left)
-      secretsLeft = { ...left, entries: [...(secretsLeft?.entries ?? []), ...left.entries] };
+    if (!left) continue;
+    // One server nobody could check makes the whole list unconfirmed.
+    const entries = [...(secretsLeft?.entries ?? []), ...left.entries];
+    secretsLeft = { ...secretsLeft, ...left, entries };
   }
 
   if (operations.length > 0) publishSettingsInvalidation(userId, 'mcp', writerId);

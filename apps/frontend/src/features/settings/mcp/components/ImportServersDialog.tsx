@@ -553,7 +553,10 @@ function SummaryStep({ summary }: { summary: McpPortabilityApplyResponse }) {
         </ul>
       </Callout>
       {summary.secretsLeft && (
-        <Callout tone="warning" className="break-words">
+        <Callout
+          tone={summary.secretsLeft.unconfirmed ? 'info' : 'warning'}
+          className="break-words"
+        >
           {secretsLeftMessage(summary.secretsLeft, s.secretsLeft)}
         </Callout>
       )}

@@ -87,16 +87,34 @@ const environmentBody = {
   config: { baseUrl: 'https://box.example.test' },
 };
 
-async function addEnvironment(): Promise<AddedEntry> {
-  await post('/environments', { ...environmentBody, token: 'runtime-token-of-the-box' });
+async function addEnvironment(
+  credential: { readonly token?: string } = { token: 'runtime-token-of-the-box' }
+): Promise<AddedEntry> {
+  await post('/environments', { ...environmentBody, ...credential });
   return { path: '/environments/lan-box', secret: `runtime-token:${userId}:lan-box` };
+}
+
+/** A stdio server without a credential, in the slot migration 078 gave every row it found. */
+async function addServerFromBefore078(): Promise<AddedEntry> {
+  const { id } = await post('/mcp/servers', {
+    name: 'Files',
+    slug: 'files',
+    transport: 'stdio',
+    command: 'bun',
+  });
+  await getDb()
+    .updateTable('mcp_servers')
+    .set({ secretSlot: 'primary' })
+    .where('id', '=', id)
+    .execute();
+  return { path: `/mcp/servers/${id}`, secret: `mcp-env:${id}` };
 }
 
 const KINDS = [
   ['an MCP server', () => addMcpServer({ Authorization: 'Bearer secret' })],
   ['a connector', () => addConnector('openai')],
   ['a ChatGPT connector', () => addConnector('chatgpt')],
-  ['a Direct URL environment', addEnvironment],
+  ['a Direct URL environment', () => addEnvironment()],
 ] as const;
 
 async function remove(path: string): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -149,6 +167,30 @@ describe('a hub without a keychain', () => {
 
     expect(await remove(path)).toEqual({ status: 200, body: { ok: true } });
   });
+
+  it.each([
+    ['a server from before the hub recorded which ones have a credential', addServerFromBefore078],
+    ['an environment added without a token', () => addEnvironment({})],
+  ])('does not claim that a credential of %s is left', async (_what, add) => {
+    keychain().available = false;
+    const { path, secret } = await add();
+
+    const { status, body } = await remove(path);
+
+    expect({ status, secretsLeft: body.secretsLeft }).toEqual({
+      status: 200,
+      secretsLeft: { place: 'keychain', entries: [secret], unconfirmed: true },
+    });
+  });
+
+  it('says nothing of either when the keychain answers that there is none', async () => {
+    const added = [await addServerFromBefore078(), await addEnvironment({})];
+    keychain().refusesRemovals = true;
+
+    for (const { path } of added) {
+      expect((await remove(path)).body).not.toHaveProperty('secretsLeft');
+    }
+  });
 });
 
 describe('an environment id that is used again', () => {
@@ -174,33 +216,53 @@ describe('an environment id that is used again', () => {
 });
 
 describe('replacing a server by an import', () => {
-  it('names the credential of the replaced one', async () => {
-    const { secret } = await addMcpServer({ Authorization: 'Bearer secret' });
-    keychain().refusesRemovals = true;
-    const json = JSON.stringify({ mcpServers: { docs: { url: 'https://new.example.test/mcp' } } });
+  /** Imports one server for each slug, in place of the server that has it. */
+  async function importOver(replaced: Readonly<Record<string, AddedEntry>>): Promise<unknown> {
+    const slugs = Object.keys(replaced);
+    const json = JSON.stringify({
+      mcpServers: Object.fromEntries(
+        slugs.map((slug) => [slug, { url: 'https://new.example.test/mcp' }])
+      ),
+    });
     const previewed = await app.handle(
       jsonRequest('/mcp/servers/portability/import/preview', 'POST', { json })
     );
-    const preview = (await previewed.json()) as {
-      previewToken: string;
-      entries: Array<{ key: string; candidates: Array<{ serverId: string }> }>;
-    };
-
+    const { previewToken } = (await previewed.json()) as { previewToken: string };
     const applied = await app.handle(
       jsonRequest('/mcp/servers/portability/import/apply', 'POST', {
         json,
-        previewToken: preview.previewToken,
-        decisions: preview.entries.map(({ key }) => ({
-          key,
+        previewToken,
+        decisions: slugs.map((slug) => ({
+          key: slug,
           decision: 'replace',
-          targetServerId: secret.replace('mcp-headers:', ''),
+          targetServerId: replaced[slug]?.path.replace('/mcp/servers/', ''),
         })),
       })
     );
+    return await applied.json();
+  }
 
-    expect(await applied.json()).toMatchObject({
+  it('names the credential of the replaced one', async () => {
+    const docs = await addMcpServer({ Authorization: 'Bearer secret' });
+    keychain().refusesRemovals = true;
+
+    expect(await importOver({ docs })).toMatchObject({
       replaced: 1,
-      secretsLeft: { place: 'keychain', entries: [secret] },
+      secretsLeft: { place: 'keychain', entries: [docs.secret] },
+    });
+  });
+
+  it('claims nothing about the list when one of several could not be checked', async () => {
+    const files = await addServerFromBefore078();
+    const docs = await addMcpServer({ Authorization: 'Bearer old' });
+    // An edit moves the credential to the spare entry, so the hub knows that there is one.
+    const edit = { headers: { Authorization: 'Bearer new' } };
+    expect((await app.handle(jsonRequest(docs.path, 'PUT', edit))).status).toBe(200);
+    keychain().available = false;
+
+    expect(await importOver({ files, docs })).toMatchObject({
+      replaced: 2,
+      secretsLeft: { entries: [files.secret, `${docs.secret}:spare`], unconfirmed: true },
     });
   });
 });

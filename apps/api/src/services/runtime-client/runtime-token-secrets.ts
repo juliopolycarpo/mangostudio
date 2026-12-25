@@ -90,14 +90,17 @@ export async function readRuntimeToken(
   return raw;
 }
 
-/** Removes the token of a Direct URL environment and returns what may be left of it. */
+/**
+ * Removes the token of a Direct URL environment and returns what may be left of it. The
+ * environment's row does not say whether it was ever given one.
+ */
 export function removeRuntimeToken(
   userId: string,
   environmentId: string,
   store: SecretStore = resolveStore()
 ): Promise<StoredSecretsLeft | undefined> {
   return removeStoredSecrets(
-    [{ ...runtimeTokenDescriptor(userId, environmentId), expected: true }],
+    [{ ...runtimeTokenDescriptor(userId, environmentId), recorded: 'unknown' }],
     store
   );
 }

@@ -13,7 +13,7 @@
 import type { StoredSecretsLeft } from '@mangostudio/shared/secrets';
 
 import type { McpSecretSlot, McpServerSelect } from '../../db/types';
-import { removeStoredSecrets } from '../secret-store/remove-stored-secrets';
+import { type RemovableSecret, removeStoredSecrets } from '../secret-store/remove-stored-secrets';
 import type { SecretDescriptor, SecretStore } from '../secret-store/store';
 import { bunSecretStore } from '../secret-store/store';
 import { parseJsonStringRecord } from './runtime-config';
@@ -90,6 +90,16 @@ export const mcpHeaderSecrets = createMcpSecretBundle('mcp-headers');
 export const mcpEnvSecrets = createMcpSecretBundle('mcp-env');
 
 /**
+ * What a row that names a slot says about it. Migration 078 gave `primary` to every server it
+ * found, with a credential or without, and nothing else in the row tells the two apart.
+ */
+const IN_USE_RECORD = {
+  none: 'none',
+  primary: 'unknown',
+  spare: 'stored',
+} as const satisfies Record<McpSecretSlot, RemovableSecret['recorded']>;
+
+/**
  * Removes the header and environment entries of a server and names those that may still be
  * there. With `keepInUse` the entry its row names stays, which is the cleanup after an edit.
  */
@@ -100,12 +110,10 @@ export function removeMcpSecrets(
   const entries = [
     ...mcpHeaderSecrets.descriptors(server.id).map((entry) => ({ ...entry, transport: 'http' })),
     ...mcpEnvSecrets.descriptors(server.id).map((entry) => ({ ...entry, transport: 'stdio' })),
-  ].map(({ slot, transport, ...descriptor }) => ({
-    ...descriptor,
-    expected: transport === server.transport && slot === server.secretSlot,
-  }));
-  return removeStoredSecrets(
-    options.keepInUse ? entries.filter(({ expected }) => !expected) : entries,
-    options.store
-  );
+  ].flatMap(({ slot, transport, ...descriptor }) => {
+    const inUse = transport === server.transport && slot === server.secretSlot;
+    if (inUse && options.keepInUse) return [];
+    return [{ ...descriptor, recorded: inUse ? IN_USE_RECORD[slot] : ('none' as const) }];
+  });
+  return removeStoredSecrets(entries, options.store);
 }

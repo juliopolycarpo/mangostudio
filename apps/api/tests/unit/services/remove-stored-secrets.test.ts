@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
-import { removeStoredSecrets } from '../../../src/services/secret-store/remove-stored-secrets';
+import {
+  type RemovableSecret,
+  removeStoredSecrets,
+} from '../../../src/services/secret-store/remove-stored-secrets';
 import { RefusableSecretStore } from '../../support/mocks/app-secret-store';
 
-const secret = (name: string, expected: boolean) => ({ service: 'mangostudio', name, expected });
+const secret = (name: string, recorded: RemovableSecret['recorded']) => ({
+  service: 'mangostudio',
+  name,
+  recorded,
+});
 
 describe('removeStoredSecrets', () => {
   let warnings: ReturnType<typeof spyOn>;
@@ -16,10 +23,10 @@ describe('removeStoredSecrets', () => {
 
   it('says nothing about secrets that are gone or never were', async () => {
     const store = new RefusableSecretStore();
-    await store.setSecret(secret('held', true), 'value');
+    await store.setSecret(secret('held', 'stored'), 'value');
 
     expect(
-      await removeStoredSecrets([secret('held', true), secret('absent', true)], store)
+      await removeStoredSecrets([secret('held', 'stored'), secret('absent', 'stored')], store)
     ).toBeUndefined();
     expect(store.store.size).toBe(0);
     expect(warnings).not.toHaveBeenCalled();
@@ -27,13 +34,22 @@ describe('removeStoredSecrets', () => {
 
   it('names what a refusing store still holds and nothing it never held', async () => {
     const store = new RefusableSecretStore();
-    await store.setSecret(secret('held', false), 'value');
+    await store.setSecret(secret('held', 'none'), 'value');
+    await store.setSecret(secret('held-unknown', 'unknown'), 'value');
     store.refusesRemovals = true;
 
     expect(
-      await removeStoredSecrets([secret('held', false), secret('absent', false)], store)
-    ).toEqual({ place: 'keychain', entries: ['held'] });
-    expect(warnings).toHaveBeenCalledTimes(1);
+      await removeStoredSecrets(
+        [
+          secret('held', 'none'),
+          secret('absent', 'none'),
+          secret('held-unknown', 'unknown'),
+          secret('absent-unknown', 'unknown'),
+        ],
+        store
+      )
+    ).toEqual({ place: 'keychain', entries: ['held', 'held-unknown'] });
+    expect(warnings).toHaveBeenCalledTimes(2);
   });
 
   it('trusts the records when the store does not answer', async () => {
@@ -41,7 +57,10 @@ describe('removeStoredSecrets', () => {
     store.available = false;
 
     expect(
-      await removeStoredSecrets([secret('recorded', true), secret('unlikely', false)], store)
+      await removeStoredSecrets([secret('recorded', 'stored'), secret('unlikely', 'none')], store)
     ).toEqual({ place: 'keychain', entries: ['recorded'] });
+    expect(
+      await removeStoredSecrets([secret('recorded', 'stored'), secret('unclear', 'unknown')], store)
+    ).toEqual({ place: 'keychain', entries: ['recorded', 'unclear'], unconfirmed: true });
   });
 });

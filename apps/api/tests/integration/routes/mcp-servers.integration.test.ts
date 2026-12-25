@@ -15,6 +15,10 @@ import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
 import { loadConfigForTest } from '../../../src/lib/config';
+import {
+  readFromServerRow,
+  requireMcpServerRow,
+} from '../../../src/modules/mcp-servers/application/mcp-server-service';
 import { mcpServerRoutes } from '../../../src/modules/mcp-servers/http/mcp-server-routes';
 import { apiKeyGuard } from '../../../src/plugins/api-key-guard';
 import { closeAllMcpClients } from '../../../src/services/mcp/connection-manager';
@@ -408,12 +412,21 @@ describe('mcp server routes', () => {
     expect((await probe.json()) as TestMcpServerResponse).toMatchObject({ ok: true });
     expect(await statusInList()).toBe('disconnected');
 
-    // Two lists opened together share the session, so neither may close it on the other.
-    const reads = await Promise.all([
-      app.handle(jsonRequest(`/mcp/servers/${id}/tools`, 'GET')),
-      app.handle(jsonRequest(`/mcp/servers/${id}/tools`, 'GET')),
-    ]);
-    expect(reads.map(({ status }) => status)).toEqual([200, 200]);
+    // Two reads share the session, so the first one to end may not close it on the other.
+    const row = await requireMcpServerRow(getDb(), testUser.id, id);
+    const opened = Promise.withResolvers<void>();
+    const otherEnded = Promise.withResolvers<void>();
+    const statusDuringSlowRead = readFromServerRow(getDb(), row, async () => {
+      opened.resolve();
+      await otherEnded.promise;
+      return await statusInList();
+    });
+    await opened.promise;
+    const other = await app.handle(jsonRequest(`/mcp/servers/${id}/tools`, 'GET'));
+    otherEnded.resolve();
+
+    expect(other.status).toBe(200);
+    expect(await statusDuringSlowRead).toBe('connected');
     expect(await statusInList()).toBe('disconnected');
   });
 
