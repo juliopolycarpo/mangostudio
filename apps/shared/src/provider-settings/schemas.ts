@@ -99,8 +99,13 @@ export const ProviderRuntimeSettingsSchema = Type.Object({
   parallelToolCallsEnabled: Type.Optional(ProviderSettingsFieldsSchema.parallelToolCallsEnabled),
 });
 
+/** The hub merges what it receives, so an omitted field stays as it is stored. */
 export const UpdateProviderRuntimeSettingsBodySchema = Type.Partial(
-  Type.Object(ProviderSettingsFieldsSchema)
+  Type.Object({
+    ...ProviderSettingsFieldsSchema,
+    /** Null removes the limit, which omitting the field cannot say. */
+    maxOutputTokens: Type.Union([ProviderSettingsFieldsSchema.maxOutputTokens, Type.Null()]),
+  })
 );
 
 export const ProviderSettingsDescriptorSchema = Type.Object({

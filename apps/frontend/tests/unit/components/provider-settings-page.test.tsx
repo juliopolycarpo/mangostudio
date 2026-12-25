@@ -417,8 +417,8 @@ describe('ProviderSettingsPage', () => {
       await puts.answer();
 
       expect(
-        puts.bodies.map((body) => (body as { maxOutputTokens?: number }).maxOutputTokens)
-      ).toEqual([DEEPSEEK_DESCRIPTOR.maxOutputTokensLimit, undefined]);
+        puts.bodies.map((body) => (body as { maxOutputTokens?: number | null }).maxOutputTokens)
+      ).toEqual([DEEPSEEK_DESCRIPTOR.maxOutputTokensLimit, null]);
     });
 
     it('flushes an edit on unmount without waiting for the debounce', async () => {

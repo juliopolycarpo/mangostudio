@@ -174,7 +174,7 @@ Os settings são normalizados contra a policy do provedor em toda leitura e escr
 
 ### Shape Das Runtime Settings
 
-Use `ProviderRuntimeSettings`, derivado do schema em `@mangostudio/shared/provider-settings`; o [schema canônico](../../../apps/shared/src/provider-settings/schemas.ts) inclui `provider`, `thinkingEnabled`, `reasoningEffort`, `maxToolIterations` e `providerCompactionEnabled` obrigatórios, e `maxOutputTokens`, `promptCachePreference` (`auto` / `stable-prefix` / `off`) e `parallelToolCallsEnabled` opcionais. O hub preenche os obrigatórios com valores padrão, então toda resposta os traz; o corpo de um `PUT` pode omitir qualquer campo.
+Use `ProviderRuntimeSettings`, derivado do schema em `@mangostudio/shared/provider-settings`; o [schema canônico](../../../apps/shared/src/provider-settings/schemas.ts) inclui `provider`, `thinkingEnabled`, `reasoningEffort`, `maxToolIterations` e `providerCompactionEnabled` obrigatórios, e `maxOutputTokens`, `promptCachePreference` (`auto` / `stable-prefix` / `off`) e `parallelToolCallsEnabled` opcionais. O hub preenche os obrigatórios com valores padrão, então toda resposta os traz; o corpo de um `PUT` pode omitir qualquer campo, o que mantém o valor salvo. `maxOutputTokens: null` remove o limite.
 
 `maxOutputTokens` vai em cada turno de agente. Na Anthropic o limite inclui o raciocínio: o orçamento de raciocínio usa no máximo metade dele, e abaixo de 2048 o raciocínio é omitido. O ChatGPT não aceita limite, então seu descriptor traz `maxOutputTokensLimit: null` e a página de configurações esconde o campo.
 
