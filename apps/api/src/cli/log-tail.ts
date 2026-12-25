@@ -147,7 +147,7 @@ export interface FollowDeps {
   size: (path: string) => Promise<number>;
   readFrom: (path: string, offset: number, end?: number) => Promise<string>;
   sleep: (ms: number) => Promise<void>;
-  /** Resolves when the follower should stop, e.g. on SIGINT. */
+  /** Resolves when the follower should stop: on SIGINT, or when nobody reads its output. */
   stopped: Promise<void>;
 }
 
@@ -204,6 +204,8 @@ export function realFollowDeps(): FollowDeps {
     stopped: new Promise((resolve) => {
       process.once('SIGINT', () => resolve());
       process.once('SIGTERM', () => resolve());
+      // The reader left, as `logs -f | grep -m1 ready` does after its match.
+      process.stdout.once('error', () => resolve());
     }),
   };
 }
