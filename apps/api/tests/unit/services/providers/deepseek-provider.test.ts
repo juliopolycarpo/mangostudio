@@ -33,6 +33,7 @@ import { advanceFakeClock } from '../../../support/fake-clock';
 import { expectTurnCompletedEnvelope } from '../../../support/providers/contract-assertions';
 import {
   chainChunks,
+  createFakeChatCompletionsClient,
   stopChunk,
   textDeltaChunk,
 } from '../../../support/providers/fake-chat-completions';
@@ -361,15 +362,42 @@ describe('buildDeepSeekChatMessages', () => {
 describe('buildDeepSeekThinkingParams', () => {
   it('sends the thinking switch and the effort in the DeepSeek scale', () => {
     expect(
-      buildDeepSeekThinkingParams({ thinkingEnabled: true, reasoningEffort: 'medium' })
+      buildDeepSeekThinkingParams('deepseek-v4-pro', {
+        thinkingEnabled: true,
+        reasoningEffort: 'medium',
+      })
     ).toEqual({ thinking: { type: 'enabled' }, reasoning_effort: 'high' });
   });
 
-  it('sends nothing when thinking is disabled', () => {
-    expect(
-      buildDeepSeekThinkingParams({ thinkingEnabled: false, reasoningEffort: 'high' })
-    ).toEqual({});
-    expect(buildDeepSeekThinkingParams(undefined)).toEqual({});
+  it('sends nothing without settings, or for a model that has no thinking switch', () => {
+    const off = { thinkingEnabled: false, reasoningEffort: 'high' as const };
+
+    expect(buildDeepSeekThinkingParams('deepseek-v4-pro', undefined)).toEqual({});
+    expect(buildDeepSeekThinkingParams('deepseek-chat', off)).toEqual({});
+    expect(buildDeepSeekThinkingParams('deepseek-reasoner', off)).toEqual({});
+    expect(buildDeepSeekThinkingParams('deepseek-flash', off)).toEqual({
+      thinking: { type: 'disabled' },
+    });
+  });
+
+  it('a turn with thinking off tells DeepSeek, which thinks by default', async () => {
+    let sent: Record<string, unknown> = {};
+    const client = createFakeChatCompletionsClient((params) => {
+      sent = params;
+      return Promise.resolve(chainChunks(textDeltaChunk('Hi'), stopChunk()));
+    });
+
+    const turn = streamDeepSeekAgentTurn(client as never, {
+      userId: 'test-user',
+      history: [],
+      prompt: 'Hi',
+      modelName: 'deepseek-v4-pro',
+      generationConfig: { thinkingEnabled: false, reasoningEffort: 'high' },
+    });
+    for await (const _event of turn) void _event;
+
+    expect(sent.thinking).toEqual({ type: 'disabled' });
+    expect(sent).not.toHaveProperty('reasoning_effort');
   });
 });
 

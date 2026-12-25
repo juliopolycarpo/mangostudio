@@ -40,7 +40,7 @@ export async function* streamDeepSeekText(
     stream: true,
     stream_options: { include_usage: true },
     ...(maxOutputTokens ? { max_tokens: maxOutputTokens } : {}),
-    ...buildDeepSeekThinkingParams(req.generationConfig),
+    ...buildDeepSeekThinkingParams(req.modelName, req.generationConfig),
   };
 
   try {

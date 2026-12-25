@@ -40,6 +40,8 @@ DeepSeek supports thinking modes via the `deepseek-flash` and `deepseek-v4-*` mo
 
 DeepSeek's API supports only two effort levels. Low/medium/high are all mapped to `high`.
 
+DeepSeek [thinks by default](https://api-docs.deepseek.com/guides/thinking_mode). With thinking off, a request to `deepseek-flash` or a V4 model carries `thinking: { type: 'disabled' }`.
+
 ### System Prompt
 
 When thinking is enabled, a language instruction is appended to the system prompt:
