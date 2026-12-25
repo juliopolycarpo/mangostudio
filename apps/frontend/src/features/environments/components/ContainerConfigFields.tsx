@@ -144,6 +144,18 @@ export function ContainerConfigFields({
       </div>
       <p className="text-xs text-fg-muted">{labels.limitsHint}</p>
 
+      <div className="space-y-1">
+        <Input
+          id={`${idPrefix}-run-as`}
+          label={`${labels.runAsLabel} · ${optional}`}
+          placeholder="1000:1000"
+          value={form.runAs}
+          error={errorFor('runAs') ? labels.runAsInvalid : undefined}
+          onChange={(event) => onChange({ runAs: event.target.value })}
+        />
+        <p className="text-xs text-fg-muted">{labels.runAsHint}</p>
+      </div>
+
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm font-medium text-fg">{labels.mountsLabel}</p>
@@ -158,6 +170,9 @@ export function ContainerConfigFields({
           </Button>
         </div>
         <p className="text-xs text-fg-muted">{labels.mountsHint}</p>
+        {form.mounts.length > 0 && !form.runAs.trim() ? (
+          <p className="text-xs text-fg-muted">{labels.mountsRunAsHint}</p>
+        ) : null}
 
         {form.mounts.map((mount, index) => (
           <div

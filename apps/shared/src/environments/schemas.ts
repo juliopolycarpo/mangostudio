@@ -13,7 +13,7 @@ import { RuntimeCapabilityManifestSchema } from '../runtime-contract/manifest';
 import { RuntimeCapabilityAllowSchema, RuntimeHealthReportSchema } from '../runtime-home/schemas';
 import { ReadonlyArraySchema } from '../schema-helpers';
 import { RuntimeIdSchema, VersionManagerIdSchema } from './choices';
-import { CONTAINER_MAX_MOUNTS } from './constants';
+import { CONTAINER_MAX_MOUNTS, CONTAINER_RUN_AS_PATTERN } from './constants';
 import { ToolchainSelectionSchema } from './toolchain-schemas';
 
 export {
@@ -140,6 +140,9 @@ export const ContainerMountSchema = Type.Object(
  * `cpus` and `memoryMib` are engine limits, not isolation guarantees — they
  * bound what a runaway agent consumes, and no copy should present them as part
  * of the sandbox boundary.
+ *
+ * `runAs` is opt-in because images that install packages need root, and because
+ * rootless engines already map root to the user who started them.
  */
 export const ContainerEnvironmentConfigSchema = Type.Object(
   {
@@ -161,6 +164,12 @@ export const ContainerEnvironmentConfigSchema = Type.Object(
     network: Type.Optional(Type.Boolean()),
     cpus: Type.Optional(Type.Number({ minimum: 0.01, maximum: 1_024 })),
     memoryMib: Type.Optional(Type.Integer({ minimum: 64, maximum: 1_048_576 })),
+    /**
+     * `uid:gid` the container runs as; absent keeps the image's own user. Both
+     * halves are required: with a uid alone the engine picks the group, and new
+     * files in a mounted folder get one the host user is not in.
+     */
+    runAs: Type.Optional(Type.String({ pattern: CONTAINER_RUN_AS_PATTERN })),
     mounts: Type.Optional(Type.Array(ContainerMountSchema, { maxItems: CONTAINER_MAX_MOUNTS })),
   },
   { additionalProperties: Type.Never() }

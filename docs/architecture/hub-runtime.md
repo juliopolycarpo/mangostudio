@@ -1231,7 +1231,7 @@ already, and the card prints the commands that check what is there.
 the pipe. A launcher, like WSL and SSH — no new protocol, and no daemon inside the container.
 
 The `engine` field selects a binary name and nothing else. Every flag this transport passes
-(`--rm -i --init --name --pull=never --network --cpus --memory -v --entrypoint`) is accepted by
+(`--rm -i --init --name --pull=never --network --cpus --memory --user -e -v --entrypoint`) is accepted by
 both CLIs; the moment one of them needed its own argv, the field would stop being a name and
 become a fork, which is not what it is for.
 
@@ -1273,6 +1273,22 @@ sandbox works and agents can use a terminal in it". `alpine:3` plus
 The probe result is cached against the image _id_ the engine reported, not the image name. A
 tag is a moving target, so keying on identity means a re-pulled image misses the cache by
 construction rather than by an invalidation rule.
+
+### Which user the container runs as
+
+By default the container runs as the image's own user, usually root. With rootful Docker on
+Linux that is a problem for a mounted project: Git refuses it ("detected dubious ownership"),
+and files the agent writes or edits belong to root on the host. The optional `runAs` field, a
+numeric `uid:gid`, adds `--user <uid>:<gid> -e HOME=/tmp`. The image has no home for an
+arbitrary id, so the engine would set `HOME=/`, which that user cannot write.
+
+It is opt-in for two reasons. An image that installs packages while it runs needs root. In
+rootless Docker or Podman, root in the container is already the host user, and another id maps
+to a subordinate one that cannot write the user's files.
+
+An id the image has no account for is enough for files, Git and the shell. A program that looks
+the user up can refuse it: OpenSSH does, so Git over SSH needs an image that has an account with
+that id.
 
 ### Pulling is a phase, not a hang
 

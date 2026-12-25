@@ -74,6 +74,7 @@ describe('containerConfigToForm', () => {
       network: false,
       cpus: 2,
       memoryMib: 512,
+      runAs: '1000:1000',
       mounts: [{ hostPath: '/a', containerPath: '/b', readonly: true }],
     };
 
@@ -87,6 +88,7 @@ describe('containerConfigToForm', () => {
       network: true,
       cpus: '',
       memoryMib: '',
+      runAs: '',
       mounts: [],
     });
   });
@@ -126,6 +128,17 @@ describe('validateContainerForm', () => {
 
   it('accepts limits that are', () => {
     expect(validateContainerForm(form({ cpus: '1.5', memoryMib: '2048' }))).toEqual([]);
+  });
+
+  it.each(['1000', 'node', '1000:1000:1', '1000 1000'])('blocks running as %p', (runAs) => {
+    expect(errorFor({ runAs }, 'runAs')).toBeDefined();
+  });
+
+  it('accepts a uid:gid to run as, and an empty field for the image user', () => {
+    expect(validateContainerForm(form({ runAs: ' 1000:1000 ' }))).toEqual([]);
+    expect(containerFormToConfig(form({ runAs: ' 1000:1000 ' })).runAs).toBe('1000:1000');
+    expect(validateContainerForm(form({ runAs: ' ' }))).toEqual([]);
+    expect(containerFormToConfig(form({ runAs: ' ' }))).not.toHaveProperty('runAs');
   });
 
   it('judges every field, so an empty image cannot hide the rest', () => {

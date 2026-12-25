@@ -18,3 +18,6 @@ export const LOCAL_ENVIRONMENT_NAME = 'Local' as const;
  * "the project, and maybe its cache" needs.
  */
 export const CONTAINER_MAX_MOUNTS = 8;
+
+/** `uid:gid`, both numeric: a name would have to exist in the user's image. */
+export const CONTAINER_RUN_AS_PATTERN = '^[0-9]{1,10}:[0-9]{1,10}$';
