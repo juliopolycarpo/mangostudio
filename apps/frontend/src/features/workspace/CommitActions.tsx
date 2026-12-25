@@ -13,6 +13,7 @@ import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
+import { commitErrorMessage } from './commit-error-message';
 import { useCommit, useGitPull, useGitPush, useStagePaths } from './hooks/use-git-state';
 import { remoteFailureGuidance } from './remote-failure-guidance';
 import { shortHash } from './short-hash';
@@ -130,7 +131,7 @@ export function useCommitActions({
         toast(commitLabels.amendTargetChanged, 'error');
         return;
       }
-      toast(resolveApiErrorMessage(error, commitLabels.error), 'error');
+      toast(commitErrorMessage(error, commitLabels), 'error');
       return;
     }
     onCommitted();

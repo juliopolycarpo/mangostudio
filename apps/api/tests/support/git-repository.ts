@@ -31,6 +31,23 @@ export async function runFixtureGit(cwd: string, args: readonly string[]): Promi
   return stdout.trim();
 }
 
+/**
+ * Adds the repository at `source` to the one at `path` as the submodule `name`, and commits it.
+ *
+ * @example
+ * await addFixtureSubmodule(repo, library, 'vendor');
+ */
+export async function addFixtureSubmodule(
+  path: string,
+  source: string,
+  name: string
+): Promise<void> {
+  // Git refuses to clone a submodule from a local path unless told that it may.
+  const allowLocal = ['-c', 'protocol.file.allow=always'];
+  await runFixtureGit(path, [...allowLocal, 'submodule', 'add', source, name]);
+  await runFixtureGit(path, ['commit', '-m', `add ${name}`]);
+}
+
 export interface FixtureRepositoryOptions {
   /** The initial branch; Git's own default when omitted. */
   readonly branch?: string;

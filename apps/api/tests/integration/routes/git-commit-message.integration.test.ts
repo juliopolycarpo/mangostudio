@@ -268,4 +268,37 @@ Build the suggestion from the selected diff.`;
     expect(response.status).toBe(422);
     expect(await response.json()).toMatchObject({ code: 'GENERATION_EMPTY' });
   });
+
+  async function refusedByProvider(message: string) {
+    installProvider({
+      ...getProvider('openai-compatible'),
+      warmup: () => Promise.resolve(),
+      generateText: () => Promise.reject(new Error(message)),
+    });
+    const workdir = await createTempRepo();
+    await seedCommit(workdir);
+    await writeFile(join(workdir, 'tracked.txt'), 'changed\n');
+    const { app, chatId } = await createRouteFixture(workdir);
+    const response = await generateMessage(app, chatId);
+    return { status: response.status, body: (await response.json()) as { error: string } };
+  }
+
+  it.skipIf(!hasGit)("passes on the provider's reason without the secrets in it", async () => {
+    const { status, body } = await refusedByProvider(
+      '401 Incorrect API key: sk-proj-abcdef123456 at https://ada:hunter2@gateway.example/v1?key=t0ps3cret'
+    );
+
+    expect(body).toMatchObject({
+      error: '401 Incorrect API key: [key] at https://gateway.example/v1',
+      code: 'PROVIDER_ERROR',
+    });
+    expect(status).toBe(502);
+  });
+
+  it.skipIf(!hasGit)('cuts a page that a gateway answered with', async () => {
+    const { body } = await refusedByProvider(`502 Bad Gateway ${'<p>'.repeat(5_000)}`);
+
+    expect(body.error).toStartWith('502 Bad Gateway <p>');
+    expect(body.error).toHaveLength(500);
+  });
 });

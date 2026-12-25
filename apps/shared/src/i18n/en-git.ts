@@ -117,6 +117,11 @@ export const messages: FeatureMessages<'git'> = {
       conflicted: 'Conflicted',
       typeChanged: 'Type changed',
     },
+    submodule: {
+      ownChanges: 'Files changed inside this submodule. Commit or discard them there.',
+      newCommits:
+        'On another commit. Stage it to record that commit, or run "git submodule update" in a terminal to go back.',
+    },
     actions: {
       stage: 'Stage {path}',
       unstage: 'Unstage {path}',
@@ -164,6 +169,7 @@ export const messages: FeatureMessages<'git'> = {
       generate: 'Generate message',
       generating: 'Generating message…',
       generateError: 'The commit message could not be generated.',
+      generateEmpty: 'The model answered without a title.',
       truncatedNotice: 'The diff was large and was truncated before generation.',
       amendLabel: 'Amend latest commit',
       amendHint: 'Replaces the latest local commit.',
@@ -174,6 +180,9 @@ export const messages: FeatureMessages<'git'> = {
       submitting: 'Committing…',
       success: 'Committed {hash}',
       error: 'The commit could not be created.',
+      signingFailed: 'Git could not sign the commit. Check your GPG or SSH signing key.',
+      signingKeyLocked:
+        'Git could not sign the commit: the key needs its passphrase, and Git cannot ask for it here. Unlock the key in your SSH or GPG agent, then commit again.',
     },
     commitActions: {
       menu: 'More commit actions',
@@ -282,6 +291,9 @@ export const messages: FeatureMessages<'git'> = {
       removeCancel: 'Keep worktree',
       removed: 'Worktree removed.',
       force: 'Discard uncommitted work in that worktree',
+      submodulesTitle: 'This worktree has submodules',
+      submodulesHint:
+        'Git removes it only with "{option}" on. Changes and unpushed commits inside the submodules are then lost.',
       actionError: 'The worktree action failed.',
       changedError:
         'Nothing was removed: that worktree is on another commit now. The list was refreshed.',

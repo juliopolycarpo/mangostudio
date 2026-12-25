@@ -47,6 +47,8 @@ export const ERROR_CODES = {
   /** An amend names a commit that is no longer the latest one. */
   HEAD_CHANGED: 'HEAD_CHANGED',
   SIGNING_FAILED: 'SIGNING_FAILED',
+  /** The signing key needs a passphrase, and nothing on that machine could give it to Git. */
+  SIGNING_KEY_LOCKED: 'SIGNING_KEY_LOCKED',
   /** `git stash push` found no changes it may save, so no entry was made. */
   NOTHING_TO_STASH: 'NOTHING_TO_STASH',
   STASH_CONFLICT: 'STASH_CONFLICT',
@@ -66,6 +68,8 @@ export const ERROR_CODES = {
   BRANCH_CHANGED: 'BRANCH_CHANGED',
   /** A worktree removal names a commit that worktree no longer has checked out. */
   WORKTREE_CHANGED: 'WORKTREE_CHANGED',
+  /** Git removes a worktree with submodules only by force, with what is in them. */
+  WORKTREE_HAS_SUBMODULES: 'WORKTREE_HAS_SUBMODULES',
   /**
    * The step would leave a detached HEAD whose commits no branch, remote branch
    * or tag has. `details.tip` is the commit to name in `abandonCommit` to go on.

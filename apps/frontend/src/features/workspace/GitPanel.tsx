@@ -402,7 +402,7 @@ function RepositoryStatus({
 
   const changes = [...status.unstaged, ...status.untracked];
   // Staging a conflicted file marks it as resolved: a step of its own, not part of a commit.
-  const canStageAll = changes.length > 0 && status.conflicted.length === 0;
+  const canStageAll = changes.some(canStage) && status.conflicted.length === 0;
   const anyPending =
     stageMutation.isPending || unstageMutation.isPending || discardMutation.isPending;
   const discardText = discardRequest ? discardCopy(discardRequest, labels.discard) : null;
@@ -648,11 +648,19 @@ function discardModeFor(change: GitFileChange): GitDiscardSelection['mode'] {
   return change.status === 'untracked' ? 'untracked' : 'tracked';
 }
 
-/** Splits a mixed group into the one call per mode the discard contract takes. */
+/** Files changed inside a submodule are staged there: this repository only records its commit. */
+function canStage(change: GitFileChange): boolean {
+  return change.submodule !== 'own-changes';
+}
+
+/** Splits a mixed group into the one call per mode the discard contract takes. Git leaves
+ * a submodule's checkout alone, so one that changed is not among them. */
 function splitDiscardSelections(changes: readonly GitFileChange[]): GitDiscardSelection[] {
   const selections: GitDiscardSelection[] = [];
   for (const mode of ['tracked', 'untracked'] as const) {
-    const paths = changePaths(changes.filter((change) => discardModeFor(change) === mode));
+    const paths = changePaths(
+      changes.filter((change) => !change.submodule && discardModeFor(change) === mode)
+    );
     if (paths.length > 0) selections.push({ paths, mode });
   }
   return selections;
@@ -687,6 +695,7 @@ function ChangeGroup({
   // "Everything" only means something once the group holds both kinds; with one
   // kind it would repeat the item above it.
   const mixed = selections.length > 1;
+  const actionable = action === 'stage' ? changes.filter(canStage) : changes;
 
   return (
     <section>
@@ -699,7 +708,7 @@ function ChangeGroup({
           Each carries the glyph its row action wears (a file's restore arrow,
           its trash can), so a menu of three red items is scanned by shape.
         */}
-        {onDiscard ? (
+        {selections.length > 0 ? (
           <Menu
             open={menuOpen}
             onOpenChange={setMenuOpen}
@@ -727,7 +736,7 @@ function ChangeGroup({
                 }
                 onSelect={() => {
                   setMenuOpen(false);
-                  onDiscard([selection]);
+                  onDiscard?.([selection]);
                 }}
               >
                 {selection.mode === 'untracked'
@@ -743,7 +752,7 @@ function ChangeGroup({
                   icon={<Eraser size={ICON_MD} />}
                   onSelect={() => {
                     setMenuOpen(false);
-                    onDiscard(selections);
+                    onDiscard?.(selections);
                   }}
                 >
                   {formatMessage(t.git.discard.discardAll, { group: title })}
@@ -752,13 +761,15 @@ function ChangeGroup({
             ) : null}
           </Menu>
         ) : null}
-        <IconButton
-          label={allLabel}
-          disabled={pending}
-          onClick={() => onAction(changePaths(changes))}
-        >
-          {action === 'stage' ? <Plus size={ICON_SM} /> : <Minus size={ICON_SM} />}
-        </IconButton>
+        {actionable.length > 0 ? (
+          <IconButton
+            label={allLabel}
+            disabled={pending}
+            onClick={() => onAction(changePaths(actionable))}
+          >
+            {action === 'stage' ? <Plus size={ICON_SM} /> : <Minus size={ICON_SM} />}
+          </IconButton>
+        ) : null}
       </GroupHeading>
       <RowList>
         {changes.map((change) => (
@@ -767,9 +778,9 @@ function ChangeGroup({
             change={change}
             action={action}
             pending={pending}
-            onAction={() => onAction(changePaths([change]))}
+            onAction={canStage(change) ? () => onAction(changePaths([change])) : undefined}
             onDiscard={
-              onDiscard
+              onDiscard && !change.submodule
                 ? () => onDiscard([{ paths: changePaths([change]), mode: discardModeFor(change) }])
                 : undefined
             }
@@ -792,7 +803,7 @@ function FileChangeRow({
   readonly change: GitFileChange;
   readonly action: 'stage' | 'unstage';
   readonly pending: boolean;
-  readonly onAction: () => void;
+  readonly onAction?: () => void;
   readonly onDiscard?: () => void;
   readonly onDiff: () => void;
 }) {
@@ -819,14 +830,24 @@ function FileChangeRow({
       </span>
       <span className="sr-only">{statusLabel}</span>
       <FileCode2 size={ICON_SM} className="shrink-0 text-fg-muted" />
-      <button
-        type="button"
-        onClick={onDiff}
-        aria-label={formatMessage(t.git.actions.viewDiff, { path: change.path })}
-        className="flex min-w-0 flex-1 cursor-pointer text-left"
-      >
-        <FilePathLabel path={change.path} oldPath={change.oldPath} className="flex-1" />
-      </button>
+      <div className="min-w-0 flex-1">
+        <button
+          type="button"
+          onClick={onDiff}
+          aria-label={formatMessage(t.git.actions.viewDiff, { path: change.path })}
+          className="flex w-full min-w-0 cursor-pointer text-left"
+        >
+          <FilePathLabel path={change.path} oldPath={change.oldPath} className="flex-1" />
+        </button>
+        {/* Why the row lacks an action that the others have. */}
+        {change.submodule ? (
+          <p className="text-micro text-fg-muted">
+            {change.submodule === 'own-changes'
+              ? t.git.submodule.ownChanges
+              : t.git.submodule.newCommits}
+          </p>
+        ) : null}
+      </div>
       {/*
         The row actions take no room until they are wanted, so the file name —
         what this list is scanned for — keeps the width instead of ending in an
@@ -842,9 +863,11 @@ function FileChangeRow({
             {untracked ? <Trash2 size={ICON_SM} /> : <RotateCcw size={ICON_SM} />}
           </IconButton>
         ) : null}
-        <IconButton label={actionLabel} disabled={pending} onClick={onAction}>
-          {action === 'stage' ? <Plus size={ICON_SM} /> : <Minus size={ICON_SM} />}
-        </IconButton>
+        {onAction ? (
+          <IconButton label={actionLabel} disabled={pending} onClick={onAction}>
+            {action === 'stage' ? <Plus size={ICON_SM} /> : <Minus size={ICON_SM} />}
+          </IconButton>
+        ) : null}
       </div>
     </li>
   );

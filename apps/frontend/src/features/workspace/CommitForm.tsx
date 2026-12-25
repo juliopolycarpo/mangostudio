@@ -15,6 +15,7 @@ import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { isComposingKey } from '@/lib/keyboard';
 import { cn, resolveApiErrorMessage } from '@/lib/utils';
 
+import { generateErrorMessage } from './commit-error-message';
 import { CommitActions, useCommitActions } from './CommitActions';
 import { IconButton } from './components/IconButton';
 import { useGenerateCommitMessage, useGitHeadMessage } from './hooks/use-git-state';
@@ -136,7 +137,7 @@ export function CommitForm({
     } catch (error) {
       // The notice describes the applied suggestion, so a failed run must not leave it standing.
       setDiffWasTruncated(false);
-      toast(resolveApiErrorMessage(error, labels.generateError), 'error');
+      toast(generateErrorMessage(error, labels), 'error');
     }
   };
 
