@@ -34,13 +34,14 @@ Para automação fora do navegador, use chaves de API com escopo (`x-api-key`). 
 
 ### Endpoints De Auth
 
-| Método | Path                       | Finalidade                                         |
-| ------ | -------------------------- | -------------------------------------------------- |
-| `POST` | `/api/auth/sign-up/email`  | Criar conta                                        |
-| `POST` | `/api/auth/sign-in/email`  | Fazer login                                        |
-| `GET`  | `/api/auth/get-session`    | Obter sessão atual                                 |
-| `POST` | `/api/auth/sign-out`       | Fazer logout                                       |
-| `GET`  | `/api/auth/sign-up-status` | Se um cadastro seria aceito: `{ "open": boolean }` |
+| Método | Path                        | Finalidade                                                                              |
+| ------ | --------------------------- | --------------------------------------------------------------------------------------- |
+| `POST` | `/api/auth/sign-up/email`   | Criar conta                                                                             |
+| `POST` | `/api/auth/sign-in/email`   | Fazer login                                                                             |
+| `GET`  | `/api/auth/get-session`     | Obter sessão atual                                                                      |
+| `POST` | `/api/auth/sign-out`        | Fazer logout                                                                            |
+| `GET`  | `/api/auth/sign-up-status`  | Se um cadastro seria aceito: `{ "open": boolean }`                                      |
+| `POST` | `/api/auth/change-password` | Trocar a senha; `revokeOtherSessions: true` encerra todas as sessões e devolve uma nova |
 
 O cadastro cria a primeira conta do hub. Depois dela, responde 403 `SIGN_UP_CLOSED`, a menos que o
 hub esteja configurado com `ALLOW_SIGN_UP=true` ([Contas](../operations/deployment.md#contas)).
@@ -55,7 +56,7 @@ Aceitam apenas uma sessão de navegador; uma chave de API é recusada com 403
 | `GET`    | `/api/account/sessions`     | Sessões da conta com navegador e idade, nunca um token                                                                                                                                                        |
 | `DELETE` | `/api/account/sessions/:id` | Encerrar uma outra sessão; 409 para a que está em uso                                                                                                                                                         |
 | `DELETE` | `/api/account/sessions`     | Encerrar todas as outras: `{ "ended": number }`                                                                                                                                                               |
-| `GET`    | `/api/account/deletion`     | O que uma exclusão deixa: `{ "machines": string[], "signUpAfter": "unchanged", "open" ou "closed" }`                                                                                                          |
+| `GET`    | `/api/account/deletion`     | O que uma exclusão deixa: `{ "machines": string[], "signUpAfter": "unchanged", "open" ou "closed", "databaseCopies": "none", "deleted" ou "kept" }`                                                           |
 | `DELETE` | `/api/account`              | Excluir a conta, `{ "password": string }`; 400 `WRONG_PASSWORD`, 409 enquanto uma requisição da conta não termina, 500 `ACCOUNT_KEY_NOT_REMOVED` ([o que sai](../operations/deployment.md#excluir-uma-conta)) |
 
 ## Endpoints De Chat
@@ -295,9 +296,20 @@ dicionários de i18n.
 
 ## Endpoints De Upload
 
-| Método | Path          | Auth | Finalidade                |
-| ------ | ------------- | ---- | ------------------------- |
-| `POST` | `/api/upload` | Sim  | Enviar arquivo attachment |
+| Método | Path               | Auth | Finalidade                              |
+| ------ | ------------------ | ---- | --------------------------------------- |
+| `POST` | `/api/upload/chat` | Sim  | Anexar um arquivo a um chat             |
+| `POST` | `/api/upload`      | Sim  | Guardar uma imagem, sem chat e sem dono |
+
+As duas recebem `multipart/form-data` e recusam um arquivo acima de 20 MB com 422.
+
+`/api/upload/chat` exige os campos `chatId` e `file`, e responde `{ attachment }`
+(`UploadChatAttachmentResponseSchema` de `@mangostudio/shared/chat`). Envie o `id` do anexo em
+`attachmentIds` do próximo turno. Um arquivo vazio, um tipo não aceito ou uma extensão que não
+corresponde ao conteúdo responde 400; um chat de outra conta responde 404. Veja
+[Attachments](../features/attachments.md).
+
+`/api/upload` exige o campo `image`, e responde `{ "imageUrl": "/uploads/<nome>" }`.
 
 ## Arquivos Estáticos
 
@@ -340,7 +352,7 @@ o padrão, então um cliente que não envia nada, envia `*/*` ou
 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457):
 
 ```http
-DELETE /api/chats/does-not-exist
+GET /api/chats/does-not-exist
 Accept: application/problem+json, application/json;q=0.9
 ```
 
@@ -394,16 +406,16 @@ resposta de erro que participa, e publica o schema como
 
 ### Códigos De Erro Comuns
 
-| Código                         | HTTP Status | Significado                                                                                                                                                     |
-| ------------------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UNAUTHORIZED`                 | 401         | Sessão ausente ou inválida                                                                                                                                      |
-| `SIGN_UP_CLOSED`               | 403         | O hub já tem conta e a configuração não abre o cadastro                                                                                                         |
-| `OWNERSHIP`                    | 403         | Recurso não pertence ao usuário                                                                                                                                 |
-| `NOT_FOUND`                    | 404         | Recurso não existe                                                                                                                                              |
-| `VALIDATION`                   | 400/415/422 | Body de request ou semântica inválida                                                                                                                           |
-| `RATE_LIMITED`                 | 429         | Muitas requisições (ver `Retry-After`)                                                                                                                          |
-| `INTERNAL`                     | 500         | Erro inesperado do servidor                                                                                                                                     |
-| `PROVIDER_ERROR`               | 502 / 503   | Provedor de modelo falhou ou indisponível                                                                                                                       |
-| `PROVIDER_CREDENTIAL_REJECTED` | stream      | Um provedor respondeu 401 ou 403 à chave de um conector; corrija esse conector em Configurações (eventos de erro de stream e resultados de subagente com falha) |
-| `ENVIRONMENT_UNAVAILABLE`      | 503         | O runtime do ambiente de destino está inacessível (`details.reason`; `Retry-After` quando há nova tentativa agendada)                                           |
-| `GITHUB_WRITE_FAILED`          | 409 / 500   | Um pull request não foi aberto, marcado como pronto ou baixado por checkout (`details.operation`; `details.reason` quando a pessoa pode agir sobre a causa)     |
+| Código                         | HTTP Status           | Significado                                                                                                                                                     |
+| ------------------------------ | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UNAUTHORIZED`                 | 401                   | Sessão ausente ou inválida                                                                                                                                      |
+| `SIGN_UP_CLOSED`               | 403                   | O hub já tem conta e a configuração não abre o cadastro                                                                                                         |
+| `OWNERSHIP`                    | 403                   | Recurso não pertence ao usuário                                                                                                                                 |
+| `NOT_FOUND`                    | 404                   | Recurso não existe                                                                                                                                              |
+| `VALIDATION`                   | 400/415/422           | Body de request ou semântica inválida                                                                                                                           |
+| `RATE_LIMITED`                 | 429                   | Muitas requisições (ver `Retry-After`)                                                                                                                          |
+| `INTERNAL`                     | 500                   | Erro inesperado do servidor                                                                                                                                     |
+| `PROVIDER_ERROR`               | 400 / 500 / 502 / 503 | Provedor de modelo falhou ou indisponível                                                                                                                       |
+| `PROVIDER_CREDENTIAL_REJECTED` | stream                | Um provedor respondeu 401 ou 403 à chave de um conector; corrija esse conector em Configurações (eventos de erro de stream e resultados de subagente com falha) |
+| `ENVIRONMENT_UNAVAILABLE`      | 503                   | O runtime do ambiente de destino está inacessível (`details.reason`; `Retry-After` quando há nova tentativa agendada)                                           |
+| `GITHUB_WRITE_FAILED`          | 409 / 500             | Um pull request não foi aberto, marcado como pronto ou baixado por checkout (`details.operation`; `details.reason` quando a pessoa pode agir sobre a causa)     |
