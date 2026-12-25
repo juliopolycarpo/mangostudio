@@ -138,6 +138,24 @@ pub(crate) fn endpoint_url(raw: &str) -> Result<reqwest::Url, String> {
     }
 }
 
+/// The address for an error message, without its credentials, its query and its fragment: a query
+/// can hold the server's key.
+///
+/// # Example
+/// ```ignore
+/// let url = endpoint_url("https://ada:pw@mcp.test/sse?key=x")?;
+/// assert_eq!(shown_address(&url), "https://mcp.test/sse");
+/// ```
+pub(crate) fn shown_address(url: &reqwest::Url) -> String {
+    let mut shown = url.clone();
+    // Both refuse only a URL without a host, which has no credentials either.
+    let _ = shown.set_username("");
+    let _ = shown.set_password(None);
+    shown.set_query(None);
+    shown.set_fragment(None);
+    shown.into()
+}
+
 /// Converts the row's secret headers for the wire. A refusal names the header, never its value.
 ///
 /// # Example
