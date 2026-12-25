@@ -1024,6 +1024,61 @@ describe('GitHub cache adapter', () => {
     expect(http.calls).toHaveLength(100);
   });
 
+  test('a 502 on one listing page is retried without restarting the listing', async () => {
+    const http = new FakeGithubHttp();
+    const first = Array.from({ length: 100 }, (_, i) => changedEntry(OLD, { id: i + 1 }));
+    http.replies = [
+      { status: 200, body: { total_count: 101, actions_caches: first } },
+      { status: 502, text: 'Bad Gateway' },
+      { status: 200, body: { total_count: 101, actions_caches: [changedEntry(NEW, { id: 101 })] } },
+    ];
+    expect(await http.api().listCaches()).toHaveLength(101);
+    expect(http.calls.map(({ url }) => url.searchParams.get('page'))).toEqual(['1', '2', '2']);
+    expect(http.environment.waits).toEqual([5_000]);
+  });
+
+  test('a non-JSON listing page names the request, page and expected shape', async () => {
+    const http = new FakeGithubHttp();
+    http.replies = [{ status: 200, text: '<html>Service Unavailable</html>' }];
+    const failure = await http
+      .api()
+      .listCaches()
+      .catch((error: Error) => error);
+    expect((failure as Error).message).not.toContain('JSON Parse error');
+    expect((failure as Error).message).toContain('Invalid GET /caches?');
+    expect((failure as Error).message).toContain(
+      ' page 1; expected an object with a nonnegative integer total_count and a "actions_caches" array as JSON (HTTP 200) | received <html>Service Unavailable</html>'
+    );
+  });
+
+  test('requests and listing passes spend one 60 s wait budget', async () => {
+    const http = new FakeGithubHttp();
+    const limited = { status: 429, headers: { 'retry-after': '30' } };
+    http.replies = [
+      { status: 200, body: MAIN_RUN },
+      // The page request alone spends the whole budget: 30 s + 30 s.
+      limited,
+      limited,
+      { status: 200, body: { total_count: 2, actions_caches: [NEW] } },
+      // A second budget for the listing pass would make this complete read reachable.
+      { status: 200, body: { total_count: 2, actions_caches: [NEW, OLD] } },
+    ];
+    await expect(http.cleanup({ apply: true })).rejects.toThrow(
+      'Incomplete actions_caches listing 1/2; expected every entry; main cache listing gave up after 1 attempts (60 s wait budget spent)'
+    );
+    expect(http.environment.waits).toEqual([30_000, 30_000]);
+    expect(http.retry.waitedMs).toBe(60_000);
+    expect(http.replies).toHaveLength(1);
+  });
+
+  test('a DELETE that answers 404 after a rate-limited attempt was already gone', async () => {
+    const http = new FakeGithubHttp();
+    http.replies = [{ status: 429, headers: { 'retry-after': '1' } }, { status: 404 }];
+    // A rate limit rejects the request before it is processed, so the 404 is a real absence.
+    expect(await http.api().deleteCache(OLD.id)).toBe(false);
+    expect(http.calls).toHaveLength(2);
+  });
+
   test('retries a 502 on the trigger run read', async () => {
     const http = new FakeGithubHttp();
     http.replies = [

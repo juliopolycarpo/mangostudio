@@ -500,39 +500,32 @@ sat on the merge refs of closed pull requests.
   a 10-minute timeout. The step retries the state read, the count and the delete
   up to three attempts, 5 s then 10 s apart, the budget of
   `scripts/lib/github-retry.ts`, and each retry lists again.
-- **What `gh` does not do.** The script this replaced matched the ref again on
-  every listed entry, read every page against `total_count`, treated a 404 on
-  delete as already gone and reported progress when it stopped. `gh` stops at
-  the first failed delete (a 404 from a concurrent sweep included, which the
-  retry absorbs by listing again) and prints nothing in a non-TTY step. So the
-  step lists the ref with `gh cache list` first, writes the count to the job
-  summary and stops before deleting if any listed entry is on another ref. That
-  check is detection only: `gh cache delete --all` lists again and trusts the
-  same API `ref` filter. A close-time run that still fails after its retries
-  leaves the caches until GitHub's 7-day eviction or the next sweep.
+- **What `gh` does not do.** `gh` stops at the first failed delete (a 404 for a
+  cache that is already gone included, which the retry absorbs by listing again)
+  and prints nothing in a non-TTY step. So the step lists the ref with
+  `gh cache list` first, writes the count to the job summary and stops before
+  deleting if any listed entry is on another ref. That check is detection only:
+  `gh cache delete --all` lists again and trusts the same API `ref` filter.
 - **Flags.** `gh cache delete --all`, `--ref` and `--succeed-on-no-caches` exist
   in `gh` 2.105.0, the version the Ubuntu 24.04 and 26.04 runner images list. The
   step prints `gh --version` so the first run records it.
-- **Backlog sweep.** Run the workflow by hand (`workflow_dispatch`, `main` only).
-  It still runs `scripts/ci/pr-cache-cleanup.ts` from a checkout of `main`, and
-  covers a pull request into a branch that lacks the workflow and a close-time
-  run that failed. It lists every cache, asks the pulls API which pull requests are closed and
-  deletes only those merge-ref caches. Open pull requests and numbers GitHub
-  does not know keep theirs. Other jobs save and delete caches while it reads, so
-  a listing that moves between pages is read again, up to three attempts. It is a dry run unless the `delete` input is set.
-  The sweep is idempotent and resumable: a failed run reports how many caches it
-  deleted, and a re-run lists only what remains. The workflow token's limit is
-  1,000 requests per hour per repository, and the 1,022-cache backlog needs about
-  1,240, so expect several runs or run the script locally with a personal token.
 
-Run the script locally with `GITHUB_REPOSITORY` and `GITHUB_TOKEN` set:
-`bun ./scripts/ci/pr-cache-cleanup.ts --pr <N>` or `--all-closed`. Both preview
-by default and print counts and bytes per pull request; add `--delete` to delete.
-`scripts/tests/pr-cache-cleanup.unit.test.ts` pins the exact-ref selection, the
-number validation, the workflow's trigger, checkout and `env` rules, and runs the
-close-time step against a fake `gh` (reopened, failing and retried calls). The Rust
-build caches on `main` follow a different policy; see "Rust cache generations"
-in [testing.md](./testing.md).
+A close-time run that still fails after its retries, or a pull request into a
+branch that lacks the workflow, leaves the caches until GitHub's 7-day eviction.
+To delete them sooner, check that pull request `<N>` is closed and run:
+
+```bash
+gh cache delete --all --ref refs/pull/<N>/merge --succeed-on-no-caches
+```
+
+`gh cache list --ref refs/pull/<N>/merge` shows what that deletes. The token needs
+the `repo` scope.
+
+`scripts/tests/pr-cache-cleanup.unit.test.ts` pins the workflow's trigger,
+permissions and `env` rules, and runs the close-time step against a fake `gh`
+(invalid numbers, a reopened pull request, failing and retried calls, a listing
+with another ref). The Rust build caches on `main` follow a different policy; see
+"Rust cache generations" in [testing.md](./testing.md).
 
 ## Native Bun qualification
 

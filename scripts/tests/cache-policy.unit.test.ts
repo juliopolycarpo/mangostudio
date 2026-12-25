@@ -153,10 +153,9 @@ describe('CI cache policy', () => {
         if (typeof value === 'object' && value?.actions === 'write') holders.push(`${file}:${job}`);
       }
     }
-    // pr-cache-cleanup.yml holds the other two grants; its own policy test
-    // (pr-cache-cleanup.unit.test.ts) pins what those jobs may check out and run.
+    // pr-cache-cleanup.yml holds the other grant; its own policy test
+    // (pr-cache-cleanup.unit.test.ts) pins what that job may run.
     expect(holders.sort()).toEqual([
-      '.github/workflows/pr-cache-cleanup.yml:closed-backlog',
       '.github/workflows/pr-cache-cleanup.yml:closed-pull-request',
       '.github/workflows/rust-cache-cleanup.yml:cleanup',
     ]);
