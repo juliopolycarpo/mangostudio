@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
 import { SMOKE_HOME_ENV } from './support/smoke-home';
 
@@ -30,11 +30,30 @@ function writeSkills(label: string): string[] {
   });
 }
 
+/** A new account reads only the folders of agents that are installed, and CI has none. */
+async function readEveryAgentsSkills(page: Page): Promise<void> {
+  const settings = await page.request.get('/api/settings/app');
+  expect(settings.ok(), `expected settings: 2xx | received: ${settings.status()}`).toBe(true);
+  const { home, workspace } = (await settings.json()).profileSettings.default.libraryLocations;
+  const skillFolders = Object.fromEntries(
+    ['claude-skills', 'codex-skills', 'cursor-skills', 'agents-skills'].map((id) => [id, true])
+  );
+  const saved = await page.request.put('/api/settings/app', {
+    data: {
+      profileSettings: {
+        default: { libraryLocations: { home: { ...home, ...skillFolders }, workspace } },
+      },
+    },
+  });
+  expect(saved.ok(), `expected locations saved: 2xx | received: ${saved.status()}`).toBe(true);
+}
+
 for (const { label, width, height } of VIEWPORTS) {
   test(`Undo and what it did are in view after a long copy (${label})`, async ({ page }) => {
     // A cold scan of every location, like `library.spec.ts`.
     test.setTimeout(90_000);
     const slugs = writeSkills(label);
+    await readEveryAgentsSkills(page);
     await page.setViewportSize({ width, height });
     // The hub keeps a scan for a while, and one from before these skills has none of them.
     const scan = await page.request.post('/api/library/rescan?force=true');
