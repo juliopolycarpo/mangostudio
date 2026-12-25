@@ -182,6 +182,48 @@ it('captures configured data, hashes, WAL contents and a redacted intact databas
   if (process.platform !== 'win32') expect((await lstat(output)).mode & 0o777).toBe(0o600);
 });
 
+it('takes the slash commands and global instructions beside config.toml', async () => {
+  const { root, config, output } = await fixture();
+  await mkdir(join(root, 'commands', 'review'), { recursive: true });
+  await writeFile(join(root, 'commands', 'deploy.md'), 'Deploy it.');
+  await writeFile(join(root, 'commands', 'review', 'api.md'), 'Review the API.');
+  await writeFile(join(root, 'AGENTS.md'), 'Answer briefly.');
+  const manifest = await captureBackup(
+    config,
+    { output, checkpoints: false, includeSecrets: false },
+    'test'
+  );
+  const files = await new Bun.Archive(await readFile(output)).files();
+  expect(await files.get('commands/deploy.md')?.text()).toBe('Deploy it.');
+  expect(await files.get('commands/review/api.md')?.text()).toBe('Review the API.');
+  expect(await files.get('AGENTS.md')?.text()).toBe('Answer briefly.');
+  expect(manifest.roots).toContainEqual({
+    id: 'commands',
+    source: join(root, 'commands'),
+    present: true,
+  });
+});
+
+it.skipIf(process.platform === 'win32')(
+  'names linked commands and instructions it leaves out, and goes on',
+  async () => {
+    const { root, config, output } = await fixture();
+    await mkdir(join(root, 'dotfiles'));
+    await writeFile(join(root, 'dotfiles', 'CLAUDE.md'), 'elsewhere');
+    await symlink(join(root, 'dotfiles'), join(root, 'commands'));
+    await symlink(join(root, 'dotfiles', 'CLAUDE.md'), join(root, 'AGENTS.md'));
+    const manifest = await captureBackup(
+      config,
+      { output, checkpoints: false, includeSecrets: false },
+      'test'
+    );
+    expect(manifest.skipped).toEqual([
+      { path: 'commands', reason: 'symlink' },
+      { path: 'AGENTS.md', reason: 'symlink' },
+    ]);
+  }
+);
+
 it('includes only the explicitly named portable auth secret and can omit checkpoints', async () => {
   const { config, output } = await fixture();
   const manifest = await captureBackup(
