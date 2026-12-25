@@ -158,6 +158,31 @@ describe('useRunnerSelection workdir binding', () => {
     expect(result.current.isWorkdirPickerOpen).toBe(false);
   });
 
+  it('keeps a folder picked for a chat on another machine out of the recent list', async () => {
+    const remote = { ...CHAT, environmentId: 'ubuntu-box' };
+    const { result } = renderHook(() =>
+      useRunnerSelection({
+        currentChatId: remote.id,
+        currentChat: remote,
+        defaultWorkdir: '',
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
+        addRecentWorkdir,
+      })
+    );
+
+    await act(async () => {
+      await result.current.selectWorkdir('/srv/projects/mango');
+    });
+
+    expect(updateChatWorkdir).toHaveBeenCalledWith(remote.id, '/srv/projects/mango');
+    expect(addRecentWorkdir).not.toHaveBeenCalled();
+    expect(result.current.isWorkdirPickerOpen).toBe(false);
+  });
+
   /**
    * `handleNewChatWithRunner` creates a *local* chat and only then repoints it
    * to the runner's machine. The intermediate record is observable for the

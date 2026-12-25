@@ -212,14 +212,17 @@ export function useRunnerSelection({
 
   const openWorkdirPicker = useCallback(() => setWorkdirPickerOpen(true), []);
   const closeWorkdirPicker = useCallback(() => setWorkdirPickerOpen(false), []);
+  const currentEnvironmentId = currentChat?.environmentId;
   const selectWorkdir = useCallback(
     async (workdir: string) => {
       if (!currentChatId) return;
       await updateChat(currentChatId, { workdir });
-      addRecentWorkdir(workdir);
+      // The recent list has no machine attached, and Home reads every entry as a
+      // folder on Local.
+      if (currentEnvironmentId === LOCAL_ENVIRONMENT_ID) addRecentWorkdir(workdir);
       setWorkdirPickerOpen(false);
     },
-    [addRecentWorkdir, currentChatId, updateChat]
+    [addRecentWorkdir, currentChatId, currentEnvironmentId, updateChat]
   );
 
   // Every chat carries a runner from creation, so the workdir default fires
