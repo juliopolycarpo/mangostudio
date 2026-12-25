@@ -24,7 +24,7 @@
 import { ChevronDown } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import * as motion from 'motion/react-m';
-import { useId, useRef } from 'react';
+import { useId } from 'react';
 import { createPortal } from 'react-dom';
 
 import { ListboxOptions, type RichListboxOption } from '@/components/ui/ListboxOptions';
@@ -69,12 +69,12 @@ export function Select({
 }: SelectProps) {
   const listId = useId();
   const { popoverBelow } = useMotionPresets();
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const {
     open,
     activeIndex,
     setActiveIndex,
     containerRef,
+    triggerRef,
     panelRef,
     selected,
     toggle,

@@ -32,7 +32,7 @@
 import { ChevronDown } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import * as motion from 'motion/react-m';
-import { type ReactNode, useId, useRef } from 'react';
+import { type ReactNode, useId } from 'react';
 
 import { ComposerPopover } from '@/components/ui/ComposerPopover';
 import { ListboxOptions, type RichListboxOption } from '@/components/ui/ListboxOptions';
@@ -93,12 +93,12 @@ export function ChipSelect({
   dataState,
 }: ChipSelectProps) {
   const listId = useId();
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const {
     open,
     activeIndex,
     setActiveIndex,
     containerRef,
+    triggerRef,
     selected,
     toggle,
     commit,
