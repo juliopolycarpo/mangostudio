@@ -21,17 +21,77 @@ import type OpenAI from 'openai';
 
 import type { ChatTurnContext } from '../types';
 
-/** An AI turn's text, calls and results; the other part types are not replayed. */
-function splitTurnParts(parts: readonly MessagePart[]) {
-  const partsOf = <T extends MessagePart['type']>(type: T) =>
-    parts.filter((part): part is Extract<MessagePart, { type: T }> => part.type === type);
-  return {
-    text: partsOf('text')
-      .map((part) => part.text)
-      .join(''),
-    toolCallParts: partsOf('tool_call'),
-    toolResultParts: partsOf('tool_result'),
+type TextPart = Extract<MessagePart, { type: 'text' }>;
+type ToolCallPart = Extract<MessagePart, { type: 'tool_call' }>;
+type ToolResultPart = Extract<MessagePart, { type: 'tool_result' }>;
+
+/**
+ * The parts of an AI turn that a model gets back, in the order they happened, with
+ * text that was streamed in pieces joined. An allowlist: every other kind, a
+ * display-only `external_notice` among them, is left out.
+ */
+function replayedParts(
+  parts: readonly MessagePart[]
+): Array<TextPart | ToolCallPart | ToolResultPart> {
+  const replayed: Array<TextPart | ToolCallPart | ToolResultPart> = [];
+  for (const part of parts) {
+    if (part.type === 'tool_call' || part.type === 'tool_result') {
+      replayed.push(part);
+    } else if (part.type === 'text' && part.text) {
+      const last = replayed.at(-1);
+      if (last?.type === 'text') {
+        replayed[replayed.length - 1] = { ...last, text: last.text + part.text };
+      } else {
+        replayed.push(part);
+      }
+    }
+  }
+  return replayed;
+}
+
+/** One model response of an AI turn: what it said, then the calls it made together. */
+interface ReplayedStep {
+  readonly texts: string[];
+  readonly calls: Array<{ readonly call: ToolCallPart; readonly result: ToolResultPart }>;
+}
+
+/**
+ * Splits an AI turn into its steps, for the APIs that want each message with calls
+ * answered right after it. Text after a call, and a call after a result, start the
+ * next step. A call without a result is left out, because these APIs refuse it.
+ */
+function answeredSteps(parts: readonly MessagePart[]): ReplayedStep[] {
+  const replayed = replayedParts(parts);
+  const resultsByCallId = new Map(
+    replayed.flatMap((part) =>
+      part.type === 'tool_result' ? [[part.toolCallId, part] as const] : []
+    )
+  );
+  const steps: ReplayedStep[] = [];
+  let step: ReplayedStep = { texts: [], calls: [] };
+  let callsAnswered = false;
+  const startNextStep = () => {
+    if (step.texts.length > 0 || step.calls.length > 0) steps.push(step);
+    step = { texts: [], calls: [] };
+    callsAnswered = false;
   };
+
+  for (const part of replayed) {
+    if (part.type === 'text') {
+      if (!part.text.trim()) continue;
+      if (step.calls.length > 0) startNextStep();
+      step.texts.push(part.text);
+    } else if (part.type === 'tool_call') {
+      const result = resultsByCallId.get(part.toolCallId);
+      if (!result) continue;
+      if (callsAnswered) startNextStep();
+      step.calls.push({ call: part, result });
+    } else {
+      callsAnswered = true;
+    }
+  }
+  startNextStep();
+  return steps;
 }
 
 // ---------------------------------------------------------------------------
@@ -39,7 +99,7 @@ function splitTurnParts(parts: readonly MessagePart[]) {
 // ---------------------------------------------------------------------------
 
 /**
- * Builds OpenAI Responses API input items from rich history.
+ * Builds OpenAI Responses API input items from rich history, in the order the turn happened.
  *
  * Structured parts are reconstructed into:
  * - { role: 'user', content: text }
@@ -70,27 +130,23 @@ export function buildOpenAIResponsesReplay(
       continue;
     }
 
-    // AI turn: reconstruct from parts
-    const { text, toolCallParts, toolResultParts } = splitTurnParts(turn.parts);
-    if (text) {
-      items.push({ role: 'assistant', content: text });
-    }
-
-    for (const part of toolCallParts) {
-      items.push({
-        type: 'function_call',
-        call_id: part.toolCallId,
-        name: part.name,
-        arguments: JSON.stringify(part.args),
-      });
-    }
-
-    for (const part of toolResultParts) {
-      items.push({
-        type: 'function_call_output',
-        call_id: part.toolCallId,
-        output: part.content,
-      });
+    for (const part of replayedParts(turn.parts)) {
+      if (part.type === 'text') {
+        items.push({ role: 'assistant', content: part.text });
+      } else if (part.type === 'tool_call') {
+        items.push({
+          type: 'function_call',
+          call_id: part.toolCallId,
+          name: part.name,
+          arguments: JSON.stringify(part.args),
+        });
+      } else {
+        items.push({
+          type: 'function_call_output',
+          call_id: part.toolCallId,
+          output: part.content,
+        });
+      }
     }
   }
 
@@ -119,7 +175,7 @@ function geminiTextStep(
 }
 
 /**
- * Builds a Gemini Interactions step list from rich history.
+ * Builds a Gemini Interactions step list from rich history, in the order the turn happened.
  *
  * `@google/genai` 2.x dropped the `{ role, content }` turn from the
  * Interactions input union; the input is now a flat list of steps.
@@ -151,30 +207,27 @@ export function buildGeminiInteractionsReplay(
       continue;
     }
 
-    // AI turn: reconstruct from parts
-    const { text, toolCallParts, toolResultParts } = splitTurnParts(turn.parts);
-    if (text) {
-      steps.push(geminiTextStep('model_output', text));
-    }
-
-    for (const toolCall of toolCallParts) {
-      steps.push({
-        type: 'function_call',
-        id: toolCall.toolCallId,
-        name: toolCall.name,
-        arguments: toolCall.args,
-      });
-    }
-
-    const toolNameByCallId = new Map(toolCallParts.map((call) => [call.toolCallId, call.name]));
-    for (const toolResult of toolResultParts) {
-      steps.push({
-        type: 'function_result',
-        call_id: toolResult.toolCallId,
-        name: toolNameByCallId.get(toolResult.toolCallId) ?? '',
-        result: toolResult.content,
-        is_error: toolResult.isError ?? false,
-      });
+    const toolNameByCallId = new Map<string, string>();
+    for (const part of replayedParts(turn.parts)) {
+      if (part.type === 'text') {
+        steps.push(geminiTextStep('model_output', part.text));
+      } else if (part.type === 'tool_call') {
+        toolNameByCallId.set(part.toolCallId, part.name);
+        steps.push({
+          type: 'function_call',
+          id: part.toolCallId,
+          name: part.name,
+          arguments: part.args,
+        });
+      } else {
+        steps.push({
+          type: 'function_result',
+          call_id: part.toolCallId,
+          name: toolNameByCallId.get(part.toolCallId) ?? '',
+          result: part.content,
+          is_error: part.isError ?? false,
+        });
+      }
     }
   }
 
@@ -186,7 +239,7 @@ export function buildGeminiInteractionsReplay(
 // ---------------------------------------------------------------------------
 
 /**
- * Builds OpenAI Chat Completions message array from rich history.
+ * Builds OpenAI Chat Completions message array from rich history, in the order the turn happened.
  *
  * Structured parts are reconstructed into:
  * - { role: 'user', content }
@@ -215,30 +268,26 @@ export function buildChatCompletionsReplay(
       continue;
     }
 
-    // AI turn: reconstruct structured assistant message
-    const { text, toolCallParts, toolResultParts } = splitTurnParts(turn.parts);
-    const textContent = text || null;
-
-    if (toolCallParts.length > 0) {
+    const steps = answeredSteps(turn.parts);
+    if (steps.length === 0) messages.push({ role: 'assistant', content: turn.text });
+    for (const { texts, calls } of steps) {
+      const content = texts.join('') || null;
+      if (calls.length === 0) {
+        messages.push({ role: 'assistant', content });
+        continue;
+      }
       messages.push({
         role: 'assistant',
-        content: textContent,
-        tool_calls: toolCallParts.map((tc) => ({
-          id: tc.toolCallId,
+        content,
+        tool_calls: calls.map(({ call }) => ({
+          id: call.toolCallId,
           type: 'function' as const,
-          function: { name: tc.name, arguments: JSON.stringify(tc.args) },
+          function: { name: call.name, arguments: JSON.stringify(call.args) },
         })),
       });
-
-      for (const tr of toolResultParts) {
-        messages.push({
-          role: 'tool',
-          tool_call_id: tr.toolCallId,
-          content: tr.content,
-        });
+      for (const { result } of calls) {
+        messages.push({ role: 'tool', tool_call_id: result.toolCallId, content: result.content });
       }
-    } else {
-      messages.push({ role: 'assistant', content: textContent ?? turn.text });
     }
   }
 
@@ -288,46 +337,27 @@ export function buildAnthropicReplay(
     const turnStart = messages.length;
 
     if (turn.role === 'ai' && turn.parts) {
-      const resultsByCallId = new Map(
-        turn.parts.flatMap((part) =>
-          part.type === 'tool_result' ? [[part.toolCallId, part] as const] : []
-        )
-      );
-      let assistantBlocks: Array<Anthropic.TextBlockParam | Anthropic.ToolUseBlockParam> = [];
-      let resultBlocks: Anthropic.ToolResultBlockParam[] = [];
-      let callsAnswered = false;
-      const flush = () => {
-        if (assistantBlocks.length > 0) {
-          messages.push({ role: 'assistant', content: assistantBlocks });
-        }
-        if (resultBlocks.length > 0) messages.push({ role: 'user', content: resultBlocks });
-        assistantBlocks = [];
-        resultBlocks = [];
-        callsAnswered = false;
-      };
-
-      for (const part of turn.parts) {
-        if (part.type === 'text' && part.text.trim()) {
-          if (resultBlocks.length > 0) flush();
-          assistantBlocks.push({ type: 'text', text: part.text });
-        } else if (part.type === 'tool_call' && options.includeToolCalls) {
-          const result = resultsByCallId.get(part.toolCallId);
-          if (!result) continue;
-          // Calls made together stay in one message; a call after a result is a new step.
-          if (callsAnswered) flush();
-          const id = claimToolUseId(part.toolCallId);
-          assistantBlocks.push({ type: 'tool_use', id, name: part.name, input: part.args });
-          resultBlocks.push({
+      const parts = options.includeToolCalls
+        ? turn.parts
+        : turn.parts.filter((part) => part.type === 'text');
+      for (const { texts, calls } of answeredSteps(parts)) {
+        const content: Array<Anthropic.TextBlockParam | Anthropic.ToolUseBlockParam> = texts.map(
+          (text) => ({ type: 'text', text })
+        );
+        const results: Anthropic.ToolResultBlockParam[] = [];
+        for (const { call, result } of calls) {
+          const id = claimToolUseId(call.toolCallId);
+          content.push({ type: 'tool_use', id, name: call.name, input: call.args });
+          results.push({
             type: 'tool_result',
             tool_use_id: id,
             content: result.content,
             is_error: result.isError ?? false,
           });
-        } else if (part.type === 'tool_result') {
-          callsAnswered = true;
         }
+        messages.push({ role: 'assistant', content });
+        if (results.length > 0) messages.push({ role: 'user', content: results });
       }
-      flush();
     }
 
     if (messages.length === turnStart && turn.text.trim()) {
