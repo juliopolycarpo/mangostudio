@@ -18,6 +18,7 @@ const LONG_BRANCH = 'feature/sidebar-metadata-must-not-hide-the-chat-title';
 
 interface SidebarRow {
   readonly chatId: string;
+  readonly title: string;
   readonly row: ReturnType<Page['locator']>;
 }
 
@@ -27,8 +28,10 @@ interface SidebarRow {
  * dirty tree and upstream drift, which is the widest badge the row can carry.
  * The runner badge needs no setup: every chat has one.
  */
-async function openRowWithWideMetadata(page: Page): Promise<SidebarRow> {
-  const chatId = await createBoundChat(page, CHAT_TITLE);
+async function openRowWithWideMetadata(page: Page, attempt: number): Promise<SidebarRow> {
+  // A failed attempt can leave its chat behind, and the title has to name one row.
+  const title = attempt === 0 ? CHAT_TITLE : `${CHAT_TITLE} ${attempt}`;
+  const chatId = await createBoundChat(page, title);
 
   await page.route('**/api/git/state/batch', async (route) => {
     await route.fulfill({
@@ -51,16 +54,16 @@ async function openRowWithWideMetadata(page: Page): Promise<SidebarRow> {
     .getByRole('navigation', { name: 'Chats' })
     .getByRole('listitem')
     .filter({
-      has: page.getByTitle(CHAT_TITLE, { exact: true }),
+      has: page.getByTitle(title, { exact: true }),
     });
   await expect(row.getByTestId('git-summary-badge')).toBeVisible({ timeout: 15_000 });
   // The hover state swaps the badge for the row actions; keep the pointer off the row.
   await page.mouse.move(900, 600);
-  return { chatId, row };
+  return { chatId, title, row };
 }
 
-async function titleWidth({ row }: SidebarRow): Promise<number> {
-  const box = await row.getByTitle(CHAT_TITLE, { exact: true }).boundingBox();
+async function titleWidth({ row, title }: SidebarRow): Promise<number> {
+  const box = await row.getByTitle(title, { exact: true }).boundingBox();
   return box?.width ?? 0;
 }
 
@@ -79,8 +82,8 @@ async function expectTitleVisible(sidebar: SidebarRow, width: number): Promise<v
 test('chat title stays visible beside a long Git branch and the runner badge', async ({
   page,
 }, testInfo) => {
-  const { chatId, row } = await openRowWithWideMetadata(page);
-  const sidebar = { chatId, row };
+  const sidebar = await openRowWithWideMetadata(page, testInfo.retry);
+  const { chatId, row } = sidebar;
   const handle = page.getByRole('separator', { name: 'Resize chat sidebar' });
 
   /** Home is the 240 px minimum and one arrow step is 16 px: 256 px, the default. */

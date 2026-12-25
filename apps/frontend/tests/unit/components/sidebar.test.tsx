@@ -58,6 +58,9 @@ function renderSidebar(overrides: Partial<React.ComponentProps<typeof Sidebar>> 
     onSelectChat: jest.fn(),
     onUpdateChatTitle: jest.fn(),
     onDeleteChat: jest.fn(),
+    width: 256,
+    onResize: jest.fn(),
+    onResizeEnd: jest.fn(),
     onNewChat: jest.fn(),
     ...overrides,
   };
@@ -674,18 +677,13 @@ describe('sidebar shell', () => {
     expect(within(tile).getByText(/environments/i)).toHaveClass('max-w-full', 'truncate');
   });
 
-  it('resizes from the keyboard and persists the clamped width', () => {
-    const onWidthChange = jest.fn();
-    const { container } = renderSidebar({ width: 256, onWidthChange });
+  it('draws the width it is given and offers it on the resize handle', () => {
+    const { container } = renderSidebar({ width: 272 });
     const handle = screen.getByRole('separator', { name: /resize chat sidebar/i });
-    expect(handle).toHaveAttribute('aria-valuenow', '256');
+    expect(handle).toHaveAttribute('aria-valuenow', '272');
     // `h-auto` overrides the preflight `hr { height: 0 }`; without it the handle is unhittable.
     expect(handle).toHaveClass('h-auto');
     expect(handle.nextElementSibling).toHaveClass('bg-stroke');
-
-    fireEvent.keyDown(handle, { key: 'ArrowRight' });
-    fireEvent.keyUp(handle, { key: 'ArrowRight' });
-    expect(onWidthChange).toHaveBeenCalledWith(272);
     expect(container.querySelector('aside')?.style.getPropertyValue('--chat-sidebar-width')).toBe(
       '272px'
     );
@@ -694,20 +692,13 @@ describe('sidebar shell', () => {
   // The rail handle sits on the opposite edge, so a shared component that mixed
   // the two directions up would still pass the rail's drag test.
   it('grows the sidebar when its right-edge handle is dragged right', () => {
-    const onWidthPreview = jest.fn();
-    const { container } = renderSidebar({
-      width: 256,
-      onWidthPreview,
-      onWidthChange: jest.fn(),
-    });
+    const onResize = jest.fn();
+    renderSidebar({ width: 256, onResize });
     const handle = screen.getByRole('separator', { name: /resize chat sidebar/i });
 
     fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 256 });
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 296 });
 
-    expect(onWidthPreview).toHaveBeenLastCalledWith(296);
-    expect(container.querySelector('aside')?.style.getPropertyValue('--chat-sidebar-width')).toBe(
-      '296px'
-    );
+    expect(onResize).toHaveBeenLastCalledWith(296);
   });
 });

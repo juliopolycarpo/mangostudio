@@ -82,6 +82,9 @@ function ChatSurface() {
         onOpenCommandPalette={jest.fn()}
       />
       <Sidebar
+        width={256}
+        onResize={() => {}}
+        onResizeEnd={() => {}}
         currentPage="chat"
         onNavigate={jest.fn()}
         chats={[CHAT]}
