@@ -32,7 +32,7 @@ import {
   type GhRuntimeSelection,
   type GithubCli,
 } from '../infrastructure/gh-cli';
-import { readCurrentBranch, readPullRequestTemplate } from '../infrastructure/pull-request-inputs';
+import { readPullRequestTemplate } from '../infrastructure/pull-request-inputs';
 import { type GithubCache, githubCache } from './github-cache';
 import { publishGithubWriteInvalidation } from './github-realtime-service';
 import { createGithubRepoResolver, type ResolveGithubRepo } from './github-repo-resolver';
@@ -80,8 +80,6 @@ export interface GithubWriteServiceOptions {
   readonly client?: GithubCli;
   readonly resolveRepo?: ResolveGithubRepo;
   readonly cache?: GithubCache;
-  /** Injected so a test can open a pull request without a git checkout. */
-  readonly currentBranch?: (request: GithubWriteRequest) => Promise<string>;
   /** Injected so a test can supply a template without a filesystem. */
   readonly pullRequestTemplate?: (request: GithubWriteRequest) => Promise<string>;
   readonly publish?: typeof publishGithubWriteInvalidation;
@@ -106,7 +104,6 @@ export function createGithubWriteService(
   const client = options.client ?? ghCli;
   const resolveRepo = options.resolveRepo ?? createGithubRepoResolver(client);
   const cache = options.cache ?? githubCache;
-  const currentBranch = options.currentBranch ?? readCurrentBranch;
   const pullRequestTemplate = options.pullRequestTemplate ?? readPullRequestTemplate;
   const publish = options.publish ?? publishGithubWriteInvalidation;
   const requireRepoRoot = options.requireRepoRoot ?? requireRepoRootDefault;
@@ -196,23 +193,15 @@ export function createGithubWriteService(
       const resolution = await resolveRepo(request.workdir, request.selection, request.signal);
       if (resolution.state !== 'ok') return resolution;
 
-      // Two independent round trips to a runtime that may be a container or
-      // another machine — a branch read and a template read — so they go
-      // out together rather than one after the other.
-      //
       // Empty is a legitimate body and still passed as `--body=`: omitting the
       // flag is what sends gh to the interactive editor, which cannot open
       // under `GH_PROMPT_DISABLED=1`.
-      const [head, prBody] = await Promise.all([
-        currentBranch(request),
-        body.body ?? pullRequestTemplate(request),
-      ]);
+      const prBody = body.body ?? (await pullRequestTemplate(request));
       const created = await client.run(
         'pr.create',
         {
           title: body.title,
           body: prBody,
-          head,
           draft: body.draft ?? false,
           ...(body.base ? { base: body.base } : {}),
         },

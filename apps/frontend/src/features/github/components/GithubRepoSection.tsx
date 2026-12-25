@@ -256,8 +256,8 @@ function PrsPane({
     // The list is waited on for the same reason, and an errored list has not
     // answered either: the request stays latched until a refresh brings data.
     if (branchLoading || writeAccess === 'pending' || writeAccess === 'unanswered') return;
-    // A detached checkout has no branch for `readCurrentBranch()` to name, and
-    // `gh pr create` needs one — opening the form here would only trade the
+    // A detached checkout has no branch, and `gh pr create` needs one —
+    // opening the form here would only trade the
     // button's own gate below for a submit that fails with a generic error.
     if (branchName && writeAccess === 'allowed') setCreating(true);
     onCreateFormOpened();
@@ -400,8 +400,7 @@ function CreatePrControl({
       </Button>
     );
   }
-  // A detached HEAD (or a checkout `readCurrentBranch()` otherwise cannot name)
-  // has no branch for `gh pr create` to push, and the command fails with a
+  // A detached HEAD has no branch for `gh pr create` to push, and the command fails with a
   // generic server error rather than explaining why — so this state is caught
   // here instead.
   return <p className="text-xs text-fg-muted">{t.github.createPr.noBranch}</p>;

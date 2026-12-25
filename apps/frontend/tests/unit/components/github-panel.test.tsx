@@ -762,8 +762,7 @@ describe('GithubPanel', () => {
   });
 
   /**
-   * A detached checkout has no branch for `readCurrentBranch()` to name, and
-   * `gh pr create` needs one to push. Offering the button anyway means a form
+   * A detached checkout has no branch, and `gh pr create` needs one. Offering the button anyway means a form
    * fully filled out fails with a generic server error instead of never
    * appearing in the first place.
    */
@@ -792,8 +791,8 @@ describe('GithubPanel', () => {
   });
 
   /**
-   * `gh pr create --head` skips pushing outright, so a branch that already has
-   * an upstream but sits ahead of it still needs the combined push-then-create
+   * `gh pr create` refuses a branch that is not fully pushed, so one that has an
+   * upstream but sits ahead of it still needs the combined push-then-create
    * path — not just a branch with no upstream at all.
    */
   it('offers to push first when the branch has an upstream but is ahead of it', async () => {

@@ -94,11 +94,8 @@ export function GithubPanel({ chatId, workdir }: GithubPanelProps) {
             workdir={workdir}
             // No upstream, or an upstream that is behind local commits, is what
             // makes the combined push-then-create action mandatory rather than a
-            // convenience: `gh pr create --head` skips pushing entirely, so a
-            // branch ahead of its already-published upstream would otherwise open
-            // a pull request missing the commits the user meant to submit, and a
-            // branch with none at all makes `gh` prompt for where to push —
-            // prompts are disabled, so that prompt is a hang.
+            // convenience: `gh pr create` refuses a branch whose commits are not
+            // all on the remote, because it cannot ask where to push them.
             needsPush={Boolean(branch?.name) && (!branch?.upstream || (branch?.ahead ?? 0) > 0)}
             branchName={branch?.name ?? null}
             branchLoading={gitState.isLoading}

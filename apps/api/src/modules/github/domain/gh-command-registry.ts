@@ -130,7 +130,6 @@ const ReviewThreadsParamsSchema = Type.Object({
 const CreatePrParamsSchema = Type.Object({
   title: Type.String({ minLength: 1 }),
   body: Type.String(),
-  head: Type.String({ minLength: 1 }),
   draft: Type.Boolean(),
   base: Type.Optional(Type.String({ minLength: 1 })),
 });
@@ -314,11 +313,12 @@ const GH_COMMANDS = {
     id: 'pr.create',
     params: CreatePrParamsSchema,
     mutation: true,
-    // `--head` is always passed. gh's own documentation for it: when the current
-    // branch is not fully pushed, gh prompts for where to push — and the runner
-    // sets `GH_PROMPT_DISABLED=1`, so that prompt is a failure rather than a
-    // question. Naming the head branch skips the forking/pushing path entirely;
-    // pushing first is the caller's job.
+    // No `--head`: gh works out the branch from where it was pushed, and that is
+    // the only right answer in a fork (`me:feat`) or for a branch pushed under
+    // another name. gh takes a name given here to be in the repository the pull
+    // request goes to. Pushing first is the caller's job; for an unpushed branch
+    // gh would ask where to push, and with `GH_PROMPT_DISABLED=1` it exits with
+    // an error instead.
     argv: (params: Static<typeof CreatePrParamsSchema>) => [
       'pr',
       'create',
@@ -326,7 +326,6 @@ const GH_COMMANDS = {
       // Emitted even when empty. Omitting `--body` is what sends gh to the
       // interactive editor, which is the same prompt-disabled dead end.
       flagValue('body', params.body),
-      flagValue('head', params.head),
       ...(params.base ? [flagValue('base', params.base)] : []),
       ...(params.draft ? ['--draft'] : []),
     ],

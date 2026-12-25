@@ -1,8 +1,8 @@
 /**
- * The two things `gh pr create` needs that neither the caller nor `gh` supplies.
+ * The pull request body `gh pr create` needs when the caller supplies none.
  *
- * Both ask `git` on the machine the chat is pinned to, which is why they are
- * here rather than in the application layer.
+ * It asks `git` on the machine the chat is pinned to, which is why it is here
+ * rather than in the application layer.
  */
 
 import { runGit } from '../../git/infrastructure/git-cli';
@@ -21,31 +21,6 @@ export interface PullRequestInputSource {
   readonly workdir: string;
   readonly selection: GhRuntimeSelection;
   readonly signal?: AbortSignal;
-}
-
-/**
- * The branch `--head` must name.
- *
- * `gh pr create` documents that when the current branch is not fully pushed it
- * prompts for where to push — and the runner sets `GH_PROMPT_DISABLED=1`, so
- * that prompt is a hang or a failure rather than a question. Naming the head
- * branch explicitly is what skips the whole forking-and-pushing path; pushing
- * first belongs to the caller.
- *
- * @example
- * const head = await readCurrentBranch({ workdir, selection });
- */
-export async function readCurrentBranch(source: PullRequestInputSource): Promise<string> {
-  const result = await runGit(['branch', '--show-current'], {
-    cwd: source.workdir,
-    ...source.selection,
-    ...(source.signal ? { signal: source.signal } : {}),
-  });
-  const branch = result.stdout.trim();
-  if (branch.length === 0) {
-    throw new TypeError('The working tree has no current branch to open a pull request from.');
-  }
-  return branch;
 }
 
 /**

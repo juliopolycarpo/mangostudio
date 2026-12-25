@@ -55,8 +55,8 @@ export function checkoutPullRequest(body: GithubPrActionBody): Promise<GithubPrA
  * Publishes the current branch, setting upstream when it has none.
  *
  * Lives here rather than in the Git feature because its only caller is the
- * panel's combined push-then-create action: `gh pr create` on an unpushed
- * branch prompts for where to push, prompts are disabled on the runtime, and so
+ * panel's combined push-then-create action: `gh pr create` cannot ask where to
+ * push an unpushed branch, because prompts are disabled on the runtime, and so
  * creating a pull request fails on exactly the branch you most want it on.
  * `POST /git/push` already picks `--set-upstream` when there is no upstream.
  *

@@ -6,10 +6,7 @@ import { join } from 'node:path';
 import type { RuntimeCapabilityManifest } from '@mangostudio/shared/runtime-contract';
 
 import { splitNameWithOwner } from '../../../../src/modules/github/application/github-repo-resolver';
-import {
-  readCurrentBranch,
-  readPullRequestTemplate,
-} from '../../../../src/modules/github/infrastructure/pull-request-inputs';
+import { readPullRequestTemplate } from '../../../../src/modules/github/infrastructure/pull-request-inputs';
 import type { RuntimeClient } from '../../../../src/services/runtime-client/runtime-client';
 import {
   RuntimeConnectionManager,
@@ -45,9 +42,7 @@ type AnswerGit = (args: string[], cwd: string) => Promise<string>;
 
 /** A runtime whose `git` answers from this test rather than a machine. */
 class FakePullRequestRuntime {
-  readonly gitArgs: string[][] = [];
-
-  constructor(private readonly answerGit: AnswerGit = () => Promise.resolve('feat/panel\n')) {}
+  constructor(private readonly answerGit: AnswerGit) {}
 
   install(): void {
     setRuntimeConnectionManagerForTests(
@@ -73,7 +68,6 @@ class FakePullRequestRuntime {
       manifest: POSIX_MANIFEST,
       git: {
         exec: async ({ args, cwd }: { args: string[]; cwd: string }) => {
-          this.gitArgs.push(args);
           return { stdout: await this.answerGit(args, cwd), stderr: '', exitCode: 0 };
         },
       },
@@ -83,28 +77,6 @@ class FakePullRequestRuntime {
 
 afterEach(() => {
   setRuntimeConnectionManagerForTests(undefined);
-});
-
-describe('current branch', () => {
-  it('reads the branch gh must be told to use as --head', async () => {
-    // gh prompts for where to push when the current branch is not fully
-    // pushed, and the runner disables prompts — so `--head` is not optional.
-    const runtime = new FakePullRequestRuntime();
-    runtime.install();
-
-    await expect(readCurrentBranch(SOURCE)).resolves.toBe('feat/panel');
-    expect(runtime.gitArgs).toEqual([
-      ['-c', 'log.showSignature=false', 'branch', '--show-current'],
-    ]);
-  });
-
-  it('refuses a detached HEAD, which has no branch to open a pull request from', async () => {
-    // `git branch --show-current` prints nothing on a detached HEAD, and an
-    // empty `--head=` would be a flag with no value rather than an error.
-    new FakePullRequestRuntime(() => Promise.resolve('\n')).install();
-
-    await expect(readCurrentBranch(SOURCE)).rejects.toBeInstanceOf(TypeError);
-  });
 });
 
 describe('pull request template', () => {
