@@ -14,6 +14,7 @@ use mango_protocol::error::{RemoteError, codes};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
+use super::access::Access;
 use super::capability::{self, VerifiedParent};
 use super::policy::CompiledPolicy;
 use super::service::{BYTE_VIEW_MAX_BYTES, READ_MAX_BYTES};
@@ -23,37 +24,7 @@ use crate::file_identity::{ObjectIdentity, object_identity};
 pub(super) struct Observed {
     pub bytes: Vec<u8>,
     pub mtime_ms: f64,
-    /// See [`mode_of`].
-    pub mode: Option<u32>,
-}
-
-/// The permission bits a checkpoint records and an undo restores, set-ID and
-/// sticky included. `None` on Windows, which has none.
-pub(super) fn mode_of(metadata: &Metadata) -> Option<u32> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        Some(metadata.permissions().mode() & 0o7777)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = metadata;
-        None
-    }
-}
-
-/// The permissions for a recorded [`mode_of`], or `None` where there is nothing to apply.
-fn permissions_of(mode: Option<u32>) -> Option<fs::Permissions> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        mode.map(|mode| fs::Permissions::from_mode(mode & 0o7777))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = mode;
-        None
-    }
+    pub access: Access,
 }
 
 /// Metadata needed by filesystem operations after a regular-file check.
@@ -356,7 +327,7 @@ pub(super) fn read(
     let after = file.metadata().map_err(io_error)?;
     let stable = before.len() == after.len() && mtime(&before) == mtime(&after);
     Ok(Observed {
-        mode: mode_of(&after),
+        access: Access::of(&file).map_err(io_error)?,
         bytes,
         mtime_ms: if stable { mtime(&after) } else { f64::NAN },
     })
@@ -751,9 +722,9 @@ pub(super) enum CurrentContent<'a> {
 /// the path stopped holding `current`; [`is_destination_conflict`] recognizes
 /// that refusal.
 ///
-/// The file gets the recorded `mode`, and never holds the content under a wider
-/// one. Without a record a replaced file keeps its own permissions, and a new
-/// one gets what the umask allows.
+/// The file gets the recorded `access`, and never holds the content under a wider
+/// one. Without a record a replaced file keeps its own, and a new one gets what
+/// the umask allows.
 ///
 /// A stream is copied in fixed memory and checked against the digest its
 /// caller verified, so a source that changed after verification is never
@@ -765,13 +736,13 @@ pub(super) enum CurrentContent<'a> {
 /// ```ignore
 /// let mut staged = File::open(staged_path)?;
 /// let content = Payload::Stream { source: &mut staged, sha256: &verified_sha256 };
-/// restore(&policy, path, content, Some(0o600), CurrentContent::Absent)?;
+/// restore(&policy, path, content, Some(access), CurrentContent::Absent)?;
 /// ```
 pub(super) fn restore(
     policy: &CompiledPolicy,
     path: &Path,
     content: Payload<'_>,
-    mode: Option<u32>,
+    access: Option<Access>,
     current: CurrentContent<'_>,
 ) -> Result<f64, RemoteError> {
     with_write_parent(policy, path, |dir, leaf| {
@@ -785,7 +756,9 @@ pub(super) fn restore(
         };
         let replacement = Replacement {
             bytes: content,
-            mode: permissions_of(mode).or(found),
+            access: access
+                .map(|access| access.or_ownership_of(found.as_ref()))
+                .or(found),
             destination,
             reread: Reread::for_policy(policy),
         };
@@ -812,21 +785,20 @@ pub(super) fn delete_current(
 }
 
 /// [`delete_current`] for a caller that needs the file to be there: one that is
-/// gone is refused with `notFound: true`. Returns the permissions the file had,
-/// for [`recreate`].
+/// gone is refused with `notFound: true`. Returns the access the file had, for
+/// [`recreate`].
 pub(super) fn delete_holding(
     policy: &CompiledPolicy,
     path: &Path,
     sha256: &str,
-) -> Result<fs::Permissions, RemoteError> {
+) -> Result<Access, RemoteError> {
     with_parent(policy, path, MissingParent::Refuse, |dir, leaf| {
-        let permissions = dir
+        let access = dir
             .open_with(leaf, &read_nofollow_options())
-            .and_then(|file| file.into_std().metadata())
-            .map_err(delete_error)?
-            .permissions();
+            .and_then(|file| Access::of(&file.into_std()))
+            .map_err(delete_error)?;
         remove_holding(dir, leaf, path, sha256, &NATIVE_NO_REPLACE, |_| {})?;
-        Ok(permissions)
+        Ok(access)
     })
 }
 
@@ -1069,7 +1041,7 @@ pub(super) fn write_atomic_if_unchanged(
         {
             return Err(destination_changed_error(path));
         }
-        let mode = inspect_destination_in(dir, leaf, path, || {})?;
+        let access = inspect_destination_in(dir, leaf, path, || {})?;
         let temp = temporary_name()?;
         write_replacement_in(
             dir,
@@ -1078,7 +1050,7 @@ pub(super) fn write_atomic_if_unchanged(
             &temp,
             Replacement {
                 bytes: Payload::Bytes(bytes),
-                mode,
+                access,
                 destination: Destination::Holding(&expected),
                 reread: Reread::for_policy(policy),
             },
@@ -1100,22 +1072,22 @@ pub(super) fn create_new(
     create(policy, path, bytes, None)
 }
 
-/// [`create_new`] for a file that was deleted, with the permissions it had. The
-/// content is not readable under other permissions in between.
+/// [`create_new`] for a file that was deleted, with the access it had. The
+/// content is not readable by others in between.
 pub(super) fn recreate(
     policy: &CompiledPolicy,
     path: &Path,
     bytes: &[u8],
-    permissions: fs::Permissions,
+    access: Access,
 ) -> Result<f64, RemoteError> {
-    create(policy, path, bytes, Some(permissions))
+    create(policy, path, bytes, Some(access))
 }
 
 fn create(
     policy: &CompiledPolicy,
     path: &Path,
     bytes: &[u8],
-    mode: Option<fs::Permissions>,
+    access: Option<Access>,
 ) -> Result<f64, RemoteError> {
     with_write_parent(policy, path, |dir, leaf| {
         // The publication decides; this only saves writing a temporary.
@@ -1124,7 +1096,7 @@ fn create(
         }
         let replacement = Replacement {
             bytes: Payload::Bytes(bytes),
-            mode,
+            access,
             destination: Destination::Absent(&NATIVE_NO_REPLACE),
             // Nobody could save over the name before it was published, and a
             // save right after that is not a failed create, policy or not.
@@ -1268,7 +1240,7 @@ fn publish_absent(
     leaf: &Path,
     path: &Path,
     (temp, file): (&Path, &File),
-    (bytes, mode): (&mut Payload<'_>, Option<fs::Permissions>),
+    (bytes, access): (&mut Payload<'_>, Option<Access>),
     publication: &NoReplacePublication,
 ) -> Result<Option<f64>, RemoteError> {
     // The file is published by then, so a temporary that stays is no failure.
@@ -1285,10 +1257,10 @@ fn publish_absent(
     {
         return Ok(None);
     }
-    let private = mode.is_some();
+    let private = access.is_some();
     let created = write_exclusive_in(dir, leaf, path, private, create_error, |created| {
-        if let Some(mode) = mode {
-            created.set_permissions(mode)?;
+        if let Some(access) = access {
+            access.apply(created)?;
         }
         bytes.rewind()?;
         bytes.write_to(created)
@@ -1337,7 +1309,7 @@ fn inspect_destination_bound_after_metadata(
     parent: &VerifiedParent,
     path: &Path,
     after_metadata: impl FnOnce(),
-) -> Result<Option<fs::Permissions>, RemoteError> {
+) -> Result<Option<Access>, RemoteError> {
     parent.with_parent(|dir, leaf| inspect_destination_in(dir, leaf, path, after_metadata))
 }
 
@@ -1365,7 +1337,7 @@ fn inspect_destination_in(
     leaf: &Path,
     path: &Path,
     after_metadata: impl FnOnce(),
-) -> Result<Option<fs::Permissions>, RemoteError> {
+) -> Result<Option<Access>, RemoteError> {
     let metadata = match dir.symlink_metadata(leaf) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(io_error(error)),
@@ -1394,7 +1366,7 @@ fn inspect_destination_in(
     }
     // `std` permissions carry every Windows attribute (hidden, system, not
     // indexed), where the cap-std type keeps only read-only.
-    Ok(Some(metadata.permissions()))
+    Access::of(&file).map(Some).map_err(io_error)
 }
 
 /// Refuses a write whose leaf is a symbolic link, wherever it points, as the
@@ -1533,7 +1505,7 @@ enum ReplacementHookPhase {
 
 struct Replacement<'a> {
     bytes: Payload<'a>,
-    mode: Option<fs::Permissions>,
+    access: Option<Access>,
     destination: Destination<'a>,
     reread: Reread,
 }
@@ -1579,7 +1551,7 @@ fn write_replacement_in_with_hook(
 ) -> Result<f64, RemoteError> {
     let Replacement {
         mut bytes,
-        mode,
+        access,
         destination,
         reread,
     } = replacement;
@@ -1594,7 +1566,7 @@ fn write_replacement_in_with_hook(
         options.access_mode(FILE_GENERIC_WRITE | DELETE);
     }
     #[cfg(unix)]
-    if mode.is_some() {
+    if access.is_some() {
         use cap_std::fs::OpenOptionsExt as _;
 
         options.mode(0o600);
@@ -1614,8 +1586,8 @@ fn write_replacement_in_with_hook(
     let mtime = (|| {
         hook(ReplacementHookPhase::BeforeWrite, temp_path);
         bytes.write_to(&mut file)?;
-        if let Some(mode) = &mode {
-            file.set_permissions(mode.clone())?;
+        if let Some(access) = &access {
+            access.apply(&file)?;
         }
         Ok(mtime(&file.metadata()?))
     })()
@@ -1643,8 +1615,15 @@ fn write_replacement_in_with_hook(
     let copied = match destination {
         Destination::Absent(publication) => {
             let temporary = (temp_path, &file);
-            publish_absent(dir, leaf, path, temporary, (&mut bytes, mode), publication)
-                .map_err(discard)?
+            publish_absent(
+                dir,
+                leaf,
+                path,
+                temporary,
+                (&mut bytes, access),
+                publication,
+            )
+            .map_err(discard)?
         }
         Destination::Holding(_) => {
             // On a Windows drive in WSL nobody can open the new name while a
@@ -1909,7 +1888,7 @@ struct MoveSource {
     file: File,
     identity: ObjectIdentity,
     hash: String,
-    mode: fs::Permissions,
+    access: Access,
 }
 
 fn inspect_move_source(
@@ -1929,10 +1908,10 @@ fn inspect_move_source(
     let hash = hash_open_file(&mut file)?;
     file.rewind().map_err(io_error)?;
     Ok(MoveSource {
+        access: Access::of(&file).map_err(io_error)?,
         file,
         identity,
         hash,
-        mode: metadata.permissions(),
     })
 }
 
@@ -1951,7 +1930,7 @@ fn move_by_copy(
     let MoveSource {
         mut file,
         hash,
-        mode,
+        access,
         ..
     } = source;
     to_parent
@@ -1965,7 +1944,7 @@ fn move_by_copy(
                     source: &mut file,
                     sha256: &hash,
                 },
-                mode: Some(mode),
+                access: Some(access),
                 destination: Destination::Absent(publication),
                 reread: Reread::Content,
             };
@@ -2817,7 +2796,7 @@ mod tests {
         let destination = root.join("destination");
         fs::write(&destination, b"before").unwrap();
         fs::set_permissions(&destination, fs::Permissions::from_mode(0o640)).unwrap();
-        let mode = fs::metadata(&destination).unwrap().permissions();
+        let access = Access::of(&File::open(&destination).unwrap()).unwrap();
         let policy = copy_fallback_policy(&root);
         let parent = capability::verified_parent(&policy, &destination, true).unwrap();
         let capture = BeforeWriteModeCapture::new(&root);
@@ -2832,7 +2811,7 @@ mod tests {
                     &temporary,
                     Replacement {
                         bytes: Payload::Bytes(b"after"),
-                        mode: Some(mode),
+                        access: Some(access),
                         destination: Destination::Holding(&sha256_hex(b"before")),
                         reread: Reread::Content,
                     },
@@ -2865,7 +2844,7 @@ mod tests {
                     &temporary,
                     Replacement {
                         bytes: Payload::Bytes(b"new"),
-                        mode: None,
+                        access: None,
                         destination: Destination::Absent(&NATIVE_NO_REPLACE),
                         reread: Reread::Content,
                     },
@@ -3051,7 +3030,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_deleted_by_content_can_be_recreated_with_its_permissions() {
+    fn a_file_deleted_by_content_can_be_recreated_with_its_access() {
         let root = scratch_dir("fs-io-delete-holding");
         let path = root.join("file");
         fs::write(&path, b"before").unwrap();
@@ -3064,14 +3043,14 @@ mod tests {
             let error = delete_holding(&policy, &path, &sha256_hex(b"other"))
                 .expect_err("other content stays");
             assert!(is_destination_conflict(&error), "received {error:?}");
-            let permissions = delete_holding(&policy, &path, &sha256_hex(b"before")).unwrap();
+            let access = delete_holding(&policy, &path, &sha256_hex(b"before")).unwrap();
             let error = delete_holding(&policy, &path, &sha256_hex(b"before"))
                 .expect_err("a file that is gone is refused");
             assert!(is_not_found(&error), "received {error:?}");
 
-            recreate(&policy, &path, b"before", permissions.clone()).unwrap();
+            recreate(&policy, &path, b"before", access.clone()).unwrap();
             assert_eq!(fs::read(&path).unwrap(), b"before");
-            assert_eq!(fs::metadata(&path).unwrap().permissions(), permissions);
+            assert_eq!(Access::of(&File::open(&path).unwrap()).unwrap(), access);
             assert_writable(&policy, &path).unwrap();
         }
     }
@@ -3338,7 +3317,7 @@ mod tests {
                     &temp,
                     Replacement {
                         bytes: Payload::Bytes(b"ours"),
-                        mode: None,
+                        access: None,
                         destination: Destination::Holding(&sha256_hex(b"before")),
                         reread: Reread::Content,
                     },
@@ -3384,7 +3363,7 @@ mod tests {
                     &temp,
                     Replacement {
                         bytes: Payload::Bytes(b"ours"),
-                        mode: None,
+                        access: None,
                         destination: Destination::Holding(&sha256_hex(b"before")),
                         reread: Reread::Content,
                     },
@@ -3424,7 +3403,7 @@ mod tests {
                     &temp,
                     Replacement {
                         bytes: Payload::Bytes(b"ours"),
-                        mode: None,
+                        access: None,
                         destination: Destination::Holding(&sha256_hex(b"before")),
                         reread: Reread::Content,
                     },
@@ -3470,7 +3449,7 @@ mod tests {
                     &temp,
                     Replacement {
                         bytes: Payload::Bytes(b"ours"),
-                        mode: None,
+                        access: None,
                         destination: Destination::Holding(&sha256_hex(b"before")),
                         reread: Reread::Content,
                     },
@@ -3627,7 +3606,7 @@ mod tests {
                 with_write_parent(&policy, &destination, |dir, leaf| {
                     let replacement = Replacement {
                         bytes: Payload::Bytes(b"ours"),
-                        mode: None,
+                        access: None,
                         destination: Destination::Absent(&NATIVE_NO_REPLACE),
                         reread: Reread::for_policy(&policy),
                     };
@@ -3682,7 +3661,7 @@ mod tests {
                             source: &mut source,
                             sha256: "the verified digest",
                         },
-                        mode: None,
+                        access: None,
                         destination: Destination::Absent(&NATIVE_NO_REPLACE),
                         reread: Reread::for_policy(&policy),
                     },
@@ -3806,7 +3785,7 @@ mod tests {
                                 source: &mut source,
                                 sha256: &sha256_hex(b"created"),
                             },
-                            mode: None,
+                            access: None,
                             destination: Destination::Absent(publication),
                             reread: Reread::Nothing,
                         },
@@ -3857,7 +3836,7 @@ mod tests {
             with_write_parent(&unrestricted(), &path, |dir, leaf| {
                 let replacement = Replacement {
                     bytes: Payload::Bytes(b"created"),
-                    mode: None,
+                    access: None,
                     destination: Destination::Absent(&publication),
                     reread: Reread::Nothing,
                 };
@@ -3965,7 +3944,7 @@ mod tests {
                             &temporary_name()?,
                             Replacement {
                                 bytes: Payload::Bytes(b"restored"),
-                                mode: None,
+                                access: None,
                                 destination: Destination::Holding(&expected),
                                 reread: Reread::for_policy(&policy),
                             },
@@ -4075,7 +4054,7 @@ mod tests {
                     &temporary_name()?,
                     Replacement {
                         bytes: Payload::Bytes(b"after"),
-                        mode: None,
+                        access: None,
                         destination: Destination::Holding(&sha256_hex(b"before")),
                         reread: Reread::for_policy(&policy),
                     },
@@ -4311,7 +4290,7 @@ mod tests {
     }
 
     #[test]
-    fn a_move_that_has_to_copy_keeps_content_and_mode_and_never_overwrites() {
+    fn a_move_that_has_to_copy_keeps_content_and_access_and_never_overwrites() {
         let root = scratch_dir("fs-move-by-copy");
         for (kind, publication) in COPYING {
             for (lane, policy) in write_policies(&root) {
@@ -4325,17 +4304,16 @@ mod tests {
                     use std::os::unix::fs::PermissionsExt as _;
                     fs::set_permissions(&from, fs::Permissions::from_mode(0o600)).unwrap();
                 }
-                let permissions = fs::metadata(&from).unwrap().permissions();
+                #[cfg(target_os = "linux")]
+                crate::filesystem::access::give_a_group_and_a_list(&from);
+                let access_of = |path| Access::of(&File::open(path).unwrap()).unwrap();
+                let access = access_of(&from);
 
                 let hash = move_copied(&policy, &publication, [&from, &to], || {})
                     .unwrap_or_else(|error| panic!("{label}: {error:?}"));
                 assert_eq!(hash, sha256_hex(b"content"), "{label}");
                 assert_eq!(fs::read(&to).unwrap(), b"content", "{label}");
-                assert_eq!(
-                    fs::metadata(&to).unwrap().permissions(),
-                    permissions,
-                    "{label}"
-                );
+                assert_eq!(access_of(&to), access, "{label}");
                 assert_eq!(entry_names(&directory), ["to"], "{label}");
 
                 fs::write(&from, b"second").unwrap();
@@ -4490,7 +4468,7 @@ mod tests {
                     &temporary_name()?,
                     Replacement {
                         bytes: Payload::Bytes(b"after"),
-                        mode: None,
+                        access: None,
                         destination: Destination::Holding(&sha256_hex(b"before")),
                         reread: Reread::for_policy(&policy),
                     },
@@ -4547,7 +4525,7 @@ mod tests {
                 let result = with_write_parent(&policy, &path, |dir, leaf| {
                     let replacement = Replacement {
                         bytes: Payload::Bytes(b"restored"),
-                        mode: None,
+                        access: None,
                         destination: Destination::Absent(&publication),
                         reread: Reread::for_policy(&policy),
                     };
@@ -4794,7 +4772,7 @@ mod tests {
                         &OsString::from("temporary"),
                         Replacement {
                             bytes: Payload::Bytes(b"restored"),
-                            mode: None,
+                            access: None,
                             destination: Destination::Holding(&sha256_hex(b"before")),
                             reread: Reread::for_policy(&policy),
                         },
@@ -4905,7 +4883,7 @@ mod tests {
         let error = with_write_parent(&unrestricted(), &blocked, |dir, leaf| {
             let replacement = Replacement {
                 bytes: Payload::Bytes(b"unpublished"),
-                mode: None,
+                access: None,
                 destination: Destination::Absent(&NATIVE_NO_REPLACE),
                 reread: Reread::Nothing,
             };

@@ -12,6 +12,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import {
   chmodSync,
+  chownSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -40,6 +41,7 @@ import { bashPath } from '../../../support/bash-path';
 import { type ChatFixture, insertTestChat, type UserFixture } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
 import { initFixtureRepository, runFixtureGit } from '../../../support/git-repository';
+import { anotherOwnGroup } from '../../../support/recorded-file-access';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 import { isShellAvailable } from '../../../support/shell-availability';
 
@@ -342,16 +344,19 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   });
 
   it.skipIf(process.platform === 'win32')(
-    'gives a script the command deleted its permissions back',
+    'gives a script the command deleted its permissions and its group back',
     async () => {
       await initRepository({ 'deploy.sh': 'echo deploy\n' });
       const path = join(workdir, 'deploy.sh');
       chmodSync(path, 0o755);
+      const group = anotherOwnGroup() ?? lstatSync(path).gid;
+      chownSync(path, -1, group);
       await runBash('rm deploy.sh');
 
       expect(await revert()).toEqual({ revertedFiles: 1, uncheckpointedSources: [] });
       const mode = lstatSync(path).mode & 0o777;
       expect(mode, `expected mode 755 | received: ${mode.toString(8)}`).toBe(0o755);
+      expect(lstatSync(path).gid).toBe(group);
     }
   );
 

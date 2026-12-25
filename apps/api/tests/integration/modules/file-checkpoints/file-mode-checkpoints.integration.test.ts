@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { chmodSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -26,6 +26,7 @@ import {
   type UserFixture,
 } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
+import { anotherOwnGroup } from '../../../support/recorded-file-access';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 let workdir: string;
@@ -134,6 +135,24 @@ describe.skipIf(process.platform === 'win32')('undoing a turn', () => {
     await revertMessageFileCheckpoints(getDb(), chat.id, messageId);
 
     expectMode(path, 0o700);
+  });
+
+  const group = anotherOwnGroup();
+  it.skipIf(group === undefined)('keeps the group of an edited and a deleted file', async () => {
+    const paths = [
+      await fileWithMode('edited.html', 0o640),
+      await fileWithMode('deleted.html', 0o640),
+    ] as const;
+    for (const path of paths) chownSync(path, -1, group ?? -1);
+    const groups = () => paths.map((path) => statSync(path).gid);
+    await executeEditFile({ path: paths[0], oldString: 'before', newString: 'after' }, turn());
+    expect(statSync(paths[0]).gid, 'the group after the edit').toBe(group ?? -1);
+    await executeDeleteFile({ path: paths[1] }, turn());
+
+    await revertMessageFileCheckpoints(getDb(), chat.id, messageId);
+
+    expect(groups()).toEqual([group ?? -1, group ?? -1]);
+    for (const path of paths) expectMode(path, 0o640);
   });
 
   it('still undoes a deletion whose checkpoint has no permissions', async () => {

@@ -36,7 +36,7 @@ import {
 import type { RuntimeClient } from '../../src/services/runtime-client/runtime-client';
 import { ToolArgumentError } from '../../src/services/tools/arg-parsing';
 import { listBackupSets, readBackupManifest } from './library-backup-reader';
-import { recordedFileMode } from './recorded-file-mode';
+import { recordedFileAccess } from './recorded-file-access';
 
 /**
  * Asserts `runtime.health`'s shape field-by-field against what
@@ -374,7 +374,7 @@ export async function assertRustRuntimeSnapshotMethods(
     exists: true,
     contentBase64: before.toString('base64'),
     hash: beforeHash,
-    ...(await recordedFileMode(path)),
+    ...(await recordedFileAccess(path)),
   });
   expect(await client.snapshot.hash({ path })).toMatchObject({ hash: beforeHash });
   const after = Buffer.from('changed bytes');

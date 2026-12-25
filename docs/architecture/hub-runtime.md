@@ -570,6 +570,15 @@ process buffer grows with the file:
   can read, which gets its final mode before it takes the name. Where the mode is unknown
   (Windows, an older runtime, or a row from before the column) a file that is still there keeps
   its own permissions and a deleted one comes back with the default ones.
+- **Owner, group and access list.** Every changed file is a new one under the old name, so the
+  runtime gives it the group, the owner and, on Linux, the POSIX access list of the file it
+  replaces (`filesystem/access.rs`); a move to another file system does the same. A capture
+  records them as `before.owner` (`file_checkpoints.beforeOwner`), which only the runtime reads,
+  for a revert that recreates a deleted file. Only root may give a file away, and others only to
+  a group they are in. If the group or the list cannot be kept, group and others get only the
+  permissions that both, and everybody on the list, had: `660` becomes `600`, so an edit never
+  lets anyone in. Access lists on macOS and Windows and other extended attributes are not
+  copied: there the new file has the list its directory hands down.
 - **Limit.** `checkpoints.max_file_bytes` (env `MANGO_CHECKPOINTS_MAX_FILE_BYTES`, default
   128 MiB) is sent as `snapshotMaxBytes` with every checkpointed mutation, and the runtime
   clamps it to 1 GiB (`SNAPSHOT_HARD_MAX_BYTES`). A mutation of a bigger file is refused

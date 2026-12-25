@@ -11,6 +11,7 @@ use mango_protocol::session::CallContext;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use super::access::Access;
 use super::freshness::{ContentDigest, ReadObservation};
 use super::io;
 use super::params::{
@@ -123,14 +124,14 @@ impl Service {
             return Ok(CapturedFile::Inline(observed));
         }
         let mut source = io::open_regular_for_streaming(policy, path)?;
-        let mode = io::mode_of(&source.metadata().map_err(io::io_error)?);
+        let access = Access::of(&source).map_err(io::io_error)?;
         let staged = self
             .state
             .stage
             .stage_stream(&mut source, size, max_bytes, cancel)
             .map_err(|error| oversized_while_streaming(path, max_bytes, error))?;
         let guard = StagedGuard::new(&self.state.stage, staged);
-        Ok(CapturedFile::Staged(guard, mode))
+        Ok(CapturedFile::Staged(guard, access))
     }
 
     async fn read_snapshot_chunk(
@@ -327,7 +328,7 @@ pub(super) enum CapturedFile<'a> {
     /// Small enough to ride in the response as base64.
     Inline(io::Observed),
     /// Held in the staging area; the response names it and the hub pulls it.
-    Staged(StagedGuard<'a>, Option<u32>),
+    Staged(StagedGuard<'a>, Access),
 }
 
 impl CapturedFile<'_> {
@@ -343,15 +344,18 @@ impl CapturedFile<'_> {
     pub(super) fn json(&self) -> Value {
         match self {
             Self::Inline(observed) => before_json(Some(Before::of(observed))),
-            Self::Staged(guard, mode) => {
+            Self::Staged(guard, access) => {
                 let mut before = json!({
                     "exists": true,
                     "hash": guard.staged.sha256,
                     "sizeBytes": guard.staged.size,
                     "stagedId": guard.staged.id,
                 });
-                if let Some(mode) = mode {
+                if let Some(mode) = access.mode() {
                     before["mode"] = json!(mode);
+                }
+                if let Some(owner) = access.ownership() {
+                    before["owner"] = json!(owner);
                 }
                 before
             }
@@ -453,11 +457,13 @@ impl SnapshotRevertOperation {
         }
     }
 
-    /// The permission bits to give the restored file, when the capture has them.
-    fn mode(&self) -> Option<u32> {
+    /// The access to give the restored file, when the capture has it.
+    fn access(&self) -> Option<Access> {
         match self {
             Self::Create { .. } => None,
-            Self::Restore { mode, .. } | Self::Move { mode, .. } => *mode,
+            Self::Restore { mode, owner, .. } | Self::Move { mode, owner, .. } => {
+                Access::recorded(*mode, owner.clone())
+            }
         }
     }
 
@@ -606,7 +612,7 @@ enum Change<'a> {
     Write {
         source: RestoreSource<'a>,
         sha256: String,
-        mode: Option<u32>,
+        access: Option<Access>,
     },
     Delete,
 }
@@ -761,7 +767,7 @@ fn steps_of<'a>(operations: &[&'a SnapshotRevertOperation]) -> Result<Vec<Step<'
                 Change::Write {
                     source,
                     sha256,
-                    mode: operation.mode(),
+                    access: operation.access(),
                 }
             }
         };
@@ -869,13 +875,20 @@ fn run_step<'a>(
             rename_back(policy, moved_to, path, &current[moved_to])?;
             lock(&service.state.ledger).rekey(chat_id, moved_to, path);
         }
-        Change::Write { source, mode, .. } => {
+        Change::Write { source, access, .. } => {
             let state = match current[path].as_str() {
                 ABSENT_HASH => io::CurrentContent::Absent,
                 sha256 => io::CurrentContent::Sha256(sha256),
             };
-            restore_content(service, policy, chat_id, path, (*source, *mode), state)
-                .map_err(|error| conflict_at(path, error))?;
+            restore_content(
+                service,
+                policy,
+                chat_id,
+                path,
+                (*source, access.clone()),
+                state,
+            )
+            .map_err(|error| conflict_at(path, error))?;
         }
         Change::Delete => {
             io::delete_current(policy, path, &current[path])
@@ -939,7 +952,7 @@ fn restore_content(
     policy: &super::policy::CompiledPolicy,
     chat_id: &str,
     path: &Path,
-    (source, mode): (RestoreSource<'_>, Option<u32>),
+    (source, access): (RestoreSource<'_>, Option<Access>),
     current: io::CurrentContent<'_>,
 ) -> Result<(), RemoteError> {
     let (mtime, digest) = match source {
@@ -948,7 +961,7 @@ fn restore_content(
             let content = io::Payload::Bytes(&bytes);
             let mtime = service
                 .write_io
-                .restore(policy, path, content, mode, current)?;
+                .restore(policy, path, content, access, current)?;
             (mtime, ContentDigest::of(&bytes))
         }
         RestoreSource::Staged { id, hash } => {
@@ -959,7 +972,7 @@ fn restore_content(
             };
             let mtime = service
                 .write_io
-                .restore(policy, path, content, mode, current)?;
+                .restore(policy, path, content, access, current)?;
             let sha256 = hash.to_owned();
             (mtime, ContentDigest { sha256, size })
         }
@@ -1120,10 +1133,10 @@ mod tests {
             policy: &super::super::policy::CompiledPolicy,
             path: &Path,
             content: io::Payload<'_>,
-            mode: Option<u32>,
+            access: Option<Access>,
             current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
-            let mtime = io::restore(policy, path, content, mode, current)?;
+            let mtime = io::restore(policy, path, content, access, current)?;
             if self.writes.fetch_add(1, Ordering::SeqCst) == 0 {
                 self.cancel.cancel();
             }
@@ -1156,13 +1169,13 @@ mod tests {
             policy: &super::super::policy::CompiledPolicy,
             path: &Path,
             content: io::Payload<'_>,
-            mode: Option<u32>,
+            access: Option<Access>,
             current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
             if self.writes.fetch_add(1, Ordering::SeqCst) + 1 == self.fail_at {
                 return Err(RemoteError::new(codes::INTERNAL, FULL_DISK));
             }
-            io::restore(policy, path, content, mode, current)
+            io::restore(policy, path, content, access, current)
         }
     }
 
@@ -1187,7 +1200,7 @@ mod tests {
             policy: &super::super::policy::CompiledPolicy,
             path: &Path,
             content: io::Payload<'_>,
-            mode: Option<u32>,
+            access: Option<Access>,
             current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
             self.started.store(true, Ordering::SeqCst);
@@ -1196,7 +1209,7 @@ mod tests {
                 .expect("test release mutex is not poisoned")
                 .recv()
                 .expect("test release sender remains alive");
-            io::restore(policy, path, content, mode, current)
+            io::restore(policy, path, content, access, current)
         }
     }
 
@@ -1224,14 +1237,14 @@ mod tests {
             policy: &super::super::policy::CompiledPolicy,
             path: &Path,
             content: io::Payload<'_>,
-            mode: Option<u32>,
+            access: Option<Access>,
             current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
             if !self.swapped.swap(true, Ordering::SeqCst) {
                 std::fs::remove_dir_all(&self.parent).unwrap();
                 std::os::unix::fs::symlink(&self.outside, &self.parent).unwrap();
             }
-            io::restore(policy, path, content, mode, current)
+            io::restore(policy, path, content, access, current)
         }
     }
 
@@ -1249,6 +1262,7 @@ mod tests {
             staged_id: None,
             hash: None,
             mode: None,
+            owner: None,
         }
     }
 
@@ -1563,7 +1577,8 @@ mod tests {
             let holds = if moved_to.is_null() { path } else { &moved_to };
             expected.push(json!({"path":holds,"afterHash":mutation["afterHash"]}));
             operations.push(json!({"type":kind,"path":path,"movedTo":moved_to,
-                "contentBase64":mutation["before"]["contentBase64"],"mode":mutation["before"]["mode"]}));
+                "contentBase64":mutation["before"]["contentBase64"],"mode":mutation["before"]["mode"],
+                "owner":mutation["before"]["owner"]}));
         }
         let params = json!({"chatId":"chat","expected":expected,"operations":operations});
         revert(&service, serde_json::from_value(params).unwrap())
@@ -1578,6 +1593,66 @@ mod tests {
                 received, mode,
                 "(snapshot.revert): expected {name} with mode {mode:o} | received: {received:o}"
             );
+        }
+    }
+
+    /// A changed file keeps its group and access list, and so do a changed, a
+    /// moved and a deleted one after the undo. Without them the file would be
+    /// closed to a server that reads it through its group.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_change_and_its_undo_keep_the_group_and_the_access_list() {
+        let (home, service) = fixture();
+        let [edited, moved, there, deleted] =
+            ["edited", "moved", "there", "deleted"].map(|name| home.join(name));
+        let access_of = |path: &Path| Access::of(&std::fs::File::open(path).unwrap()).unwrap();
+        for path in [&edited, &moved, &deleted] {
+            std::fs::write(path, b"old\n").unwrap();
+            crate::filesystem::access::give_a_group_and_a_list(path);
+            lock(&service.state.ledger).record_read_digest(
+                "chat",
+                path,
+                &ContentDigest::of(b"old\n"),
+                0.0,
+                ReadObservation::WholeFile,
+            );
+        }
+        let before = access_of(&edited);
+        let hunks = json!([{"lines":[{"type":"delete","content":"old","ending":"\n"},{"type":"add","content":"new","ending":"\n"}]}]);
+        let patch = json!({"chatId":"chat","captureSnapshot":true,"operations":[
+            {"type":"delete","inputPath":"deleted","resolvedPath":deleted},
+            {"type":"update","inputPath":"edited","resolvedPath":edited,"hunks":hunks},
+            {"type":"update","inputPath":"moved","resolvedPath":moved,"moveTo":"there","resolvedMoveTo":there,"hunks":hunks},
+        ]});
+        let patched = super::super::patch_apply::apply(
+            Arc::clone(&service),
+            serde_json::from_value(patch).unwrap(),
+            CancellationToken::new(),
+            ResponseBudget::unbounded(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(access_of(&edited), before, "after the edit");
+        assert_eq!(access_of(&there), before, "after the edit and move");
+
+        let operation = |index: usize, kind: &str| {
+            let mutation = &patched["mutations"][index];
+            let captured = &mutation["before"];
+            json!({"type":kind,"path":mutation["path"],"movedTo":mutation["movedTo"],
+                "contentBase64":captured["contentBase64"],
+                "mode":captured["mode"],"owner":captured["owner"]})
+        };
+        let new = hash_bytes(b"new\n");
+        let params = json!({"chatId":"chat",
+            "expected":[{"path":deleted,"afterHash":ABSENT_HASH},{"path":edited,"afterHash":new},
+                {"path":there,"afterHash":new}],
+            "operations":[operation(2, "move"),operation(1, "restore"),operation(0, "restore")]});
+        revert(&service, serde_json::from_value(params).unwrap())
+            .await
+            .unwrap();
+        for path in [&edited, &moved, &deleted] {
+            assert_eq!(std::fs::read(path).unwrap(), b"old\n");
+            assert_eq!(access_of(path), before, "{} after the undo", path.display());
         }
     }
 
@@ -1630,6 +1705,7 @@ mod tests {
                     staged_id: Some("upload-restore".to_owned()),
                     hash: Some(hash_bytes(&bytes)),
                     mode: None,
+                    owner: None,
                 }],
             },
         )
@@ -1679,6 +1755,7 @@ mod tests {
                         staged_id: Some("upload-corrupt".to_owned()),
                         hash: Some(hash_bytes(b"not the uploaded bytes")),
                         mode: None,
+                        owner: None,
                     },
                 ],
             },
@@ -1724,6 +1801,7 @@ mod tests {
                         staged_id: Some("never-uploaded".to_owned()),
                         hash: Some(hash_bytes(b"x")),
                         mode: None,
+                        owner: None,
                     },
                 ],
             },
@@ -1750,6 +1828,7 @@ mod tests {
             staged_id: Some("up".to_owned()),
             hash: Some(hash_bytes(b"a")),
             mode: None,
+            owner: None,
         };
         let neither = SnapshotRevertOperation::Restore {
             path: path.clone(),
@@ -1757,6 +1836,7 @@ mod tests {
             staged_id: None,
             hash: None,
             mode: None,
+            owner: None,
         };
         let staged_without_hash = SnapshotRevertOperation::Restore {
             path: path.clone(),
@@ -1764,6 +1844,7 @@ mod tests {
             staged_id: Some("up".to_owned()),
             hash: None,
             mode: None,
+            owner: None,
         };
         for (label, operation) in [
             ("both", both),
@@ -2013,6 +2094,7 @@ mod tests {
                     staged_id: None,
                     hash: None,
                     mode: None,
+                    owner: None,
                 }],
             },
         )
@@ -2066,6 +2148,7 @@ mod tests {
                     staged_id: None,
                     hash: None,
                     mode: None,
+                    owner: None,
                 }],
             },
         )
@@ -2113,13 +2196,13 @@ mod tests {
             policy: &super::super::policy::CompiledPolicy,
             path: &Path,
             content: io::Payload<'_>,
-            mode: Option<u32>,
+            access: Option<Access>,
             current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
             if path == self.before_writing && !self.saved.swap(true, Ordering::SeqCst) {
                 std::fs::write(&self.save_to, b"saved meanwhile").unwrap();
             }
-            io::restore(policy, path, content, mode, current)
+            io::restore(policy, path, content, access, current)
         }
     }
 
@@ -2259,6 +2342,7 @@ mod tests {
                             staged_id: None,
                             hash: None,
                             mode: None,
+                            owner: None,
                         },
                     ],
                 ),
@@ -2310,6 +2394,7 @@ mod tests {
             staged_id: None,
             hash: None,
             mode: None,
+            owner: None,
         };
         let operations = [
             moved("a", "b"),
@@ -2351,6 +2436,7 @@ mod tests {
                     staged_id: Some("upload-move".to_owned()),
                     hash: Some(hash_bytes(b"content")),
                     mode: None,
+                    owner: None,
                 }],
             ),
         )
@@ -2381,6 +2467,7 @@ mod tests {
             staged_id: None,
             hash: None,
             mode: None,
+            owner: None,
         }
     }
 
@@ -2597,6 +2684,7 @@ mod tests {
                         staged_id: None,
                         hash: None,
                         mode: None,
+                        owner: None,
                     },
                 ],
             },

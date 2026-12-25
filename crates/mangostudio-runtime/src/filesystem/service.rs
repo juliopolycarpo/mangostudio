@@ -13,6 +13,7 @@ use mango_protocol::{
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use super::access::Access;
 use super::capability;
 use super::freshness::{
     ALL_LINES_VALID, ContentDigest, Ledger, ObservedLineRange, PathLocks, ReadObservation,
@@ -104,10 +105,10 @@ pub(super) trait WriteIo: Send + Sync {
         policy: &CompiledPolicy,
         path: &Path,
         content: io::Payload<'_>,
-        mode: Option<u32>,
+        access: Option<Access>,
         current: io::CurrentContent<'_>,
     ) -> Result<f64, RemoteError> {
-        io::restore(policy, path, content, mode, current)
+        io::restore(policy, path, content, access, current)
     }
 
     fn write_atomic_if_unchanged(
@@ -1171,20 +1172,19 @@ fn snapshot_record_with(
 #[derive(Clone, Copy)]
 pub(super) struct Before<'a> {
     pub(super) bytes: &'a [u8],
-    /// See [`io::mode_of`].
-    pub(super) mode: Option<u32>,
+    pub(super) access: &'a Access,
 }
 
 impl<'a> Before<'a> {
     pub(super) fn of(observed: &'a io::Observed) -> Self {
         Self {
             bytes: &observed.bytes,
-            mode: observed.mode,
+            access: &observed.access,
         }
     }
 }
 
-/// Describes a checkpoint's prior state: absent, or its full bytes, hash and mode.
+/// Describes a checkpoint's prior state: absent, or its full bytes, hash, mode and owner.
 ///
 /// # Example
 ///
@@ -1194,7 +1194,7 @@ impl<'a> Before<'a> {
 pub(super) fn before_json(before: Option<Before<'_>>) -> Value {
     before.map_or_else(
         || json!({"exists":false}),
-        |Before { bytes, mode }| {
+        |Before { bytes, access }| {
             let mut fields = vec![
                 ("exists", Value::Bool(true)),
                 (
@@ -1203,7 +1203,12 @@ pub(super) fn before_json(before: Option<Before<'_>>) -> Value {
                 ),
                 ("hash", Value::String(io::sha256_hex(bytes))),
             ];
-            fields.extend(mode.map(|mode| ("mode", Value::from(mode))));
+            fields.extend(access.mode().map(|mode| ("mode", Value::from(mode))));
+            fields.extend(
+                access
+                    .ownership()
+                    .map(|owner| ("owner", Value::from(owner))),
+            );
             object(fields)
         },
     )
@@ -1458,19 +1463,27 @@ mod tests {
         assert_eq!(error.code, codes::FRAME_TOO_LARGE);
     }
 
+    #[cfg(unix)]
+    fn recorded_access() -> Access {
+        let owner = "1000:33".to_owned().try_into().unwrap();
+        Access::recorded(Some(0o640), Some(owner)).unwrap()
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn before_json_records_absence_or_prior_bytes() {
+    fn before_json_records_absence_or_prior_bytes_and_access() {
         assert_eq!(before_json(None), json!({"exists":false}));
         assert_eq!(
             before_json(Some(Before {
                 bytes: b"abc",
-                mode: Some(0o640)
+                access: &recorded_access()
             })),
             json!({
                 "exists": true,
                 "contentBase64": "YWJj",
                 "hash": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-                "mode": 0o640
+                "mode": 0o640,
+                "owner": "1000:33"
             })
         );
     }
@@ -1533,6 +1546,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn snapshot_record_pins_every_field_of_an_edit_and_a_move() {
         assert_wire_eq!(
@@ -1541,7 +1555,7 @@ mod tests {
                 "move",
                 Some(Before {
                     bytes: b"abc",
-                    mode: None
+                    access: &recorded_access()
                 }),
                 "after",
                 Some(Path::new("/b"))
@@ -1551,6 +1565,7 @@ mod tests {
                 "before": {
                     "exists": true, "contentBase64": "YWJj",
                     "hash": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                    "mode": 0o640, "owner": "1000:33",
                 },
                 "afterHash": "after", "movedTo": "/b",
             }),
@@ -1569,6 +1584,8 @@ mod tests {
         let files_at = files.as_ptr();
         let result = object([("files", Value::Array(files))]);
 
+        let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        let access = Access::of(&file).unwrap();
         let answer = mutation_result(
             result,
             &mutation,
@@ -1576,7 +1593,7 @@ mod tests {
             "edit",
             Some(Before {
                 bytes: b"abc",
-                mode: None,
+                access: &access,
             }),
             "after",
         );

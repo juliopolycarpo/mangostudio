@@ -238,6 +238,7 @@ async function persistCheckpointRow(
     op: mutation.op satisfies FileCheckpointOp,
     beforeHash,
     beforeMode: mutation.before.mode ?? null,
+    beforeOwner: mutation.before.owner ?? null,
     afterHash: mutation.afterHash,
     movedTo: mutation.movedTo ?? null,
     blobKey,

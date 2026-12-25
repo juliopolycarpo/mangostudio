@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use super::access::Access;
 use super::{
     freshness::{ContentDigest, ReadObservation},
     io,
@@ -66,7 +67,7 @@ enum PlannedOperation {
         input_path: String,
         resolved_path: PathBuf,
         source: Vec<u8>,
-        source_mode: Option<u32>,
+        source_access: Access,
     },
     Update {
         input_path: String,
@@ -74,7 +75,7 @@ enum PlannedOperation {
         move_to: Option<String>,
         resolved_move_to: Option<PathBuf>,
         source: Vec<u8>,
-        source_mode: Option<u32>,
+        source_access: Access,
         content: String,
         has_content_changes: bool,
         line_numbers_valid_through_line: u64,
@@ -169,7 +170,7 @@ fn plan_operation(
             Ok(PlannedOperation::Delete {
                 input_path: input_path.clone(),
                 resolved_path: resolved_path.clone(),
-                source_mode: observed.mode,
+                source_access: observed.access,
                 source: observed.bytes,
             })
         }
@@ -228,7 +229,7 @@ fn plan_operation(
                 resolved_path: resolved_path.clone(),
                 move_to: move_to.clone(),
                 resolved_move_to: resolved_move_to.clone(),
-                source_mode: observed.mode,
+                source_access: observed.access,
                 source: observed.bytes,
                 content,
                 has_content_changes: !hunks.is_empty(),
@@ -377,11 +378,10 @@ fn commit_steps<'a>(
         else {
             continue;
         };
-        let permissions = io::delete_holding(policy, resolved_path, &io::sha256_hex(source))
-            .map_err(|error| {
-                note_uncertain(journal, operation, stale_deletion(resolved_path, error))
-            })?;
-        let undo = move || io::recreate(policy, resolved_path, source, permissions).map(drop);
+        let access = io::delete_holding(policy, resolved_path, &io::sha256_hex(source)).map_err(
+            |error| note_uncertain(journal, operation, stale_deletion(resolved_path, error)),
+        )?;
+        let undo = move || io::recreate(policy, resolved_path, source, access).map(drop);
         journal.push((operation, Box::new(undo)));
     }
     Ok(Committed {
@@ -675,7 +675,7 @@ fn patch_report<'a>(
                 input_path,
                 resolved_path,
                 source,
-                source_mode,
+                source_access,
             } => {
                 files.push(json!({"path":input_path,"op":"delete"}));
                 push_snapshot(
@@ -685,7 +685,7 @@ fn patch_report<'a>(
                     "delete",
                     Some(Before {
                         bytes: source,
-                        mode: *source_mode,
+                        access: source_access,
                     }),
                     None,
                     "absent",
@@ -697,13 +697,13 @@ fn patch_report<'a>(
                 move_to,
                 resolved_move_to,
                 source,
-                source_mode,
+                source_access,
                 ..
             } => {
                 let sha256 = content_hash();
                 let before = Before {
                     bytes: source,
-                    mode: *source_mode,
+                    access: source_access,
                 };
                 if let Some(moved_to) = move_to {
                     files.push(
