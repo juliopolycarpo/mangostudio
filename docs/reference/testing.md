@@ -1430,6 +1430,14 @@ bun run --filter @mangostudio/api test:integration
 > the TypeScript runtime wrote. No API test imports the TypeScript runtime or
 > spawns it by path; `runtime-module-allow-list.test.ts` fails the lane if one does.
 
+> **Fake runtime host or the real binary.** Use `tests/support/fake-runtime-host.ts` when
+> the test is about the hub: what it sends, how it reacts to a manifest, a refusal or a lost
+> connection. The fake serves the test's own handlers through the real contract, frame codec
+> and consent gate, and nothing else: there is no filesystem, shell, MCP or terminal behind
+> it. Use the compiled binary (`tests/support/rust-runtime-binary.ts`, or Local) when the
+> assertion is about what a runtime does. When a case that needs the binary also proves hub
+> logic, add a fake-host twin, which runs without a build.
+
 > **The cached unit lane keys on the binary's content.** `test:unit` is a cached Turbo
 > task. Turbo hashes the _path_ `MANGOSTUDIO_RUNTIME_BINARY` names (the task allows
 > `MANGOSTUDIO_*`), never the file behind it, and a default `target/debug` build is not in
@@ -2102,6 +2110,21 @@ a changed path is in `RUST_WORKSPACE_PATHS` (`scripts/lib/rust-lanes.ts`), the l
 fails when a lane command stops matching its `cargo-shim.yml` step.
 `bun run clean --rust` removes the cargo target directories, including the
 `mangostudio-runtime` binary the API tests spawn.
+
+### Frozen TypeScript-runtime fixtures
+
+The runtime used to be TypeScript, and homes and library backups it wrote are still on
+operators' machines. Two fixtures under `crates/mangostudio-runtime/tests/fixtures/` record
+what it wrote and answered, and the Rust tests replay them:
+
+- `ts-home`, a runtime home, read by `tests/it/ts_compat.rs` and `tests/it/consent_ts_compat.rs`.
+- `ts-library/corpus.json`, the library readers' answers, read by `src/library/ts_compat_tests.rs`
+  and `src/library/mutation/ts_backup_compat_tests.rs`.
+
+Their generators are gone, so they cannot be regenerated. `cargo-shim.yml`'s Ubuntu `workspace`
+job pins each directory's git tree and fails when either changes; an intended edit updates the
+pin in the same commit. `rust-home` is the opposite: the same job regenerates it and fails on a
+difference (`cargo test -p mangostudio-runtime --test generate_rust_fixture --locked -- --ignored`).
 
 ### CI tool pins
 

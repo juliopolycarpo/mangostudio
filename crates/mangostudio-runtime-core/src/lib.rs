@@ -17,9 +17,8 @@
 //! module that crosses the crate boundary is `pub` but `#[doc(hidden)]` unless it was public
 //! before the split; the supported surface is `mangostudio_runtime`'s re-exports.
 //!
-//! This host replaced a TypeScript runtime; `docs/architecture/typescript-runtime-retirement.md`
-//! records what moved where. Homes the old runtime wrote are still on operators' machines, so the
-//! on-disk formats and lock protocols here keep reading and honouring them.
+//! This host replaced a TypeScript runtime. Homes the old runtime wrote are still on operators'
+//! machines, so the on-disk formats and lock protocols here keep reading and honouring them.
 
 // Panic isolation (`panic.rs`, `abandoned_call.rs`, and
 // `mango_protocol::session::dispatch`'s own `JoinSet`) recovers a handler's
