@@ -14,8 +14,9 @@
  *    and it announces from the same file (`updateChatAfterTurn`, and
  *    `persistImageTurn` after its commit). Behavior of each path is pinned by
  *    `conversation-persistence-chat-list-signal.test.ts`.
- * 2. Only six files may publish a `chats` frame: that persistence point (which
+ * 2. Only seven files may publish a `chats` frame: that persistence point (which
  *    also announces a turn's start), the turn resume (another start), the
+ *    tool-call retry (its start and its end, neither of which moves `updatedAt`), the
  *    revert of a turn's files (what a tab offers to revert changed), the
  *    chat create use case (a new row, no `updatedAt` move), the chat update
  *    use case (list-visible fields that do not touch `updatedAt`), and the chat
@@ -35,6 +36,7 @@ const PUBLISHER_DEFINITION = 'services/realtime/chat-list-invalidation.ts';
 const ALLOWED_PUBLISHERS: ReadonlySet<string> = new Set([
   PERSISTENCE_POINT,
   'modules/generation/application/turn-recovery.ts',
+  'modules/generation/application/tool-call-retry.ts',
   'modules/file-checkpoints/application/revert-message-checkpoints.ts',
   'modules/chats/application/create-chat.ts',
   'modules/chats/application/update-chat.ts',
@@ -81,7 +83,7 @@ describe('chat list signal boundary', () => {
     ).toEqual([PERSISTENCE_POINT]);
   });
 
-  it('lets only the persistence point, the turn resume and the chat create, update and delete use cases publish a chats frame', () => {
+  it('lets only the persistence point, the turn resume, the tool-call retry, the file revert and the chat create, update and delete use cases publish a chats frame', () => {
     const publishers = filesMatching(PUBLISH_CALL).filter((file) => file !== PUBLISHER_DEFINITION);
     const unexpected = publishers.filter((file) => !ALLOWED_PUBLISHERS.has(file));
 

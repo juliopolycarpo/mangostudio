@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test
 import type { ToolExecutionSnapshot } from '@mangostudio/shared/tool-executions';
 import { isTurnCheckpointPart, type TurnCheckpointPart } from '@mangostudio/shared/turn-recovery';
 import type { MessagePart } from '@mangostudio/shared/types';
+import { sql } from 'kysely';
 
 import { getDb } from '../../../src/db/database';
 import {
@@ -20,6 +21,10 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import {
+  installRecordingRealtimeBus,
+  restoreRealtimeBus,
+} from '../../support/mocks/recording-realtime-bus';
 import {
   makeAgentProfile,
   makeRegisteredTool,
@@ -93,6 +98,7 @@ beforeEach(async () => {
 afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
+  restoreRealtimeBus();
   resetStreamTestState();
 });
 
@@ -542,6 +548,142 @@ describe('concurrent retries of one message', () => {
     await body;
     expect(isActiveTurn(messageId)).toBe(false);
     expect(toolRuns).toHaveLength(1);
+  });
+});
+
+/** What a page reads each time it is told that the chats changed: `running` or `settled`. */
+function recordStatesReadOnChatsFrames(messageId: string) {
+  const bus = installRecordingRealtimeBus();
+  const reads: Array<Promise<string>> = [];
+  const publish = bus.publish.bind(bus);
+  bus.publish = (userId, message) => {
+    const framesBefore = bus.chatListFramesFor(testUser.id).length;
+    publish(userId, message);
+    if (bus.chatListFramesFor(testUser.id).length === framesBefore) return;
+    reads.push(
+      readMessage(messageId).then((row) => (row.isGenerating === 1 ? 'running' : 'settled'))
+    );
+  };
+  return () => Promise.all(reads);
+}
+
+describe('what other pages are told about a retry', () => {
+  async function seedBlockedRetry() {
+    const chat = await insertTestChat(testUser.id);
+    const { messageId } = await seedMessage(
+      chat.id,
+      endedCall('call-1', BLOCKING_TOOL, { status: 'timed_out', reasonCode: 'timeout' })
+    );
+    const statesRead = recordStatesReadOnChatsFrames(messageId);
+    const response = await appFor().handle(retryRequest(chat.id, messageId, 'call-1'));
+    return { chat, messageId, statesRead, response };
+  }
+
+  async function expectStatesRead(statesRead: () => Promise<string[]>, expected: string[]) {
+    const received = await statesRead();
+    expect(
+      received,
+      `(chats frames of a retry): expected pages to read ${expected.join(', ')} | received: ${received.join(', ') || 'no frame'}`
+    ).toEqual(expected);
+  }
+
+  it('announces the start while the tool runs, and the end once it is stored', async () => {
+    const { statesRead, response } = await seedBlockedRetry();
+    const body = response.text();
+    await blockingToolEntered;
+    await expectStatesRead(statesRead, ['running']);
+
+    releaseBlockingTool?.();
+    await body;
+    await expectStatesRead(statesRead, ['running', 'settled']);
+  });
+
+  it('announces the end of a retry whose tool failed', async () => {
+    await mockToolsModule([
+      makeRegisteredTool(READ_TOOL, 'always fails', () => Promise.reject(new Error('disk gone'))),
+    ]);
+    const chat = await insertTestChat(testUser.id);
+    const { messageId } = await seedMessage(
+      chat.id,
+      endedCall('call-1', READ_TOOL, { status: 'timed_out', reasonCode: 'timeout' })
+    );
+    const statesRead = recordStatesReadOnChatsFrames(messageId);
+
+    const response = await appFor().handle(
+      retryRequest(chat.id, messageId, 'call-1', { confirmed: true })
+    );
+    await response.text();
+
+    await expectStatesRead(statesRead, ['running', 'settled']);
+  });
+
+  it('announces the end of a retry the user stopped', async () => {
+    const { chat, messageId, statesRead, response } = await seedBlockedRetry();
+    const body = response.text();
+    await blockingToolEntered;
+
+    expect(cancelActiveTurn(messageId, testUser.id, chat.id, 'user_cancelled')).toBe(true);
+    releaseBlockingTool?.();
+    await body;
+
+    await expectStatesRead(statesRead, ['running', 'settled']);
+  });
+
+  it('announces the end of a retry whose page went away', async () => {
+    const { messageId, statesRead, response } = await seedBlockedRetry();
+    await blockingToolEntered;
+
+    await response.body?.cancel();
+    releaseBlockingTool?.();
+    const deadline = Date.now() + 2_000;
+    while (isActiveTurn(messageId) && Date.now() < deadline) await Bun.sleep(5);
+
+    await expectStatesRead(statesRead, ['running', 'settled']);
+  });
+
+  it('announces nothing for a retry that was refused', async () => {
+    const chat = await insertTestChat(testUser.id);
+    const { messageId } = await seedMessage(
+      chat.id,
+      endedCall('call-1', READ_TOOL, { status: 'succeeded' })
+    );
+    const statesRead = recordStatesReadOnChatsFrames(messageId);
+
+    const response = await appFor().handle(retryRequest(chat.id, messageId, 'call-1'));
+
+    expect(response.status).toBe(409);
+    await expectStatesRead(statesRead, []);
+  });
+
+  it('leaves the message settled when the hub fails while reopening it', async () => {
+    const chat = await insertTestChat(testUser.id);
+    const { messageId } = await seedMessage(
+      chat.id,
+      endedCall('call-1', READ_TOOL, { status: 'timed_out', reasonCode: 'timeout' })
+    );
+    const db = getDb();
+    await db
+      .updateTable('chats')
+      .set({ lastProviderState: 'cursor' })
+      .where('id', '=', chat.id)
+      .execute();
+    const statesRead = recordStatesReadOnChatsFrames(messageId);
+    await sql`CREATE TEMP TRIGGER refuse_cursor_clear BEFORE UPDATE OF lastProviderState ON chats
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`.execute(db);
+    try {
+      const response = await appFor().handle(retryRequest(chat.id, messageId, 'call-1'));
+      expect(response.status).toBe(500);
+    } finally {
+      await sql`DROP TRIGGER refuse_cursor_clear`.execute(db);
+    }
+
+    const { isGenerating } = await readMessage(messageId);
+    expect(
+      isGenerating,
+      `(isGenerating after a failed reopen): expected: 0 | received: ${isGenerating}`
+    ).toBe(0);
+    expect(isActiveTurn(messageId)).toBe(false);
+    await expectStatesRead(statesRead, []);
   });
 });
 
