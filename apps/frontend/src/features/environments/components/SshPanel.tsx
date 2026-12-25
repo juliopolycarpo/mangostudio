@@ -93,16 +93,17 @@ export function SshPanel({ environment }: SshPanelProps) {
         </Callout>
       ) : null}
 
+      <SshField
+        field="host"
+        {...fieldProps}
+        error={invalid.includes('host') ? labels.hostInvalid : undefined}
+      />
+      {/* Only the two short values share a line: half of a card cuts a host name or a path. */}
       <div className="grid gap-2 sm:grid-cols-2">
-        <SshField
-          field="host"
-          {...fieldProps}
-          error={invalid.includes('host') ? labels.hostInvalid : undefined}
-        />
         <SshField field="user" {...fieldProps} markOptional />
         <SshField field="port" {...fieldProps} markOptional />
-        <SshField field="identityFile" {...fieldProps} markOptional />
       </div>
+      <SshField field="identityFile" {...fieldProps} markOptional />
 
       <div className="space-y-1">
         <SshField field="remoteRuntimePath" {...fieldProps} markOptional />
