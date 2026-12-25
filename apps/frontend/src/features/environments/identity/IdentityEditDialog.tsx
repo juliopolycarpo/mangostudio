@@ -139,6 +139,7 @@ export function IdentityEditDialog({ identity, defaultName, onClose }: IdentityE
   return (
     <Dialog
       testId="identity-edit-dialog"
+      onSubmit={handleSave}
       onClose={onClose}
       title={formatMessage(nameEditable ? labels.dialogTitle : labels.customizeDialogTitle, {
         name: identity.name,
@@ -159,12 +160,7 @@ export function IdentityEditDialog({ identity, defaultName, onClose }: IdentityE
           <Button variant="secondary" onClick={onClose}>
             {labels.cancel}
           </Button>
-          <Button
-            variant="primary"
-            disabled={blocked}
-            loading={save.isPending}
-            onClick={handleSave}
-          >
+          <Button type="submit" variant="primary" disabled={blocked} loading={save.isPending}>
             {labels.save}
           </Button>
         </>

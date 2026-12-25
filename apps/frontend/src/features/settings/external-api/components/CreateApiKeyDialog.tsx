@@ -134,6 +134,7 @@ export function CreateApiKeyDialog({ onClose }: CreateApiKeyDialogProps) {
     <Dialog
       title={labels.title}
       description={labels.description}
+      onSubmit={handleSubmit}
       onClose={onClose}
       closeDisabled={pending}
       notice={submitError ? <Callout tone="danger">{submitError}</Callout> : undefined}
@@ -142,7 +143,8 @@ export function CreateApiKeyDialog({ onClose }: CreateApiKeyDialogProps) {
           <Button variant="secondary" disabled={pending} onClick={onClose}>
             {labels.cancelButton}
           </Button>
-          <Button loading={pending} onClick={handleSubmit}>
+          {/* `handleSubmit` checks the days itself, with a message in the app's language. */}
+          <Button type="submit" formNoValidate loading={pending}>
             {pending ? labels.creatingButton : labels.createButton}
           </Button>
         </>

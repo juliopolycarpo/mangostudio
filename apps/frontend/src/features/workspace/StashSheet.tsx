@@ -114,7 +114,13 @@ export function StashSheet({
           </IconButton>
         }
       >
-        <div className="space-y-3">
+        <form
+          className="space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
           <Input
             value={message}
             onChange={(event) => setMessage(event.target.value)}
@@ -129,16 +135,15 @@ export function StashSheet({
             {labels.includeUntracked}
           </label>
           <Button
-            type="button"
+            type="submit"
             variant="secondary"
             className="w-full"
             loading={saveMutation.isPending}
             disabled={pending}
-            onClick={() => void save()}
           >
             {saveMutation.isPending ? labels.saving : labels.save}
           </Button>
-        </div>
+        </form>
 
         {stashesQuery.error ? <Callout tone="danger" title={labels.loadError} /> : null}
         {stashesQuery.isLoading ? (
