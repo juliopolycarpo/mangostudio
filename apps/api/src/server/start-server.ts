@@ -20,6 +20,7 @@ import {
 import { hubListenOptions } from '../lib/hub-connection-limits';
 import { issueHubControlToken } from '../lib/hub-control';
 import { ensureRuntimeDirs } from '../lib/mango-paths';
+import { closePrivateDataToOtherAccounts } from '../lib/private-files';
 import { readProcessStartToken } from '../lib/process-start-token';
 import { getSourceFrontendDir } from '../lib/runtime-paths';
 import {
@@ -85,6 +86,8 @@ let stopRuntimeScopeReaps: (() => void) | null = null;
 
 /** Start the API server and return a handle. // Usage: await startServer({ writeStateFile: true }) */
 export async function startServer(options: StartOptions = {}): Promise<ServerHandle> {
+  // Before anything opens the database: see the note on locks there.
+  closePrivateDataToOtherAccounts(getConfig());
   const path = getConfig().database.path;
   if (path !== ':memory:') {
     releaseCaptureLock = await acquireCaptureLock(path);

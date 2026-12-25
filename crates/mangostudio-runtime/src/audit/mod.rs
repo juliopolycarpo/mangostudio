@@ -19,6 +19,9 @@ use crate::ports::audit::{Audit, AuditEntry, Outcome, lock};
 use crate::ports::wall_clock::{WallClock, format_iso8601_millis};
 use crate::runtime_home::atomic::{Rename, RenameRetryPolicy, StdRename, rename_with_retry};
 use crate::runtime_home::lock::{LockPolicy, with_slot_lock};
+use crate::runtime_home::owner_only::{
+    close_to_other_accounts, create_private_dir_all, private_file_options,
+};
 
 /// Written before any hub has identified itself.
 const UNIDENTIFIED_HUB: &str = "unidentified hub";
@@ -145,6 +148,7 @@ struct State {
     buffered: VecDeque<String>,
     dropped: usize,
     error_maybe_present: bool,
+    old_files_closed: bool,
 }
 
 impl State {
@@ -246,6 +250,7 @@ impl FileAudit {
                 // A previous process may have left a sidecar. The first
                 // successful drain checks once without doing I/O in `new`.
                 error_maybe_present: true,
+                old_files_closed: false,
             })),
             write_lock: Arc::new(Mutex::new(())),
             drain_gate: Arc::new(tokio::sync::Mutex::new(())),
@@ -316,6 +321,17 @@ impl FileAudit {
         PathBuf::from(name)
     }
 
+    /// Older versions made the log readable for everybody. Once per sink, before its first line.
+    fn close_old_files(&self) {
+        if std::mem::replace(&mut lock(&self.state).old_files_closed, true) {
+            return;
+        }
+        close_to_other_accounts(&self.path);
+        for index in 1..=self.max_files {
+            close_to_other_accounts(&self.generation_path(index));
+        }
+    }
+
     fn rotate(&self) -> std::io::Result<()> {
         self.rotate_with(&StdRename)
     }
@@ -351,8 +367,9 @@ impl FileAudit {
         // even the sidecar `.error` file explaining why — a silent no-op
         // audit log instead of a directory that gets created on demand.
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
+            create_private_dir_all(parent)?;
         }
+        self.close_old_files();
         let incoming_len = (line.len() + 1) as u64;
         let is_full = || {
             let current_len = std::fs::metadata(&self.path)
@@ -371,10 +388,7 @@ impl FileAudit {
             .map_err(std::io::Error::other)??;
         }
         use std::io::Write as _;
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
+        let mut file = private_file_options().append(true).open(&self.path)?;
         // One write: the system appends each write whole, but another sink's record can land
         // between two of them.
         file.write_all(format!("{line}\n").as_bytes())
@@ -383,7 +397,12 @@ impl FileAudit {
     fn set_error(&self, message: &str) {
         // Even a failed write may have created a partial sidecar.
         lock(&self.state).error_maybe_present = true;
-        let _ = std::fs::write(&self.error_path, format!("{message}\n"));
+        use std::io::Write as _;
+        let _ = private_file_options()
+            .write(true)
+            .truncate(true)
+            .open(&self.error_path)
+            .and_then(|mut file| file.write_all(format!("{message}\n").as_bytes()));
     }
 
     fn clear_error(&self) {
@@ -966,6 +985,36 @@ mod tests {
                 "capabilities {capabilities} expected: {expected:?} | received: {received:?}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_log_is_closed_to_other_accounts_new_or_old() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let scratch = ScratchDir::created("audit-private");
+        let mode = |name: &str| {
+            let mode = std::fs::metadata(scratch.join(name))
+                .unwrap()
+                .permissions()
+                .mode();
+            format!("{name} {:o}", mode & 0o777)
+        };
+        for old in ["old.log", "old.log.1"] {
+            std::fs::write(scratch.join(old), "{}\n").unwrap();
+            let readable = std::fs::Permissions::from_mode(0o644);
+            std::fs::set_permissions(scratch.join(old), readable).unwrap();
+        }
+
+        for log in ["new.log", "old.log"] {
+            FileAudit::new(scratch.join(log), Arc::new(FixedWallClock::new(UNIX_EPOCH)))
+                .write_or_buffer("{}".to_string());
+        }
+
+        assert_eq!(
+            [mode("new.log"), mode("old.log"), mode("old.log.1")],
+            ["new.log 600", "old.log 640", "old.log.1 640"],
+            "expected a new log for the owner only, and old ones closed to others"
+        );
     }
 
     #[tokio::test]

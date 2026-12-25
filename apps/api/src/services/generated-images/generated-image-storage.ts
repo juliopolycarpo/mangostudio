@@ -1,8 +1,8 @@
-import { mkdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { getConfig } from '../../lib/config';
+import { writePrivateFile } from '../../lib/private-files';
 import { resolveContainedPath } from '../../utils/paths';
 
 const MIME_TO_EXTENSION = {
@@ -54,13 +54,8 @@ export function normalizeGeneratedImageMimeType(mimeType: string): SupportedMime
 }
 
 export async function saveGeneratedImage(input: SaveGeneratedImageInput): Promise<string> {
-  const directory = getConfig().images.dir;
-  mkdirSync(directory, { recursive: true });
-
   const filename = createFilename(input.mimeType, input.filenamePrefix ?? 'generated');
-  const outputPath = join(directory, filename);
-
-  await Bun.write(outputPath, toWritableData(input));
+  await writePrivateFile(join(getConfig().images.dir, filename), toWritableData(input));
 
   return `${IMAGE_URL_PREFIX}${filename}`;
 }

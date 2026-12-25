@@ -6,6 +6,10 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::runtime_home::owner_only::{
+    close_to_other_accounts, create_private_dir_all, private_file_options,
+};
+
 /// Resolves the hub-supplied `log_path` on this machine.
 ///
 /// An absolute path is used as is; `.mango/…` (the hub's remote default) lands under the user's
@@ -41,15 +45,21 @@ pub(crate) struct FileInstallLog;
 impl InstallLog for FileInstallLog {
     fn prepare(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            create_private_dir_all(parent)?;
+            // An installer's output can hold tokens. Older versions left the folder, and the logs
+            // in it, readable for everybody.
+            close_to_other_accounts(parent);
         }
-        std::fs::File::create(path).map(drop)
+        private_file_options()
+            .write(true)
+            .truncate(true)
+            .open(path)
+            .map(drop)
     }
 
     fn append(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        std::fs::OpenOptions::new()
+        private_file_options()
             .append(true)
-            .create(true)
             .open(path)?
             .write_all(bytes)
     }
@@ -128,5 +138,35 @@ mod tests {
         FileInstallLog.prepare(&path).unwrap();
 
         assert_eq!(std::fs::read(&path).unwrap(), b"", "expected an empty log");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prepare_keeps_other_accounts_out_of_the_log_and_its_folder() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |path: &Path| {
+            let mode = std::fs::metadata(path).unwrap().permissions().mode();
+            format!("{:o}", mode & 0o777)
+        };
+        let scratch = ScratchDir::created("install-file-log-private");
+        let new_folder = scratch.join("new");
+        let old_folder = scratch.join("old");
+        std::fs::create_dir(&old_folder).unwrap();
+        std::fs::set_permissions(&old_folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        for folder in [&new_folder, &old_folder] {
+            FileInstallLog.prepare(&folder.join("run.log")).unwrap();
+        }
+
+        assert_eq!(
+            [
+                mode(&new_folder),
+                mode(&new_folder.join("run.log")),
+                mode(&old_folder),
+                mode(&old_folder.join("run.log")),
+            ],
+            ["700", "600", "750", "600"],
+            "expected new entries for the owner only, and an old folder closed to others"
+        );
     }
 }

@@ -406,6 +406,28 @@ What a failure costs depends on what failed:
 Migrations run at `FULL`, before the connection is lowered, so they keep the same durability as before
 this change and the window in which a power loss can interrupt an upgrade is no larger than it was.
 
+### Who can read the data
+
+On Linux and macOS the hub makes `~/.mango` and the folders for uploads, images and undo copies with
+mode 0700, and the files in them, the database, `config.toml` and `.env` with 0600. Only the
+account that runs the hub can read them. On Windows the access list of the profile folder applies.
+
+Older versions let every account of the machine read them. At each start the hub removes the access
+of others from those folders, also when they are configured outside `~/.mango`, and from the
+database, `config.toml` and `.env`. It does not touch links, or files that another account owns. The
+access of the group stays, in case you gave it to a backup account. New files are closed to the
+group all the same, so let such an account run `mangostudio backup` as the hub's user, or copy the
+data as root.
+
+With a host folder mounted at `/data`, the container's user owns the data. Read it on the host as
+root, or through `docker exec`.
+
+A disk without permissions, such as exFAT and some network shares, keeps the access its mount
+options give. The hub starts anyway. When the disk refuses the change, the log has a
+`still_open_to_other_accounts` line with the paths.
+
+The runtime treats `audit.log` and the logs of installs the same way on every machine.
+
 ## Reverse Proxy
 
 ### nginx

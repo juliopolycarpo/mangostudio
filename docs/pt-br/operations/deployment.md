@@ -324,6 +324,28 @@ As migrações rodam em `FULL`, antes de a conexão ser rebaixada, então mantê
 desta mudança, e a janela em que uma queda de energia pode interromper uma atualização não é maior do que
 era.
 
+### Quem pode ler os dados
+
+No Linux e no macOS, o hub cria `~/.mango` e as pastas de uploads, imagens e cópias para desfazer com
+modo 0700, e os arquivos nelas, o banco, `config.toml` e `.env` com 0600. Só a conta que roda o hub
+pode lê-los. No Windows vale a lista de acesso da pasta do perfil.
+
+Versões antigas deixavam qualquer conta da máquina lê-los. A cada início, o hub remove o acesso de
+outros dessas pastas, também quando estão configuradas fora de `~/.mango`, e do banco, de
+`config.toml` e de `.env`. Ele não toca em links nem em arquivos de outra conta. O acesso do grupo
+fica, caso você o tenha dado a uma conta de backup. Mesmo assim, arquivos novos são fechados ao
+grupo: faça essa conta executar `mangostudio backup` como o usuário do hub, ou copie os dados como
+root.
+
+Com uma pasta do host montada em `/data`, os dados pertencem ao usuário do contêiner. Leia-os no host
+como root ou por `docker exec`.
+
+Um disco sem permissões, como exFAT e alguns compartilhamentos de rede, mantém o acesso definido
+pelas opções de montagem. O hub inicia assim mesmo. Quando o disco recusa a mudança, o log tem uma
+linha `still_open_to_other_accounts` com os caminhos.
+
+O runtime trata `audit.log` e os logs de instalações do mesmo modo em cada máquina.
+
 ## Reverse Proxy
 
 ### nginx

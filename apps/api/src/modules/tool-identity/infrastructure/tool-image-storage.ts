@@ -7,10 +7,11 @@
  * line rather than the only one.
  */
 
-import { mkdir, rm, rmdir } from 'node:fs/promises';
+import { rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { getConfig } from '../../../lib/config';
+import { writePrivateFile } from '../../../lib/private-files';
 import { generateId } from '../../../utils/id';
 import { resolveContainedPath } from '../../../utils/paths';
 
@@ -45,8 +46,7 @@ export async function writeToolImage(relativePath: string, bytes: Uint8Array): P
   if (!absolutePath) {
     throw new Error('Refusing to write a tool image outside its directory.');
   }
-  await mkdir(dirname(absolutePath), { recursive: true });
-  await Bun.write(absolutePath, bytes);
+  await writePrivateFile(absolutePath, bytes);
 }
 
 /**
