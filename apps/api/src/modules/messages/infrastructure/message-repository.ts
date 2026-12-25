@@ -9,6 +9,7 @@ import { type Kysely, sql } from 'kysely';
 
 import { boolToInt, parseStyleParams, serializeStyleParams } from '../../../db/serializers';
 import type { Database, MessageSelect } from '../../../db/types';
+import { appendReplayedAttachmentNames } from '../../../services/providers/core/attachment-content';
 import { listAttachmentsByMessageIds } from '../../attachments/infrastructure/attachment-repository';
 import { listGeneratedImagesByMessageIds } from '../../generated-images/infrastructure/generated-image-repository';
 import { type GalleryCursor, type GalleryEntry, tiedRowidCeiling } from '../domain/gallery-cursor';
@@ -407,11 +408,25 @@ export async function loadHistory(
     return foldCheckpointDeltasIntoRows(await q.execute(), snapshot);
   });
 
-  return sliceRowsAfterCompactionBoundary(rows.reverse()).map((row) => ({
-    id: row.id,
-    role: row.role,
-    text: row.expandedText ?? row.text,
-  }));
+  const kept = sliceRowsAfterCompactionBoundary(rows.reverse());
+  const textOf = await replayedTextReader(kept, db);
+  return kept.map((row) => ({ id: row.id, role: row.role, text: textOf(row) }));
+}
+
+/** Reads a stored message as the model gets it later: slash command expanded, attachments named. */
+async function replayedTextReader(
+  rows: ReadonlyArray<{ readonly id: string }>,
+  db: Kysely<Database>
+): Promise<(row: { id: string; text: string; expandedText: string | null }) => string> {
+  const attachmentsByMessageId = await listAttachmentsByMessageIds(
+    rows.map((row) => row.id),
+    db
+  );
+  return (row) =>
+    appendReplayedAttachmentNames(
+      row.expandedText ?? row.text,
+      attachmentsByMessageId.get(row.id) ?? []
+    );
 }
 
 /** Whether the user has already sent a message in the chat, an image request included. */
@@ -455,6 +470,7 @@ export async function loadRichHistory(
     return foldCheckpointDeltasIntoRows(await q.execute(), snapshot);
   });
   const rows = sliceRowsAfterCompactionBoundary(fetched.reverse());
+  const textOf = await replayedTextReader(rows, db);
 
   // A corrupt message stays in the history as plain text (`parts` undefined): its
   // `text` is the same denormalized copy `loadHistory` sends, and dropping the
@@ -464,7 +480,7 @@ export async function loadRichHistory(
     return {
       id: row.id,
       role: row.role,
-      text: row.expandedText ?? row.text,
+      text: textOf(row),
       // The model is told which results the user, not it, asked for.
       parts: parts && annotateUserRetriedToolResults(parts),
       providerState: row.providerState ?? null,
