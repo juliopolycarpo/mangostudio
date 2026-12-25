@@ -18,6 +18,9 @@ export { type MessagesPage, MessagesPageSchema } from './messages-page';
 export { PAGE_LIMIT_DEFAULT, PAGE_LIMIT_MAX } from './page-limit';
 export {
   type Chat,
+  type ChatActivityList,
+  ChatActivityListSchema,
+  type ChatActivityState,
   type ChatAttachment,
   type ChatAttachmentKind,
   ChatAttachmentKindSchema,

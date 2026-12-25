@@ -1,4 +1,5 @@
 import {
+  ChatActivityListSchema,
   ChatDeletionPreviewSchema,
   ChatListPageSchema,
   ChatOverviewSchema,
@@ -25,6 +26,7 @@ import { type Elysia, status, t } from 'elysia';
 import { getDb } from '../../../db/database';
 import { generationDeadlineResponse } from '../../../lib/generation-deadline-response';
 import { requireAuth } from '../../../plugins/auth-middleware';
+import { listChatActivity } from '../../generation/application/active-turn-registry';
 import { NoModelAvailableError } from '../../generation/application/resolve-model';
 import { ProviderReplyError } from '../../generation/application/turn-failure';
 import { modelUnavailableResponse } from '../../generation/http/model-unavailable-response';
@@ -139,6 +141,11 @@ export const chatRoutes = (app: Elysia) =>
           );
         }
       )
+
+      /** The chats with a live turn, and which of them wait for the person. */
+      .get('/activity', { response: { 200: ChatActivityListSchema } }, ({ user }) => ({
+        items: listChatActivity(user?.id ?? ''),
+      }))
 
       /** Folders and weekly use over all of the authenticated user's chats. */
       .get('/overview', { response: { 200: ChatOverviewSchema } }, ({ user }) =>

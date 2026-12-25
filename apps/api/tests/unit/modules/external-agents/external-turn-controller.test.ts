@@ -42,7 +42,14 @@ import { reconcileExternalTurns } from '../../../../src/modules/external-agents/
 import type { CancellableSleep } from '../../../../src/modules/external-agents/application/external-turn-submission';
 import { readContinuation } from '../../../../src/modules/external-agents/infrastructure/external-session-continuation-repository';
 import { listAttemptsForMessage } from '../../../../src/modules/external-agents/infrastructure/external-turn-attempt-repository';
-import { cancelActiveTurn } from '../../../../src/modules/generation/application/active-turn-registry';
+import {
+  cancelActiveTurn,
+  listChatActivity,
+} from '../../../../src/modules/generation/application/active-turn-registry';
+import {
+  resetReplyShutdownForTest,
+  stopRunningReplies,
+} from '../../../../src/modules/generation/application/reply-shutdown';
 import { foldCheckpointDeltasIntoRows } from '../../../../src/modules/messages/infrastructure/message-checkpoint-deltas';
 import {
   createRealtimeBus,
@@ -1543,6 +1550,81 @@ describe('external turn controller', () => {
       (part): part is ExternalApprovalPart => part.type === 'external_approval'
     );
     expect(approval).toMatchObject({ decision: 'approve', decisionSource: 'user' });
+  });
+
+  describe('what the chat list is told', () => {
+    const activity = () => listChatActivity(userId);
+    const waiting = () => [{ chatId, state: 'waiting' as const }];
+    const answering = () => [{ chatId, state: 'answering' as const }];
+
+    async function startWaitingTurn() {
+      const rig = harness();
+      const running = startTurn(rig.controller);
+      await waitForTurnStart(rig.runtime);
+      expect(activity()).toEqual(answering());
+      rig.runtime.emit({
+        type: 'approval_requested',
+        request: {
+          requestId: 'req-1',
+          kind: 'command',
+          title: 'Run the migration',
+          options: [{ id: 'approve', isDestructive: false }],
+          expiresAtMs: Date.now() + 60_000,
+        },
+      });
+      await waitFor(() => rig.approvals.pendingCount(chatId) === 1, 'the approval to register');
+      expect(activity()).toEqual(waiting());
+      return { ...rig, running };
+    }
+
+    it('stops saying a chat waits once the person answers', async () => {
+      const { controller, runtime, running } = await startWaitingTurn();
+
+      await controller.answerApproval({ userId, chatId, requestId: 'req-1', optionId: 'approve' });
+
+      expect(activity()).toEqual(answering());
+      runtime.emit({ type: 'completed' });
+      await running;
+      expect(activity()).toEqual([]);
+    });
+
+    it('stops saying a chat waits once the agent gives its question up', async () => {
+      const { runtime, running } = await startWaitingTurn();
+
+      runtime.emit({
+        type: 'approval_resolved',
+        requestId: 'req-1',
+        decision: { optionId: 'none', source: 'expired' },
+      });
+
+      await waitFor(() => activity()[0]?.state === 'answering', 'the wait to end');
+      runtime.emit({ type: 'completed' });
+      await running;
+    });
+
+    type Rig = Awaited<ReturnType<typeof startWaitingTurn>>;
+    const ends: readonly [string, (rig: Rig) => unknown][] = [
+      ['finishes', ({ runtime }) => runtime.emit({ type: 'completed' })],
+      [
+        'fails',
+        ({ runtime }) =>
+          runtime.emit({ type: 'error', error: { code: 'adapter-stream', message: 'it died' } }),
+      ],
+      ['is stopped', () => cancelActiveTurn(assistantMessageId, userId, chatId, 'user_cancelled')],
+      ['loses its runtime', ({ runtime }) => runtime.dropConnection()],
+      ['is ended by the hub stopping', () => stopRunningReplies({ graceMs: 0 })],
+    ];
+
+    it.each(ends)('lists nothing once a waiting turn %s', async (_name, end) => {
+      const rig = await startWaitingTurn();
+      try {
+        await end(rig);
+        await rig.running;
+        expect(activity()).toEqual([]);
+      } finally {
+        resetReplyShutdownForTest();
+      }
+    });
   });
 
   it('marks an approval outstanding at the end of a turn as expired', async () => {

@@ -77,6 +77,13 @@ export const ACTIVITY_TOPIC = 'activity' as const;
  * already had.
  */
 export const CHATS_TOPIC = 'chats' as const;
+/**
+ * "A live turn started, ended, began to wait for the person or stopped waiting."
+ *
+ * Its own topic because a wait changes no chat: on {@link CHATS_TOPIC} every
+ * approval would refetch the loaded pages of the chat list.
+ */
+export const CHAT_ACTIVITY_TOPIC = 'chat-activity' as const;
 
 const GIT_TOPIC_PREFIX = 'git:' as const;
 const REPO_TOPIC_PREFIX = 'repo:' as const;
@@ -326,12 +333,23 @@ const RealtimeChatsInvalidateMessageSchema = Type.Object(
   { additionalProperties: false }
 );
 
+const RealtimeChatActivityInvalidateMessageSchema = Type.Object(
+  {
+    type: Type.Literal('invalidate'),
+    topic: Type.Literal(CHAT_ACTIVITY_TOPIC),
+    /** Keeps the invalidate union ergonomic while rejecting scopes on this topic. */
+    scopes: Type.Optional(Type.Never()),
+  },
+  { additionalProperties: false }
+);
+
 export const RealtimeInvalidateMessageSchema = Type.Union([
   RealtimeSettingsInvalidateMessageSchema,
   RealtimeEnvironmentsInvalidateMessageSchema,
   RealtimeExternalAgentsInvalidateMessageSchema,
   RealtimeActivityInvalidateMessageSchema,
   RealtimeChatsInvalidateMessageSchema,
+  RealtimeChatActivityInvalidateMessageSchema,
   RealtimeGitInvalidateMessageSchema,
   RealtimeRepoInvalidateMessageSchema,
 ]);

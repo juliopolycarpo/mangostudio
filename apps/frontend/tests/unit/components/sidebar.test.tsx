@@ -159,6 +159,55 @@ describe('sidebar chat row leading slot', () => {
   });
 });
 
+describe('sidebar chat activity', () => {
+  function rowButton(title: string): HTMLElement {
+    const button = screen.getByText(title).closest('button');
+    if (!button) throw new Error(`expected a row button for: ${title} | received: none`);
+    return button;
+  }
+
+  const activity = new Map([
+    ['c2', 'answering'],
+    ['c3', 'waiting'],
+  ] as const);
+
+  it('says in words which chat answers and which waits, in the row’s name', () => {
+    renderSidebar({ chatActivity: activity });
+
+    expect(rowButton('sse-soak load test')).toHaveAccessibleName('sse-soak load test , Answering');
+    expect(rowButton('Ancient refactor')).toHaveAccessibleName(
+      'Ancient refactor , Waiting for you'
+    );
+  });
+
+  it('tells the two apart by shape, inside the slot the chat icon had', () => {
+    renderSidebar({ chatActivity: activity });
+    const slotOf = (title: string) => rowButton(title).firstElementChild;
+
+    expect(slotOf('sse-soak load test')?.querySelector('[data-tone="accent"]')).not.toBeNull();
+    expect(slotOf('Ancient refactor')?.querySelector('svg.lucide-hand')).not.toBeNull();
+    expect(slotOf('Ancient refactor')).toHaveAttribute('title', 'Waiting for you');
+    for (const title of ['sse-soak load test', 'Ancient refactor']) {
+      expect(slotOf(title)).toHaveClass('size-5', 'shrink-0');
+      expect(slotOf(title)?.querySelector('.lucide-message-square')).toBeNull();
+    }
+  });
+
+  it('leaves the open chat’s row alone', () => {
+    renderSidebar({ chatActivity: new Map([['c1', 'waiting']]) });
+
+    expect(rowButton('Plugin LSP TypeScript')).toHaveAccessibleName('Plugin LSP TypeScript');
+  });
+
+  it('marks the chat the person left for another page', () => {
+    renderSidebar({ currentPage: 'home', chatActivity: new Map([['c1', 'waiting']]) });
+
+    expect(rowButton('Plugin LSP TypeScript')).toHaveAccessibleName(
+      'Plugin LSP TypeScript , Waiting for you'
+    );
+  });
+});
+
 describe('sidebar git badges', () => {
   const GIT_SUMMARIES = {
     c1: {

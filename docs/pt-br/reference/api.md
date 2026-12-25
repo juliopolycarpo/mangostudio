@@ -65,6 +65,7 @@ Aceitam apenas uma sessão de navegador; uma chave de API é recusada com 403
 | -------- | --------------------------------- | ---- | ------------------------------------------------ |
 | `GET`    | `/api/chats`                      | Sim  | Paginar chats do usuário                         |
 | `GET`    | `/api/chats/overview`             | Sim  | Totais por pasta e harness                       |
+| `GET`    | `/api/chats/activity`             | Sim  | Chats com turno ativo e quais esperam por você   |
 | `GET`    | `/api/chats/:id`                  | Sim  | Um chat pelo id                                  |
 | `GET`    | `/api/chats/:id/deletion-preview` | Sim  | Número de imagens que a exclusão tira da galeria |
 | `POST`   | `/api/chats`                      | Sim  | Criar novo chat                                  |
@@ -94,6 +95,15 @@ comuns e não responde a uma busca com menos de três caracteres.
 `GET /api/chats/:id` devolve o chat como a lista o mostra, para um cliente que guarda só algumas
 páginas da lista. Um chat inexistente e um chat de outra conta respondem igualmente 404 com
 `code: "NOT_FOUND"`.
+
+`GET /api/chats/activity` devolve `{ items: [{ chatId, state }] }` (`ChatActivityList` de
+`@mangostudio/shared/chat`), um item para cada chat da conta com um turno ativo. `state` é
+`waiting` enquanto o turno está parado esperando a pessoa (uma aprovação de ferramenta ou uma
+pergunta de um agente externo, ou um formulário MCP) e `answering` nos demais casos. Um chat
+ausente não tem turno ativo. O hub responde pela memória, então a lista fica vazia depois de um
+reinício. Um cartão de pergunta do `ask_user_question` encerra o turno, por isso esse chat não
+aparece. Respostas escritas por `POST /api/respond` e `POST /api/generate` também não aparecem.
+Leia a lista de novo a cada quadro do [tópico `chat-activity`](../architecture/realtime.md).
 
 Atualize um chat com `PUT /api/chats/:id` e `UpdateChatBodySchema`.
 

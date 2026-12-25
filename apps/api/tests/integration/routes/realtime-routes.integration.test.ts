@@ -4,6 +4,7 @@ import { API_KEY_HEADER } from '@mangostudio/shared/api-keys';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import {
   ACTIVITY_TOPIC,
+  CHAT_ACTIVITY_TOPIC,
   CHATS_TOPIC,
   ENVIRONMENTS_TOPIC,
   EXTERNAL_AGENTS_TOPIC,
@@ -574,6 +575,23 @@ describe('realtime WebSocket subscriptions', () => {
 
     bus.publish(user.id, { type: 'invalidate', topic: CHATS_TOPIC });
     expect(await client.nextMessage()).toEqual({ type: 'invalidate', topic: CHATS_TOPIC });
+  });
+
+  it('lets a signed-in tab subscribe to chat activity', async () => {
+    const { bus, httpUrl, wsUrl } = await startServer();
+    const user = await signUp(httpUrl);
+    const client = connect(wsUrl, { Cookie: user.cookie });
+
+    await client.opened;
+    await client.nextMessage();
+    send(client.socket, { type: 'subscribe', topics: [CHAT_ACTIVITY_TOPIC] });
+    expect(await client.nextMessage()).toEqual({
+      type: 'subscribed',
+      topics: [CHAT_ACTIVITY_TOPIC],
+    });
+
+    bus.publish(user.id, { type: 'invalidate', topic: CHAT_ACTIVITY_TOPIC });
+    expect(await client.nextMessage()).toEqual({ type: 'invalidate', topic: CHAT_ACTIVITY_TOPIC });
   });
 
   it('delivers settings invalidations only to subscribed sockets for the same user', async () => {

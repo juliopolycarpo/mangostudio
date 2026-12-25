@@ -58,6 +58,7 @@ They take a browser session only; an API key is refused with 403 `API_KEY_SCOPE_
 | -------- | --------------------------------- | ---- | -------------------------------------------------- |
 | `GET`    | `/api/chats`                      | Yes  | Page user's chats                                  |
 | `GET`    | `/api/chats/overview`             | Yes  | Totals per folder and harness                      |
+| `GET`    | `/api/chats/activity`             | Yes  | Chats with a live turn, and which wait for you     |
 | `GET`    | `/api/chats/:id`                  | Yes  | One chat by id                                     |
 | `GET`    | `/api/chats/:id/deletion-preview` | Yes  | Number of images a delete takes out of the gallery |
 | `POST`   | `/api/chats`                      | Yes  | Create new chat                                    |
@@ -88,6 +89,15 @@ a query shorter than three characters.
 `GET /api/chats/:id` returns the chat as the list shows it, for a client that holds only some pages
 of the list. A chat that does not exist and one another account owns both answer 404 with
 `code: "NOT_FOUND"`.
+
+`GET /api/chats/activity` returns `{ items: [{ chatId, state }] }` (`ChatActivityList` from
+`@mangostudio/shared/chat`), one item for each chat of the account with a live turn. `state` is
+`waiting` while the turn is stopped on the person (a tool approval or a question from an external
+agent, or an MCP form) and `answering` otherwise. A chat that is not listed has no live turn. The
+hub answers from memory, so the list is empty after a restart. A question card from
+`ask_user_question` ends its turn, so that chat is not listed. Replies written by
+`POST /api/respond` and `POST /api/generate` are not listed either. Read it again on each frame of
+the [`chat-activity` topic](../architecture/realtime.md#topics).
 
 `GET /api/chats/:id/todos` returns `{ todos, updatedAt }` (`ChatTodosResponse` from
 `@mangostudio/shared/todos`); `updatedAt` is `null` when the chat has no todo list yet.

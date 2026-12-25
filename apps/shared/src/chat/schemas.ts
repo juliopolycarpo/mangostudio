@@ -190,6 +190,26 @@ export const ChatListPageSchema = Type.Object({
 
 export type ChatListPage = Static<typeof ChatListPageSchema>;
 
+/**
+ * What a chat with a live turn is doing: `waiting` while the turn is stopped on
+ * the person (an approval, an external agent's question, an MCP form), else
+ * `answering`.
+ */
+const ChatActivityStateSchema = Type.Union([Type.Literal('answering'), Type.Literal('waiting')]);
+
+export type ChatActivityState = Static<typeof ChatActivityStateSchema>;
+
+/**
+ * Body of `GET /api/chats/activity`: the account's chats with a live turn. A
+ * chat that is not listed has none. Read apart from the chat list, so a turn or
+ * a wait that begins or ends costs one small read and no page of the list.
+ */
+export const ChatActivityListSchema = Type.Object({
+  items: Type.Array(Type.Object({ chatId: Type.String(), state: ChatActivityStateSchema })),
+});
+
+export type ChatActivityList = Static<typeof ChatActivityListSchema>;
+
 /** Every chat that shares a working folder on one machine, as one entry. */
 const ChatFolderSchema = Type.Object({
   environmentId: Type.String(),

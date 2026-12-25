@@ -1,11 +1,13 @@
 import {
   CHAT_SEARCH_MAX_LENGTH,
+  type ChatActivityList,
+  type ChatActivityState,
   type ChatListPage,
   type MessagesPage,
   PAGE_LIMIT_DEFAULT,
   type UpdateChatBody,
 } from '@mangostudio/shared/chat';
-import { CHATS_TOPIC } from '@mangostudio/shared/realtime';
+import { CHAT_ACTIVITY_TOPIC, CHATS_TOPIC } from '@mangostudio/shared/realtime';
 import {
   infiniteQueryOptions,
   keepPreviousData,
@@ -337,6 +339,43 @@ export function useDeleteChatMutation() {
       void queryClient.invalidateQueries({ queryKey: chatKeys.overview() });
     },
   });
+}
+
+// ---------------------------------------------------------------------------
+// Chat activity
+// ---------------------------------------------------------------------------
+
+/** Its own root: a chats-topic frame must not refetch it, nor this one the list. */
+const chatActivityKey = ['chat-activity'] as const;
+
+const activityByChat = (list: ChatActivityList): ReadonlyMap<string, ChatActivityState> =>
+  new Map(list.items.map((item) => [item.chatId, item.state]));
+
+/**
+ * Which chats are answering and which wait for the person, by chat id. A chat
+ * that is absent is doing neither. It covers every chat of the account, so a
+ * row on a later page or in a search has its state as soon as it is shown.
+ *
+ * @example
+ * const activity = useChatActivity();
+ * activity?.get(chat.id); // 'waiting' | 'answering' | undefined
+ */
+export function useChatActivity(): ReadonlyMap<string, ChatActivityState> | undefined {
+  const queryClient = useQueryClient();
+  useRealtimeInvalidation(CHAT_ACTIVITY_TOPIC, 'chat-activity', async (signal) => {
+    // A first read under way may predate this change, and invalidating would only join it.
+    if (signal.type !== 'subscribed') {
+      await queryClient.cancelQueries({ queryKey: chatActivityKey });
+    }
+    await invalidateForSignal(queryClient, signal, { queryKey: chatActivityKey });
+  });
+  return useQuery({
+    queryKey: chatActivityKey,
+    queryFn: ({ signal }) => unwrapApi(client.api.chats.activity.get({ fetch: { signal } })),
+    select: activityByChat,
+    // With the socket down nothing else says a turn ended.
+    refetchOnWindowFocus: 'always',
+  }).data;
 }
 
 // ---------------------------------------------------------------------------

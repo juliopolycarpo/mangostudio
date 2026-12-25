@@ -11,6 +11,7 @@
   "/api/auth/sign-up-status": ["get"],
   "/api/chats/": ["get", "post"],
   "/api/chats/adopt-external-session": ["post"],
+  "/api/chats/activity": ["get"],
   "/api/chats/overview": ["get"],
   "/api/chats/title-suggestion": ["post"],
   "/api/chats/{id}": ["delete", "get", "put"],

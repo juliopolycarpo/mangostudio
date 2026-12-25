@@ -99,14 +99,15 @@ source of truth and refresh relevant queries after `subscribed` (and after
 
 ### Topics
 
-| Topic          | Authorization                    | Optional scopes                                                         |
-| -------------- | -------------------------------- | ----------------------------------------------------------------------- |
-| `settings`     | Any authenticated cookie session | `app`, `provider`, `tool`, `agent`, `mcp`, `tool-identity`              |
-| `environments` | Any authenticated cookie session | None                                                                    |
-| `activity`     | Any authenticated cookie session | None                                                                    |
-| `chats`        | Any authenticated cookie session | None                                                                    |
-| `git:<chatId>` | The user must own `<chatId>`     | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
-| `repo:<key>`   | Any authenticated cookie session | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
+| Topic           | Authorization                    | Optional scopes                                                         |
+| --------------- | -------------------------------- | ----------------------------------------------------------------------- |
+| `settings`      | Any authenticated cookie session | `app`, `provider`, `tool`, `agent`, `mcp`, `tool-identity`              |
+| `environments`  | Any authenticated cookie session | None                                                                    |
+| `activity`      | Any authenticated cookie session | None                                                                    |
+| `chats`         | Any authenticated cookie session | None                                                                    |
+| `chat-activity` | Any authenticated cookie session | None                                                                    |
+| `git:<chatId>`  | The user must own `<chatId>`     | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
+| `repo:<key>`    | Any authenticated cookie session | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
 
 `activity` is one topic for every activity kind rather than one per producer.
 The feed is a single query, so a per-kind topic would only ever fan back into
@@ -135,6 +136,14 @@ and delete, which do not move that column, publish on their own. So does a rever
 of a turn's files, because a page reads its todos and its Revert buttons again on
 the same frames.
 `chat-list-signal-boundary.test.ts` enforces both.
+
+`chat-activity` means the answer of `GET /api/chats/activity` changed: a live turn started or
+ended, or it began or stopped waiting for the person. A wait changes no chat, so it has its own
+topic and never refetches the chat list. The active-turn registry
+(`apps/api/src/modules/generation/application/active-turn-registry.ts`) publishes it through
+`publishChatActivityInvalidation`, so a turn that ends in any way announces it and takes its waits
+with it. The sidebar reads the list again on each frame and after each `subscribed` ack, which
+covers a hub restart.
 
 `repo:<key>` is the repository-wide counterpart of `git:<chatId>`. A git or
 GitHub write publishes the same scopes on both: the per-chat frame reaches the

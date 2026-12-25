@@ -72,6 +72,7 @@ import {
   type ActiveExternalTurn,
   findActiveTurnByChat,
   registerActiveTurn,
+  setTurnWait,
 } from '../../generation/application/active-turn-registry';
 import {
   finalizeCheckpointedAiResponse,
@@ -935,7 +936,12 @@ export function createExternalTurnController(
         );
       }
 
-      if (application.approvalRequested) bindApproval(application.approvalRequested);
+      if (application.approvalRequested) {
+        bindApproval(application.approvalRequested);
+        setTurnWait(input.chatId, application.approvalRequested.requestId, true);
+      }
+      // The vendor's own end of a request: answered, expired or withdrawn.
+      if (event.type === 'approval_resolved') setTurnWait(input.chatId, event.requestId, false);
 
       void writer.write({ force: application.durable });
       if (application.terminal) {
@@ -1592,6 +1598,7 @@ export function createExternalTurnController(
         ...(live?.external.nativeTurnId ? { nativeTurnId: live.external.nativeTurnId } : {}),
       });
       if (result.status !== 'accepted') return result;
+      setTurnWait(input.chatId, input.requestId, false);
       // The vendor's `approval_resolved` echo is optional, and a turn that ends
       // without one would leave the card pending for `finish` to seal as
       // expired — a durable record contradicting the authorization that was

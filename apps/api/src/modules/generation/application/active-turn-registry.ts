@@ -1,6 +1,8 @@
+import type { ChatActivityList, ChatActivityState } from '@mangostudio/shared/chat';
 import type { ExternalAgentTargetId } from '@mangostudio/shared/external-agents';
 import type { TurnInterruptionReasonCode } from '@mangostudio/shared/turn-recovery';
 
+import { publishChatActivityInvalidation } from '../../../services/realtime/chat-activity-invalidation';
 import { trackRunningReply } from './reply-shutdown';
 
 /**
@@ -36,6 +38,8 @@ export interface ActiveTurnSnapshot {
 }
 
 const activeTurns = new Map<string, ActiveTurn>();
+/** What each turn waits for the person to answer. It goes with its turn, however that one ends. */
+const turnWaits = new WeakMap<ActiveTurn, Set<string>>();
 
 /** A live turn already holds this message; the caller must not start another. */
 export class ActiveTurnConflictError extends Error {
@@ -62,10 +66,42 @@ export function registerActiveTurn(messageId: string, turn: ActiveTurn): () => v
   if (activeTurns.has(messageId)) throw new ActiveTurnConflictError(messageId);
   const releaseReply = trackRunningReply(turn.userId, turn.abort);
   activeTurns.set(messageId, turn);
+  publishChatActivityInvalidation(turn.userId);
   return () => {
     releaseReply();
-    if (activeTurns.get(messageId) === turn) activeTurns.delete(messageId);
+    if (activeTurns.get(messageId) !== turn) return;
+    activeTurns.delete(messageId);
+    publishChatActivityInvalidation(turn.userId);
   };
+}
+
+/**
+ * Records that the chat's live turn waits for the person on `waitId`, or no
+ * longer does. A chat with no live turn has nobody waiting, so it is ignored.
+ *
+ * // Usage: setTurnWait(chatId, request.requestId, true)
+ */
+export function setTurnWait(chatId: string, waitId: string, isPending: boolean): void {
+  for (const turn of activeTurns.values()) {
+    if (turn.chatId !== chatId) continue;
+    const waits = turnWaits.get(turn) ?? new Set<string>();
+    const wasWaiting = waits.size > 0;
+    if (isPending) waits.add(waitId);
+    else waits.delete(waitId);
+    turnWaits.set(turn, waits);
+    if (waits.size > 0 !== wasWaiting) publishChatActivityInvalidation(turn.userId);
+  }
+}
+
+/** The account's chats with a live turn, and whether each waits for the person. */
+export function listChatActivity(userId: string): ChatActivityList['items'] {
+  const states = new Map<string, ChatActivityState>();
+  for (const turn of activeTurns.values()) {
+    if (turn.userId !== userId) continue;
+    if (turnWaits.get(turn)?.size) states.set(turn.chatId, 'waiting');
+    else if (!states.has(turn.chatId)) states.set(turn.chatId, 'answering');
+  }
+  return [...states].map(([chatId, state]) => ({ chatId, state }));
 }
 
 export function isActiveTurn(messageId: string): boolean {

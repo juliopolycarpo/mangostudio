@@ -1,6 +1,7 @@
 import { ERROR_CODES, type ErrorCode } from '@mangostudio/shared/errors';
 import {
   ACTIVITY_TOPIC,
+  CHAT_ACTIVITY_TOPIC,
   CHATS_TOPIC,
   ENVIRONMENTS_TOPIC,
   EXTERNAL_AGENTS_TOPIC,
@@ -63,6 +64,7 @@ const USER_SCOPED_TOPICS: ReadonlySet<string> = new Set<string>([
   EXTERNAL_AGENTS_TOPIC,
   ACTIVITY_TOPIC,
   CHATS_TOPIC,
+  CHAT_ACTIVITY_TOPIC,
 ]);
 
 /**
