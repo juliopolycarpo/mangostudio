@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from '
 
 import { DEFAULT_WORKSPACE_SETTINGS } from '@mangostudio/shared/app-settings';
 import { en } from '@mangostudio/shared/i18n';
-import { screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { screen, waitFor } from '@testing-library/react';
 
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { setTestSession } from '../../support/setup/auth-client-stub';
@@ -47,8 +48,10 @@ const FS_LISTING = {
   separator: '/',
 };
 
-function renderChatPage(overrides: Partial<React.ComponentProps<typeof ChatPage>> = {}) {
-  const props: React.ComponentProps<typeof ChatPage> = {
+function chatPageProps(
+  overrides: Partial<React.ComponentProps<typeof ChatPage>> = {}
+): React.ComponentProps<typeof ChatPage> {
+  return {
     chatId: 'chat-1',
     onSubmit: jest.fn(),
     disabled: false,
@@ -72,7 +75,10 @@ function renderChatPage(overrides: Partial<React.ComponentProps<typeof ChatPage>
     onSelectWorkdir: jest.fn(),
     ...overrides,
   };
-  return { ...render(<ChatPage {...props} />), props };
+}
+
+function renderChatPage(overrides: Partial<React.ComponentProps<typeof ChatPage>> = {}) {
+  return render(<ChatPage {...chatPageProps(overrides)} />);
 }
 
 describe('ChatPage folder picker', () => {
@@ -156,6 +162,48 @@ describe('ChatPage folder picker', () => {
       ).toEqual({ recent: offersLocalFolders, useDefault: offersLocalFolders });
     }
   );
+
+  it('lists the folders of the new machine after the chat moves to another one', async () => {
+    const machineListing = (folder: string) => ({
+      body: { ...FS_LISTING, entries: [{ name: folder, path: `/srv/${folder}`, hidden: false }] },
+    });
+    const expectListedFolder = (environmentId: string, folder: string) =>
+      waitFor(() => {
+        const listed = ['local-project', 'box-project'].filter((name) => screen.queryByText(name));
+        expect(
+          listed,
+          `(${environmentId}): expected folders: ${folder} | received: ${listed.join(', ')}`
+        ).toEqual([folder]);
+      });
+
+    fetchScenario.respondWithJson(
+      'GET',
+      '/api/workspace/fs?chatId=chat-1',
+      machineListing('local-project')
+    );
+    // Reopening the picker inside the app's stale time answers from the cache.
+    const appQueryClient = new QueryClient({
+      defaultOptions: { queries: { staleTime: 30_000, retry: false } },
+    });
+    const chatOn = (environmentId: string, isWorkdirPickerOpen: boolean) => (
+      <QueryClientProvider client={appQueryClient}>
+        <ChatPage {...chatPageProps({ workdir: null, environmentId, isWorkdirPickerOpen })} />
+      </QueryClientProvider>
+    );
+    const page = render(chatOn('local', true));
+    await expectListedFolder('local', 'local-project');
+    page.rerender(chatOn('local', false));
+
+    // Same chat and same request: only the machine behind the chat changed.
+    fetchScenario.respondWithJson(
+      'GET',
+      '/api/workspace/fs?chatId=chat-1',
+      machineListing('box-project')
+    );
+    page.rerender(chatOn('ubuntu-box', true));
+
+    await expectListedFolder('ubuntu-box', 'box-project');
+  });
 
   it('asks for the picker chunk at once for a chat with no folder, which opens it on its own', () => {
     const preload = spyOn(lazyWorkdirPickerDialog, 'preload');
