@@ -1,6 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 
 import { type CompiledQuery, type KyselyPlugin } from 'kysely';
 
@@ -8,8 +6,6 @@ import { getDb } from '../../../../src/db/database';
 import {
   listChatGeneratedImageFilenames,
   releaseGeneratedImageFiles,
-  sweepUnreferencedGeneratedImages,
-  UNREFERENCED_IMAGE_GRACE_MS,
 } from '../../../../src/modules/generated-images/application/reclaim-generated-images';
 import { listReferencedGeneratedImageFilenames } from '../../../../src/modules/generated-images/infrastructure/generated-image-references';
 import { generatedImageFilenameFromUrl } from '../../../../src/services/generated-images/generated-image-storage';
@@ -20,8 +16,6 @@ import {
   insertImagePartCheckpointDelta,
   useGeneratedImageDirectory,
 } from '../../../support/generated-image-fixtures';
-
-const HOUR_MS = 60 * 60 * 1000;
 
 let images: GeneratedImageDirectory;
 
@@ -174,7 +168,7 @@ describe('listReferencedGeneratedImageFilenames paging', () => {
     });
   });
 
-  it('only reports the names it was asked to keep, so a sweep never holds every reference', async () => {
+  it('only reports the names it was asked to keep, so a delete never holds every reference', async () => {
     const user = await insertTestUser();
     const chat = await insertTestChat(user.id);
     const wantedUrl = await images.save();
@@ -203,18 +197,20 @@ describe('releaseGeneratedImageFiles', () => {
       artifactImageUrl: sharedUrl,
     });
 
-    const removed = await releaseGeneratedImageFiles(
+    const left = await releaseGeneratedImageFiles(
       getDb(),
       new Set([orphanUrl, sharedUrl].map(filenameOf))
     );
 
-    expect({ removed, orphan: images.exists(orphanUrl), shared: images.exists(sharedUrl) }).toEqual(
-      { removed: 1, orphan: false, shared: true }
-    );
+    expect({ left, orphan: images.exists(orphanUrl), shared: images.exists(sharedUrl) }).toEqual({
+      left: [],
+      orphan: false,
+      shared: true,
+    });
   });
 
   it('does nothing for an empty set', async () => {
-    expect(await releaseGeneratedImageFiles(getDb(), new Set())).toBe(0);
+    expect(await releaseGeneratedImageFiles(getDb(), new Set())).toEqual([]);
   });
 
   it('keeps a file a streaming turn of another chat references only through a checkpoint delta', async () => {
@@ -229,14 +225,54 @@ describe('releaseGeneratedImageFiles', () => {
     });
     await insertImagePartCheckpointDelta({ messageId: streaming, seq: 1, imageUrl: sharedUrl });
 
-    const removed = await releaseGeneratedImageFiles(
+    const left = await releaseGeneratedImageFiles(
       getDb(),
       new Set([orphanUrl, sharedUrl].map(filenameOf))
     );
 
-    expect({ removed, orphan: images.exists(orphanUrl), shared: images.exists(sharedUrl) }).toEqual(
-      { removed: 1, orphan: false, shared: true }
+    expect({ left, orphan: images.exists(orphanUrl), shared: images.exists(sharedUrl) }).toEqual({
+      left: [],
+      orphan: false,
+      shared: true,
+    });
+  });
+
+  it('keeps files that only the text, expanded text, reference image, provider state or chat state of another chat names', async () => {
+    const user = await insertTestUser();
+    const keeperChat = await insertTestChat(user.id);
+    const sharedUrls = {
+      text: await images.save(),
+      expandedText: await images.save(),
+      referenceImage: await images.save(),
+      providerState: await images.save(),
+      chatState: await images.save(),
+    };
+    const messageId = await insertImageMessage({
+      chatId: keeperChat.id,
+      userId: user.id,
+      text: `see ${sharedUrls.text}`,
+      providerState: JSON.stringify({ toolResult: sharedUrls.providerState }),
+    });
+    await getDb()
+      .updateTable('messages')
+      .set({
+        expandedText: `Review this: ${sharedUrls.expandedText}`,
+        referenceImage: sharedUrls.referenceImage,
+      })
+      .where('id', '=', messageId)
+      .execute();
+    await getDb()
+      .updateTable('chats')
+      .set({ lastProviderState: JSON.stringify({ image: sharedUrls.chatState }) })
+      .where('id', '=', keeperChat.id)
+      .execute();
+
+    await releaseGeneratedImageFiles(getDb(), new Set(Object.values(sharedUrls).map(filenameOf)));
+
+    const removed = Object.entries(sharedUrls).flatMap(([column, url]) =>
+      images.exists(url) ? [] : column
     );
+    expect(removed).toEqual([]);
   });
 
   it('reads references a bounded page at a time instead of loading them all', async () => {
@@ -258,142 +294,5 @@ describe('releaseGeneratedImageFiles', () => {
       .map((statement) => statement.sql)
       .filter((sqlText) => !/\blimit\b/i.test(sqlText));
     expect(unboundedStatements).toEqual([]);
-  });
-});
-
-describe('sweepUnreferencedGeneratedImages', () => {
-  it('removes an old unreferenced file and keeps a young one', async () => {
-    const oldOrphan = await images.save();
-    const youngOrphan = await images.save();
-    await images.age(oldOrphan, UNREFERENCED_IMAGE_GRACE_MS + HOUR_MS);
-    await images.age(youngOrphan, HOUR_MS);
-
-    const removed = await sweepUnreferencedGeneratedImages(getDb());
-
-    expect({
-      removed,
-      oldOrphan: images.exists(oldOrphan),
-      youngOrphan: images.exists(youngOrphan),
-    }).toEqual({ removed: 1, oldOrphan: false, youngOrphan: true });
-  });
-
-  it('keeps old files that an artifact row, a legacy image, a message part or message text still references', async () => {
-    const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    const artifactUrl = await images.save();
-    const legacyUrl = await images.save();
-    // A turn checkpoints its image part before the artifact rows exist, so a
-    // part is the only thing keeping a visible image's file alive.
-    const partUrl = await images.save();
-    const textUrl = await images.save();
-    await insertImageMessage({ chatId: chat.id, userId: user.id, artifactImageUrl: artifactUrl });
-    await insertImageMessage({ chatId: chat.id, userId: user.id, legacyImageUrl: legacyUrl });
-    await insertImageMessage({
-      chatId: chat.id,
-      userId: user.id,
-      parts: [{ type: 'generated_image', status: 'completed', imageUrl: partUrl }],
-    });
-    await insertImageMessage({ chatId: chat.id, userId: user.id, text: `see ${textUrl}` });
-    const everything = [artifactUrl, legacyUrl, partUrl, textUrl];
-    for (const url of everything) await images.age(url, UNREFERENCED_IMAGE_GRACE_MS + HOUR_MS);
-
-    const removed = await sweepUnreferencedGeneratedImages(getDb());
-
-    expect({ removed, kept: everything.map((url) => images.exists(url)) }).toEqual({
-      removed: 0,
-      kept: [true, true, true, true],
-    });
-  });
-
-  it('keeps an old file that only a streaming turn checkpoint delta references', async () => {
-    const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    const deltaOnlyUrl = await images.save();
-    const streaming = await insertImageMessage({
-      chatId: chat.id,
-      userId: user.id,
-      isGenerating: true,
-    });
-    await insertImagePartCheckpointDelta({ messageId: streaming, seq: 1, imageUrl: deltaOnlyUrl });
-    await images.age(deltaOnlyUrl, UNREFERENCED_IMAGE_GRACE_MS + HOUR_MS);
-
-    const removed = await sweepUnreferencedGeneratedImages(getDb());
-
-    expect({ removed, deltaOnlyKept: images.exists(deltaOnlyUrl) }).toEqual({
-      removed: 0,
-      deltaOnlyKept: true,
-    });
-  });
-
-  it('keeps old files that a reference image, provider state or chat state still references', async () => {
-    const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    const referenceUrl = await images.save();
-    const providerStateUrl = await images.save();
-    const chatStateUrl = await images.save();
-    const messageId = await insertImageMessage({
-      chatId: chat.id,
-      userId: user.id,
-      providerState: JSON.stringify({ toolResult: providerStateUrl }),
-    });
-    await getDb()
-      .updateTable('messages')
-      .set({ referenceImage: referenceUrl })
-      .where('id', '=', messageId)
-      .execute();
-    await getDb()
-      .updateTable('chats')
-      .set({ lastProviderState: JSON.stringify({ image: chatStateUrl }) })
-      .where('id', '=', chat.id)
-      .execute();
-    const everything = [referenceUrl, providerStateUrl, chatStateUrl];
-    for (const url of everything) await images.age(url, UNREFERENCED_IMAGE_GRACE_MS + HOUR_MS);
-
-    const removed = await sweepUnreferencedGeneratedImages(getDb());
-
-    expect({ removed, kept: everything.map((url) => images.exists(url)) }).toEqual({
-      removed: 0,
-      kept: [true, true, true],
-    });
-  });
-
-  it('keeps an old file that only a message expandedText references', async () => {
-    const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    const expandedOnlyUrl = await images.save();
-    const messageId = await insertImageMessage({ chatId: chat.id, userId: user.id });
-    await getDb()
-      .updateTable('messages')
-      .set({ text: '/review', expandedText: `Review this: ${expandedOnlyUrl}` })
-      .where('id', '=', messageId)
-      .execute();
-    await images.age(expandedOnlyUrl, UNREFERENCED_IMAGE_GRACE_MS + HOUR_MS);
-
-    const removed = await sweepUnreferencedGeneratedImages(getDb());
-
-    expect({ removed, expandedOnlyKept: images.exists(expandedOnlyUrl) }).toEqual({
-      removed: 0,
-      expandedOnlyKept: true,
-    });
-  });
-
-  it('leaves files this app did not write alone, however old', async () => {
-    const foreign = join(images.dir, 'holiday-photo.png');
-    writeFileSync(foreign, 'not ours');
-    const past = new Date(Date.now() - 10 * UNREFERENCED_IMAGE_GRACE_MS);
-    utimesSync(foreign, past, past);
-
-    const removed = await sweepUnreferencedGeneratedImages(getDb());
-
-    expect({ removed, foreignKept: existsSync(foreign) }).toEqual({
-      removed: 0,
-      foreignKept: true,
-    });
-  });
-
-  it('treats a missing images directory as empty', async () => {
-    images.cleanup();
-
-    expect(await sweepUnreferencedGeneratedImages(getDb())).toBe(0);
   });
 });

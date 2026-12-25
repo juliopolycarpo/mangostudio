@@ -1,5 +1,4 @@
 import { existsSync, mkdtempSync } from 'node:fs';
-import { utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -16,8 +15,6 @@ export interface GeneratedImageDirectory {
   readonly dir: string;
   /** Writes a real image through the production writer; returns its `/images/...` URL. */
   save(): Promise<string>;
-  /** Backdates the file behind `imageUrl`, as if it was written `ageMs` ago. */
-  age(imageUrl: string, ageMs: number): Promise<void>;
   exists(imageUrl: string): boolean;
   cleanup(): void;
 }
@@ -37,10 +34,6 @@ export function useGeneratedImageDirectory(): GeneratedImageDirectory {
   return {
     dir,
     save: () => saveGeneratedImage({ data: PNG_BYTES, mimeType: 'image/png' }),
-    age: async (imageUrl, ageMs) => {
-      const then = new Date(Date.now() - ageMs);
-      await utimes(fileOf(imageUrl), then, then);
-    },
     exists: (imageUrl) => existsSync(fileOf(imageUrl)),
     cleanup: () => removeFixtureDirSync({ role: 'generated-image-fixtures', path: dir }),
   };

@@ -80,8 +80,7 @@ async function removeLeftovers(
 ): Promise<AccountLeftovers> {
   const attachments = await releaseAttachmentFiles(leftovers.attachments);
   const toolImages = await releaseToolImages(leftovers.toolImages);
-  // The daily sweep of unreferenced images retries the ones this could not remove.
-  await releaseGeneratedImageFiles(db, new Set(leftovers.generatedImages));
+  const generatedImages = await releaseGeneratedImageFiles(db, new Set(leftovers.generatedImages));
   const checkpointBlobs = await keepFailed(leftovers.checkpointBlobs, (blobKey) =>
     releaseCheckpointBlobs(db, [blobKey])
   );
@@ -97,7 +96,7 @@ async function removeLeftovers(
   return {
     attachments,
     toolImages,
-    generatedImages: [],
+    generatedImages,
     checkpointBlobs,
     installRuns,
     keychainEntries,

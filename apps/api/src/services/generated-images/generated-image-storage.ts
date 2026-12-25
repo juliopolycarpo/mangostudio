@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { readdir, rm, stat } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { getConfig } from '../../lib/config';
@@ -68,7 +68,7 @@ export async function saveGeneratedImage(input: SaveGeneratedImageInput): Promis
 /**
  * The shape `createFilename` writes: `<prefix>-<epoch ms>-<uuid>.<ext>`. The
  * images directory is user-configurable, so reclaiming only names that match
- * keeps a sweep away from files the app did not write.
+ * never touches files the app did not write.
  */
 const GENERATED_IMAGE_FILENAME_PATTERN = new RegExp(
   `^[A-Za-z0-9_-]+-\\d{10,}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:${Object.values(
@@ -104,39 +104,6 @@ export function findGeneratedImageFilenames(text: string): string[] {
     if (filename && isGeneratedImageFilename(filename)) filenames.push(filename);
   }
   return filenames;
-}
-
-export interface StoredGeneratedImageFile {
-  filename: string;
-  modifiedAtMs: number;
-}
-
-/**
- * Lists the generated image files in the configured images directory. An
- * absent directory is empty, not an error: nothing has been generated yet.
- */
-export async function listStoredGeneratedImages(): Promise<StoredGeneratedImageFile[]> {
-  const directory = getConfig().images.dir;
-  let names: string[];
-  try {
-    names = await readdir(directory);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
-  }
-
-  const files: StoredGeneratedImageFile[] = [];
-  for (const filename of names) {
-    if (!isGeneratedImageFilename(filename)) continue;
-    try {
-      const info = await stat(join(directory, filename));
-      if (info.isFile()) files.push({ filename, modifiedAtMs: info.mtimeMs });
-    } catch (error) {
-      // Removed between the listing and the stat (another sweep, the user).
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-  }
-  return files;
 }
 
 /**

@@ -15,7 +15,7 @@ export interface ReferenceScanOptions {
   /** Only rows in the chats of this account. */
   userId?: string;
   /**
-   * Report only these names. A sweep or a chat delete asks about specific files,
+   * Report only these names. A chat or account delete asks about specific files,
    * so what the scan keeps in memory is bounded by that list, not by the
    * database. (Matching candidates in SQL with `instr` per name was measured and
    * is no faster than this scan at any candidate count: the `LIKE` pass over the
