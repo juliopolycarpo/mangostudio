@@ -70,6 +70,7 @@ assertType<Equals<HealthResponse['data'], { status: string; timestamp: number } 
 assertType<
   Equals<
     HealthResponse['error'],
+    | { status: 415; value: ApiErrorResponse }
     | { status: 429; value: ApiErrorResponse }
     | { status: 500; value: ApiErrorResponse }
     | { status: 503; value: ApiErrorResponse }
@@ -115,10 +116,10 @@ assertType<
 //    that followed. Each route is pinned on two facts, because a widened
 //    channel breaks both: the exact set of statuses the route can answer, and
 //    the body shape of every status the route itself declares. The statuses
-//    outside that declaration (401, 403, 422, 429) come from the shared auth,
-//    API-key, validation and rate-limit hooks every route inherits. The 504 is
+//    outside that declaration (401, 403, 415, 422, 429) come from the shared auth,
+//    API-key, content-type, validation and rate-limit hooks every route inherits. The 504 is
 //    the shared error handler's answer to a model that ran out of time.
-type InheritedHookStatus = 401 | 403 | 422 | 429;
+type InheritedHookStatus = 401 | 403 | 415 | 422 | 429;
 type ChatScopedStatus = InheritedHookStatus | 404 | 409 | 500 | 503 | 504;
 type InboxStatus = InheritedHookStatus | 500 | 503 | 504;
 

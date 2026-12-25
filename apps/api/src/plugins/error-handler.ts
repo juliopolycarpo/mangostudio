@@ -11,7 +11,7 @@
  */
 
 import { type ApiErrorResponse, ERROR_CODES } from '@mangostudio/shared/errors';
-import { Elysia, type ElysiaStatus, NotFound, ParseError, status, ValidationError } from 'elysia';
+import { Elysia, ElysiaStatus, NotFound, ParseError, status, ValidationError } from 'elysia';
 
 import { environmentUnavailableResponse } from '../lib/environment-unavailable';
 import { generationDeadlineResponse } from '../lib/generation-deadline-response';
@@ -84,9 +84,16 @@ export const errorHandler = new Elysia({ name: 'error-handler' })
       error,
       set,
     }):
+      | ElysiaStatus<415, ApiErrorResponse>
       | ElysiaStatus<503, ApiErrorResponse>
       | ElysiaStatus<504, ApiErrorResponse>
       | ElysiaStatus<500, ApiErrorResponse> => {
+      // Elysia throws this status, not an error class, for a body whose content type the
+      // route does not read. The caller's mistake, so it is not logged as a fault.
+      if (error instanceof ElysiaStatus && error.status === 415) {
+        return status(415, { error: 'Unsupported content type', code: ERROR_CODES.VALIDATION });
+      }
+
       // An environment that cannot be reached is a recoverable 503, not a fault.
       // It is not logged here: the connection manager logged the connect attempt
       // once, and a client polling a down environment must not log per request.
