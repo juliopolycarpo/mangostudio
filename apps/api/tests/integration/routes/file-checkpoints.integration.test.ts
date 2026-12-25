@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
-import { gitTopic, type RealtimeInvalidateEvent } from '@mangostudio/shared/realtime';
+import { CHATS_TOPIC, gitTopic, type RealtimeInvalidateEvent } from '@mangostudio/shared/realtime';
 import { fixtures } from '@mangostudio/shared/test-utils';
 import Value from 'typebox/value';
 
@@ -179,11 +179,15 @@ describe('POST /chats/:id/checkpoints/:messageId/revert', () => {
 
   /** The Git frames for this chat from here on, without the one the turn's own write queued. */
   function recordGitFrames(): RealtimeInvalidateEvent[] {
+    return recordFrames(gitTopic(chat.id));
+  }
+
+  function recordFrames(topic: RealtimeInvalidateEvent['topic']): RealtimeInvalidateEvent[] {
     resetGitRealtimeInvalidationsForTests();
     const frames: RealtimeInvalidateEvent[] = [];
     const bus = createRealtimeBus();
     bus.subscribe(user.id, (event) => {
-      if (event.topic === gitTopic(chat.id)) frames.push(event);
+      if (event.topic === topic) frames.push(event);
     });
     setRealtimeBusForTests(bus);
     return frames;
@@ -199,6 +203,20 @@ describe('POST /chats/:id/checkpoints/:messageId/revert', () => {
     expect(frames).toEqual([
       { type: 'invalidate', topic: gitTopic(chat.id), scopes: ['state', 'diffs'] },
     ]);
+  });
+
+  it('tells every tab once that the turn is reverted, and none after a refusal', async () => {
+    const path = join(workdir, 'made.txt');
+    await executeCreateFile({ path, content: 'made\n' }, turnContext());
+    const frames = recordFrames(CHATS_TOPIC);
+
+    writeFileSync(path, 'saved by the user\n');
+    expect((await revert()).status).toBe(409);
+    expect(frames).toEqual([]);
+
+    writeFileSync(path, 'made\n');
+    expect((await revert()).status).toBe(200);
+    expect(frames).toEqual([{ type: 'invalidate', topic: CHATS_TOPIC }]);
   });
 
   it('tells them after a refused revert too, which can stop with some files restored', async () => {

@@ -131,7 +131,9 @@ already had. The API publishes it through `publishChatListInvalidation`
 `persistImageTurn` in
 `apps/api/src/modules/generation/infrastructure/conversation-persistence.ts`.
 `persistTextTurnStart` and the turn resume announce a start; chat create, update
-and delete, which do not move that column, publish on their own.
+and delete, which do not move that column, publish on their own. So does a revert
+of a turn's files, because a page reads its todos and its Revert buttons again on
+the same frames.
 `chat-list-signal-boundary.test.ts` enforces both.
 
 `repo:<key>` is the repository-wide counterpart of `git:<chatId>`. A git or
