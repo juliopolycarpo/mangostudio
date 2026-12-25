@@ -171,13 +171,13 @@ describe('listMcpBridgeTools', () => {
     ]);
   });
 
-  it('skips tools whose namespaced name exceeds the provider limit', async () => {
+  it('keeps the server’s own name for a tool no vendor would accept by it', async () => {
     const userId = nextUserId();
     await insertServer(userId, 'srv');
     setMcpClientConnectorForTest(() =>
       Promise.resolve(
         echoTools([
-          { name: 'ok', description: '', inputSchema: { type: 'object' } },
+          { name: 'admin.tools.list', description: '', inputSchema: { type: 'object' } },
           { name: 'x'.repeat(80), description: '', inputSchema: { type: 'object' } },
         ])
       )
@@ -187,7 +187,10 @@ describe('listMcpBridgeTools', () => {
       environmentId: LOCAL_ENVIRONMENT_ID,
     });
 
-    expect(tools.map((tool) => tool.definition.name)).toEqual(['mcp__srv__ok']);
+    expect(tools.map((tool) => tool.name)).toEqual([
+      'mcp__srv__admin.tools.list',
+      `mcp__srv__${'x'.repeat(80)}`,
+    ]);
   });
 
   it('skips a failing server but keeps the other servers’ tools', async () => {

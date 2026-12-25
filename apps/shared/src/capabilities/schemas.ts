@@ -32,8 +32,6 @@ export const CapabilityReasonCodeSchema = Type.Union([
   Type.Literal('agent-allowlist'),
   /** The user disabled this tool in tool settings. */
   Type.Literal('tool-setting-disabled'),
-  /** The namespaced MCP name exceeds the provider tool-name cap. */
-  Type.Literal('name-over-provider-limit'),
   /** The selected execution environment does not provide this capability. */
   Type.Literal('environment-unsupported'),
   /** The connected machine's consent refuses this capability. */
@@ -67,7 +65,7 @@ export const CapabilityToolSourceSchema = Type.Union([
  * error text — the inspector is a read-only projection, not a debug dump.
  */
 export const CapabilityToolEntrySchema = Type.Object({
-  /** Normalized name as sent to the provider (`mcp__<slug>__<tool>` for MCP). */
+  /** Name the hub knows the tool by (`mcp__<slug>__<tool>` for MCP). */
   name: Type.String({ minLength: 1 }),
   /** Display title: builtin settings title, or the raw MCP tool name. */
   title: Type.String({ minLength: 1 }),

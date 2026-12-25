@@ -27,7 +27,7 @@ Todo provedor precisa implementar a interface `AIProvider` em `apps/api/src/serv
 | `listModels`              | sim         | Catálogo de modelos                         |
 | `healthcheck`             | sim         | Verifica as credenciais de um connector     |
 
-Todo turno de chat passa por `generateAgentTurnStream`. As capability flags em `ModelInfo.capabilities` informam ao catálogo e aos adapters o que um modelo aceita:
+Todo turno de chat passa por `generateAgentTurnStream`, chamado por `streamAgentTurn` (`core/tool-wire-names.ts`). Os nomes de ferramentas que o adapter recebe já estão em uma forma aceita pelos fornecedores, então ele os repassa como estão. As capability flags em `ModelInfo.capabilities` informam ao catálogo e aos adapters o que um modelo aceita:
 
 ```typescript
 capabilities: {

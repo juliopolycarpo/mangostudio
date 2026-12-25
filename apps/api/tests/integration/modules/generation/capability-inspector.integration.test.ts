@@ -76,8 +76,6 @@ import {
 const MODEL_ID = 'capability-e2e-model';
 const SECRET_ENV_VALUE = 'super-secret-env-value';
 const SECRET_COMMAND = 'secret-command-binary';
-/** Long enough that `mcp__alpha__<name>` exceeds the 64-char provider cap. */
-const OVERLONG_TOOL = 'l'.repeat(60);
 
 let user: UserFixture;
 let chatId: string;
@@ -261,10 +259,7 @@ describe('inspectChatCapabilities', () => {
       Promise.resolve(
         makeFakeMcpHandle({
           listTools: () =>
-            Promise.resolve([
-              { name: 'echo', description: '', inputSchema: { type: 'object' } },
-              { name: OVERLONG_TOOL, description: '', inputSchema: { type: 'object' } },
-            ]),
+            Promise.resolve([{ name: 'echo', description: '', inputSchema: { type: 'object' } }]),
         })
       )
     );
@@ -297,10 +292,7 @@ describe('inspectChatCapabilities', () => {
       Promise.resolve(
         makeFakeMcpHandle({
           listTools: () =>
-            Promise.resolve([
-              { name: 'echo', description: '', inputSchema: { type: 'object' } },
-              { name: OVERLONG_TOOL, description: '', inputSchema: { type: 'object' } },
-            ]),
+            Promise.resolve([{ name: 'echo', description: '', inputSchema: { type: 'object' } }]),
         })
       )
     );
@@ -314,10 +306,6 @@ describe('inspectChatCapabilities', () => {
     const disabledMcpTool = capabilities.tools.find((tool) => tool.name === 'mcp__alpha__echo');
     expect(disabledMcpTool?.state).toBe('disabled');
     expect(disabledMcpTool?.reason).toBe('tool-setting-disabled');
-
-    const overlong = capabilities.tools.find((tool) => tool.name.startsWith('mcp__alpha__llllll'));
-    expect(overlong?.state).toBe('unavailable');
-    expect(overlong?.reason).toBe('name-over-provider-limit');
 
     const alpha = capabilities.mcpServers.find((server) => server.slug === 'alpha');
     expect(alpha?.state).toBe('enabled');

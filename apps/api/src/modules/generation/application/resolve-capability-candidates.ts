@@ -16,7 +16,7 @@ import type { RuntimeCapabilityAllow } from '@mangostudio/shared/runtime-home';
 import type { ToolSettingsCategory } from '@mangostudio/shared/tool-settings';
 
 import type { McpBridgeServerSnapshot } from '../../../services/mcp/tool-bridge';
-import { parseMcpToolName, toolNameMatches } from '../../../services/mcp/tool-naming';
+import { toolNameMatches } from '../../../services/mcp/tool-naming';
 import type { ToolDefinition } from '../../../services/providers/types';
 import { getSafeEffectiveToolSettings } from '../../../services/tools';
 import type { EffectiveToolSettings, RegisteredTool } from '../../../services/tools/types';
@@ -27,13 +27,12 @@ type ToolCandidateReason = Extract<
   | 'agent-tools-disabled'
   | 'agent-allowlist'
   | 'tool-setting-disabled'
-  | 'name-over-provider-limit'
   | 'environment-unsupported'
   | 'runtime-denied'
 >;
 
 export interface ToolCapabilityCandidate {
-  /** Normalized provider-facing name (`mcp__<slug>__<tool>` for MCP). */
+  /** Name the hub knows the tool by (`mcp__<slug>__<tool>` for MCP). */
   readonly name: string;
   /** Display title: builtin settings title, or the raw MCP tool name. */
   readonly title: string;
@@ -139,7 +138,7 @@ function resolveMcpCandidates(
     serverName: server.name,
   };
 
-  const candidates = server.tools.map((tool): ToolCapabilityCandidate => {
+  return server.tools.map((tool): ToolCapabilityCandidate => {
     const base = { name: tool.name, title: tool.toolName, ...provenance };
     // A refusing machine is snapshotted without a listing, so this normally has
     // no tools to reach. Kept as the fail-closed guard: a listed snapshot must
@@ -153,15 +152,6 @@ function resolveMcpCandidates(
     }
     return { ...base, definition: tool.definition };
   });
-
-  const overlong = server.overlongToolNames.map((name): ToolCapabilityCandidate => ({
-    name,
-    title: parseMcpToolName(name)?.toolName ?? name,
-    ...provenance,
-    reason: 'name-over-provider-limit',
-  }));
-
-  return [...candidates, ...overlong];
 }
 
 function runtimeDenied(

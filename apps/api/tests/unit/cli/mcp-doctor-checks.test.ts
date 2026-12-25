@@ -83,25 +83,6 @@ describe('collectMcpDoctorChecks', () => {
     expect(probe.detail).toBe('connection refused');
   });
 
-  it('warns about overlong tool names', async () => {
-    const longName = 'y'.repeat(60);
-    const results = await collectMcpDoctorChecks(
-      [makeRow()],
-      { probe: true, serverRunning: false },
-      makeDeps({
-        probeServer: () =>
-          Promise.resolve({
-            ok: true,
-            tools: [{ name: longName, description: '', inputSchema: {} }],
-          }),
-      })
-    );
-
-    const tools = find(results, 'MCP github tools');
-    expect(tools.status).toBe('warn');
-    expect(tools.detail).toContain('exceeds 64 chars');
-  });
-
   it('adds a note when a server is running during a probe', async () => {
     const results = await collectMcpDoctorChecks(
       [makeRow()],

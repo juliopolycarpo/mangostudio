@@ -2,19 +2,15 @@
  * Namespaced MCP tool names: `mcp__<serverSlug>__<toolName>`. The slug charset
  * (lowercase alphanumerics and single dashes, no underscores) guarantees the
  * first `__` after the prefix unambiguously terminates the slug. This file is
- * the only place that builds or parses the format.
+ * the only place that builds or parses the format. The tool half is the server's
+ * own name, whatever it holds; `providers/core/tool-wire-names.ts` gives a vendor
+ * a form it accepts.
  */
 
 import { MCP_SERVER_SLUG_PATTERN } from '@mangostudio/shared/mcp';
 
 const MCP_TOOL_PREFIX = 'mcp__';
 const MCP_TOOL_SEPARATOR = '__';
-
-/**
- * Some providers cap tool names around 64 characters; longer names are
- * skipped at definition time rather than failing the provider request.
- */
-export const MCP_TOOL_NAME_MAX_LENGTH = 64;
 
 const slugPattern = new RegExp(MCP_SERVER_SLUG_PATTERN);
 

@@ -751,8 +751,6 @@ function mcpServer(overrides: Partial<McpServerSelect> = {}): McpServerSelect {
   };
 }
 
-const MCP_LONG_TOOL = 'y'.repeat(60);
-
 const MCP_CASES: readonly SectionCase[] = [
   {
     name: 'a healthy stdio server, probed, beside a running hub',
@@ -778,7 +776,7 @@ const MCP_CASES: readonly SectionCase[] = [
     ],
   },
   {
-    name: 'a command off PATH, a failed probe and overlong tool names',
+    name: 'a command off PATH and a failed probe',
     rows: () =>
       collectMcpDoctorChecks(
         [mcpServer()],
@@ -801,58 +799,6 @@ const MCP_CASES: readonly SectionCase[] = [
         detail: 'uvx not found on PATH (spawn would ENOENT)',
       },
       { label: 'MCP github probe', status: 'fail', detail: 'connection refused' },
-    ],
-  },
-  {
-    name: 'tool names past the length cap',
-    rows: () =>
-      collectMcpDoctorChecks(
-        [mcpServer()],
-        { probe: true, serverRunning: false },
-        {
-          resolveCommandOnPath: () => true,
-          probeServer: () =>
-            Promise.resolve({
-              ok: true,
-              tools: [{ name: MCP_LONG_TOOL, description: '', inputSchema: {} }],
-            }),
-        }
-      ),
-    expected: [
-      { label: 'MCP github', status: 'ok', detail: 'stdio, enabled' },
-      { label: 'MCP github command', status: 'ok', detail: 'uvx resolvable on PATH' },
-      { label: 'MCP github probe', status: 'ok', detail: 'connected, 1 tool(s)' },
-      {
-        label: 'MCP github tools',
-        status: 'warn',
-        detail: `1 tool name exceeds 64 chars and is skipped: mcp__github__${MCP_LONG_TOOL}`,
-      },
-    ],
-  },
-  {
-    name: 'several tool names past the length cap',
-    rows: () =>
-      collectMcpDoctorChecks(
-        [mcpServer()],
-        { probe: true, serverRunning: false },
-        {
-          resolveCommandOnPath: () => true,
-          probeServer: () =>
-            Promise.resolve({
-              ok: true,
-              tools: [
-                { name: MCP_LONG_TOOL, description: '', inputSchema: {} },
-                { name: `${MCP_LONG_TOOL}z`, description: '', inputSchema: {} },
-              ],
-            }),
-        }
-      ).then((rows) => rows.filter((row) => row.label === 'MCP github tools')),
-    expected: [
-      {
-        label: 'MCP github tools',
-        status: 'warn',
-        detail: `2 tool names exceed 64 chars and are skipped: mcp__github__${MCP_LONG_TOOL}, mcp__github__${MCP_LONG_TOOL}z`,
-      },
     ],
   },
   {

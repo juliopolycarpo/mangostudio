@@ -153,8 +153,14 @@ a socket a reverse proxy may already have terminated — so those are not judged
 Each server tool is exposed as `mcp__<slug>__<tool>`
 (`apps/api/src/services/mcp/tool-naming.ts`). The slug charset forbids underscores, so the
 first `__` after the `mcp__` prefix unambiguously terminates the slug. Tool descriptions are
-prefixed with `[<server name>]` so the model can tell servers apart. Names longer than 64
-characters are dropped at definition time rather than failing the provider request.
+prefixed with `[<server name>]` so the model can tell servers apart.
+
+`<tool>` is the server's own name, unchanged, and it is what agent tool lists, tool settings and
+messages store. MCP allows names that vendors refuse: Anthropic and OpenAI accept only letters,
+digits, `_` and `-`, up to 64 characters, and refuse the whole request over one bad name. For such
+a tool only the request to the vendor differs: `mcp__srv__admin.tools.list` goes out as
+`mcp__srv__admin_tools_list_<hash of the real name>`, and calls are mapped back
+(`apps/api/src/services/providers/core/tool-wire-names.ts`).
 
 An agent's tool allowlist (`toolNames`) admits MCP tools three ways:
 

@@ -93,7 +93,6 @@ function makeSnapshot(
         definition: { name, description: '', parameters: { type: 'object', properties: {} } },
       };
     }),
-    overlongToolNames: [],
     listed: true,
     runtimeDenied: false,
     ...overrides,
@@ -187,24 +186,6 @@ describe('resolveToolCandidates', () => {
     });
 
     expect(candidates[0]?.reason).toBe('tool-setting-disabled');
-  });
-
-  it('reports overlong MCP names with provenance and keeps them out of the definitions', () => {
-    const overlongName = `mcp__srv__${'x'.repeat(80)}`;
-    const candidates = resolveCandidates({
-      profile: makeProfile(),
-      toolSettings: new Map(),
-      registeredTools: [],
-      mcpServers: [makeSnapshot('srv', ['ping'], { overlongToolNames: [overlongName] })],
-    });
-
-    const overlong = candidates.find((candidate) => candidate.name === overlongName);
-    expect(overlong?.reason).toBe('name-over-provider-limit');
-    expect(overlong?.serverSlug).toBe('srv');
-    expect(overlong?.title).toBe('x'.repeat(80));
-    expect(effectiveToolDefinitions(candidates).map((definition) => definition.name)).toEqual([
-      'mcp__srv__ping',
-    ]);
   });
 
   it('builds a dynamic definition from the saved parameters', () => {

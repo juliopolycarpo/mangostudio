@@ -160,7 +160,6 @@ export const messages: CoreMessages = {
         'agent-tools-disabled': 'the agent profile disables tools',
         'agent-allowlist': 'not in the agent tool allowlist',
         'tool-setting-disabled': 'disabled in tool settings',
-        'name-over-provider-limit': 'name exceeds the provider limit',
         'environment-unsupported': 'not supported by the selected environment',
         'runtime-denied': 'refused by {environmentName}',
         'server-disabled': 'server is disabled',
