@@ -95,8 +95,8 @@ this repository on `main` for that exact SHA (push, schedule or manual dispatch)
 whose latest attempt has `Analyze (rust)` and `Analyze (rust, windows)` both
 successful, from a workflow file with the qualification revision's bytes. A
 candidate covers the SHA when it is the SHA itself, or when the compare API shows
-a complete linear range (either direction, under 300 files, both sides of
-renames) with no path matching `CODEQL_RUST_PATTERN`. The comparison is against the last analyzed commit, never
+a complete linear range (either direction, both sides of
+renames, and in halves when it is over GitHub's 300-file limit) with no path matching `CODEQL_RUST_PATTERN`. The comparison is against the last analyzed commit, never
 the push's parent: a superseded main run can leave a Rust change without an
 analysis, and the next commit then differs from the last analyzed one by that
 change. A skipped, uncovered SHA is rejected, as is any lookup failure, a partial
@@ -124,7 +124,7 @@ qualification revision's bytes, whose latest attempt has `Cargo Shim Gate`
 successful (Cargo Shim), or `Protocol Gate`, `TypeScript`, `cargo-deny` and
 `Schema equality and round trip` successful (Protocol CI). It covers the SHA
 when it is the SHA itself, or when a complete linear compare in either
-direction (under 300 files, both sides of renames) matches no Cargo Shim
+direction (longer ranges read in halves, both sides of renames) matches no Cargo Shim
 relevance path (`QUALIFICATION_PATHS`) or compiled protocol path
 (`needsCompiledProtocolValidation`, the predicate `protocol-ci.yml` itself uses;
 the known prose guides are not compiled paths). A SHA whose lane has no covering
