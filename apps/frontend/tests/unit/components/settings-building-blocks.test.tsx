@@ -52,7 +52,11 @@ describe('SettingsPage', () => {
     );
 
     const slot = screen.getByRole('button', { name: 'Add connector' }).parentElement;
-    expect(slot).toHaveClass('h-7', 'items-center');
+    expect(slot).toHaveClass('min-h-7', 'items-center');
+    // A 44px touch row that gives 8px back on each side keeps the 28px line's centre.
+    expect(slot).toHaveClass('pointer-coarse:min-h-11', 'pointer-coarse:-my-2');
+    // Buttons wider than a phone go to a second line, which a fixed height would not make room for.
+    expect(slot).toHaveClass('flex-wrap', 'max-w-full');
   });
 });
 

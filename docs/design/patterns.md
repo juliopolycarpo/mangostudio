@@ -29,7 +29,7 @@ screen's one `text-headline`.
 - **Page-level actions sit on the title's line.** Add, Refresh, Import or a caption such
   as "Last updated" go right of the heading in an `h-7` box centred on its 28px line, so a
   44px touch button and a 16px caption share the title's centre. `SettingsPage` does this
-  through `actions`; the Terminal page's title row does it by hand and raises its chips to
+  through `actions`, and lets the box grow when the buttons need a second line on a phone; the Terminal page's title row does it by hand and raises its chips to
   `h-7` to match.
 - **A page offers a destination once.** Studio has no card that says "Gallery" beside the
   recent strip's "View all" and the sidebar's Gallery item.

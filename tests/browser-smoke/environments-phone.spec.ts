@@ -12,29 +12,51 @@ const TABS = [
   ['/environments/health', 'health-list'],
   ['/environments/machine', 'machine-hub-card'],
 ] as const;
+/** Settings pages with buttons beside their title, by the name the page picker gives them. */
+const SETTINGS_PAGES = ['mcp', 'metrics', 'logs'] as const;
 /** Less than this and an introduction reads as a column of single words. */
 const READABLE_WIDTH = 240;
 
-/** A signed-in context of its own, with a second environment: the picker needs a choice. */
-async function contextWithPairedEnvironment(
-  browser: Browser,
-  label: string
-): Promise<BrowserContext> {
+/**
+ * A signed-in context of its own, with a paired and an SSH environment (the picker needs a
+ * choice, and an SSH card shows long commands) and an MCP server, so its page has every button.
+ */
+async function contextWithMachines(browser: Browser, label: string): Promise<BrowserContext> {
   const context = await newSignedInContext(browser, label, `${Date.now()}`);
-  const created = await context.request.post('/api/environments', {
-    data: { id: 'workshop', name: 'Workshop', transportKind: 'websocket', config: {} },
-  });
-  expect(created.status(), `expected the environment: 201 | received: ${created.status()}`).toBe(
-    201
-  );
+  for (const [path, data] of [
+    ['environments', { id: 'workshop', name: 'Workshop', transportKind: 'websocket', config: {} }],
+    [
+      'environments',
+      {
+        id: 'forge',
+        name: 'Forge',
+        transportKind: 'ssh',
+        config: { host: 'forge.example.internal', user: 'deploy' },
+      },
+    ],
+    [
+      'mcp/servers',
+      { name: 'Files', slug: 'files', transport: 'stdio', command: 'files-mcp', enabled: false },
+    ],
+  ] as const) {
+    const created = await context.request.post(`/api/${path}`, { data });
+    expect(created.status(), `(${path}) expected: 201 | received: ${created.status()}`).toBe(201);
+  }
   return context;
 }
 
-/** Fails when the page scrolls sideways or a header introduction is squeezed. */
-async function expectFitsPhone(page: Page, where: string, width: number): Promise<void> {
+/** Fails when the page scrolls sideways, or text or a button is past the edge of the screen. */
+async function expectNothingPastEdge(page: Page, where: string, width: number): Promise<void> {
   // Retried because cards arrive one probe at a time.
   await expect(async () => {
-    const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+    // The document never scrolls: the area under the header does, so both are measured.
+    const pageWidth = await page.evaluate(() =>
+      Math.max(
+        ...[document.documentElement, ...document.querySelectorAll('main .overflow-y-auto')].map(
+          (area) => area.scrollWidth
+        )
+      )
+    );
     expect(
       pageWidth,
       `(${where}) expected page width: ${width} px, no sideways scroll | received: ${pageWidth} px`
@@ -51,22 +73,36 @@ async function expectFitsPhone(page: Page, where: string, width: number): Promis
     );
     expect(overflowing, `(${where}) expected no text or button past ${width} px`).toEqual([]);
   }).toPass({ timeout: 5_000 });
+}
 
+/** Fails when an environments tab does not fit, or its header introduction is squeezed. */
+async function expectTabFitsPhone(page: Page, where: string, width: number): Promise<void> {
+  await expectNothingPastEdge(page, where, width);
   const introduction = page.getByTestId('environment-scope-header').locator('p').first();
-  await expect(introduction).toBeVisible({ timeout: 15_000 });
-  const received = Math.round((await introduction.boundingBox())?.width ?? 0);
-  expect(
-    received,
-    `(${where}) expected introduction width: >= ${READABLE_WIDTH} px | received: ${received} px`
-  ).toBeGreaterThanOrEqual(READABLE_WIDTH);
+  // Retried because the library tab redirects, which draws the header a second time.
+  await expect(async () => {
+    const received = Math.round((await introduction.boundingBox())?.width ?? 0);
+    expect(
+      received,
+      `(${where}) expected introduction width: >= ${READABLE_WIDTH} px | received: ${received} px`
+    ).toBeGreaterThanOrEqual(READABLE_WIDTH);
+  }).toPass({ timeout: 15_000 });
+}
+
+/** Fails when the browser may break a command with a hyphen, which reads as part of it. */
+async function expectNoAddedHyphens(page: Page): Promise<void> {
+  const command = page.locator('[data-environment-id="forge"] code').first();
+  await expect(command).toBeVisible({ timeout: 15_000 });
+  const hyphens = await command.evaluate((element) => getComputedStyle(element).hyphens);
+  expect(['manual', 'none'], `expected hyphens: manual or none | received: ${hyphens}`).toContain(
+    hyphens
+  );
 }
 
 for (const locale of ['en', 'pt-BR'] as const) {
-  test(`the environment tabs fit a phone with two environments (${locale})`, async ({
-    browser,
-  }) => {
+  test(`the environment tabs and settings pages fit a phone (${locale})`, async ({ browser }) => {
     test.setTimeout(120_000);
-    const context = await contextWithPairedEnvironment(browser, `phone-${locale}`);
+    const context = await contextWithMachines(browser, `phone-${locale}`);
     await context.addInitScript(
       (value) => window.localStorage.setItem('mangostudio:locale', value),
       locale
@@ -82,9 +118,29 @@ for (const locale of ['en', 'pt-BR'] as const) {
       await page.locator(`nav a[href="${tab}"]`).click();
       await expect(page).toHaveURL((url) => url.pathname.startsWith(tab));
       await expect(page.getByTestId(content).first()).toBeVisible({ timeout: 15_000 });
+      if (tab === '/environments') await expectNoAddedHyphens(page);
       for (const width of PHONE_WIDTHS) {
         await page.setViewportSize({ width, height: 812 });
-        await expectFitsPhone(page, `${tab}, ${locale}, ${width} px`, width);
+        await expectTabFitsPhone(page, `${tab}, ${locale}, ${width} px`, width);
+      }
+    }
+
+    // Through the account menu and the page picker, for the reason above.
+    await page.getByTestId('account-menu-trigger').click();
+    await page
+      .getByRole('menuitem', { name: locale === 'en' ? 'Settings' : 'Configurações' })
+      .click();
+    for (const name of SETTINGS_PAGES) {
+      await page.setViewportSize({ width: PHONE_WIDTHS[0], height: 812 });
+      await page.locator('main nav button[aria-expanded]').click();
+      await page.locator(`main nav a[href="/settings/${name}"]`).click();
+      await expect(page).toHaveURL(new RegExp(`/settings/${name}$`));
+      await expect(page.locator('main header').getByRole('button').first()).toBeVisible({
+        timeout: 15_000,
+      });
+      for (const width of PHONE_WIDTHS) {
+        await page.setViewportSize({ width, height: 812 });
+        await expectNothingPastEdge(page, `/settings/${name}, ${locale}, ${width} px`, width);
       }
     }
     await context.close();
@@ -94,7 +150,7 @@ for (const locale of ['en', 'pt-BR'] as const) {
 test('Edit name puts the caret in a visible field and gives the focus back', async ({
   browser,
 }) => {
-  const context = await contextWithPairedEnvironment(browser, 'edit-name');
+  const context = await contextWithMachines(browser, 'edit-name');
   const page = await context.newPage();
   // Short enough that the button at the foot of the card and its name at the top do not both fit.
   await page.setViewportSize({ width: 375, height: 500 });

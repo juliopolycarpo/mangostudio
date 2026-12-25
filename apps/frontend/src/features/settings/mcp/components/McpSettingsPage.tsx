@@ -100,7 +100,7 @@ export function McpSettingsPage() {
       description={s.description}
       actions={
         isLoading || (error && servers.length === 0) ? undefined : (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               variant="secondary"
               size="sm"

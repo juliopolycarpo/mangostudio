@@ -205,7 +205,8 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
 
   return (
     <article
-      className={cn(TOOL_CARD_SURFACE, 'space-y-3 p-4')}
+      // A grid item is as wide as its longest command unless it may shrink.
+      className={cn(TOOL_CARD_SURFACE, 'min-w-0 space-y-3 p-4')}
       data-testid="environment-entity-card"
       data-environment-id={environment.id}
     >
