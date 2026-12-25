@@ -312,8 +312,8 @@ describe('InputBar — an external runner that cannot host a turn', () => {
 });
 
 /**
- * Codex only. The composer's default while generating — disabled, one Stop
- * button — must hold for every other runner; only a session whose adapter
+ * Codex only. The composer's default while generating — text kept for later, one
+ * Stop button — must hold for every other runner; only a session whose adapter
  * capabilities say `steering: true` gets the affordance at all.
  */
 describe('InputBar — mid-turn steering', () => {
@@ -353,7 +353,7 @@ describe('InputBar — mid-turn steering', () => {
     expect(steer.getAttribute('style')).toBeNull();
   });
 
-  it('disables the composer as usual while generating on an adapter that cannot steer', () => {
+  it('offers only Stop while generating on an adapter that cannot steer', () => {
     renderInputBar({
       runner: EXTERNAL_RUNNER,
       externalDescriptor: {
@@ -364,20 +364,9 @@ describe('InputBar — mid-turn steering', () => {
       disabled: true,
     });
 
-    expect(screen.getByRole('textbox')).toBeDisabled();
+    expect(screen.getByRole('textbox')).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Steer' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
-  });
-
-  it('disables the composer as usual while generating on a MangoStudio runner', () => {
-    renderInputBar({
-      runner: { kind: 'mangostudio', agentId: 'default' },
-      isGenerating: true,
-      disabled: true,
-    });
-
-    expect(screen.getByRole('textbox')).toBeDisabled();
-    expect(screen.queryByRole('button', { name: 'Steer' })).toBeNull();
   });
 
   it('posts a steer and clears the composer', async () => {
@@ -417,7 +406,7 @@ describe('InputBar — mid-turn steering', () => {
     }
   });
 
-  it('disables the composer while a steer is in flight, so a later edit cannot be lost', async () => {
+  it('makes the composer read-only while a steer is in flight, so a later edit cannot be lost', async () => {
     const originalFetch = globalThis.fetch;
     const deferred = Promise.withResolvers<Response>();
     globalThis.fetch = jest.fn(() => deferred.promise) as unknown as typeof fetch;
@@ -432,14 +421,18 @@ describe('InputBar — mid-turn steering', () => {
         disabled: true,
       });
 
-      await user.type(screen.getByRole('textbox'), 'first correction');
+      const box = screen.getByRole('textbox');
+      await user.type(box, 'first correction');
       await user.click(screen.getByRole('button', { name: 'Steer' }));
 
       // The POST has not resolved yet: the composer must not accept an edit
-      // that was never part of what was sent, so it stays disabled rather
-      // than letting one in that the eventual clear would then discard.
-      await waitFor(() => expect(screen.getByRole('textbox')).toBeDisabled());
-      expect(screen.getByRole('textbox')).toHaveValue('first correction');
+      // that was never part of what was sent, so it stays read-only rather
+      // than letting one in that the eventual clear would then discard. Not
+      // disabled: that would drop the focus to the page.
+      await waitFor(() => expect(box).toHaveAttribute('readonly'));
+      expect(box).toHaveFocus();
+      await user.keyboard(' and more{Home}{ArrowUp}');
+      expect(box).toHaveValue('first correction');
 
       deferred.resolve(
         new Response(JSON.stringify({ accepted: true }), {
@@ -448,8 +441,9 @@ describe('InputBar — mid-turn steering', () => {
         })
       );
 
-      await waitFor(() => expect(screen.getByRole('textbox')).not.toBeDisabled());
-      expect(screen.getByRole('textbox')).toHaveValue('');
+      await waitFor(() => expect(box).not.toHaveAttribute('readonly'));
+      expect(box).toHaveValue('');
+      expect(box).toHaveFocus();
     } finally {
       globalThis.fetch = originalFetch;
     }

@@ -34,7 +34,7 @@ import {
 import { useChatStream } from '@/features/chat/hooks/use-chat-stream';
 import { chatTodoKeys, setChatTodos } from '@/features/chat/hooks/use-chat-todos';
 import type { useChats } from '@/features/chat/hooks/use-chats';
-import { returnToComposer } from '@/features/chat/lib/composer-draft-store';
+import { moveNewChatDraft, returnToComposer } from '@/features/chat/lib/composer-draft-store';
 import { forgetRefusedSend, keepRefusedSend } from '@/features/chat/lib/refused-sends';
 import { chatKeys, messageKeys, useRunningReplyId } from '@/features/chat/queries';
 import { generateChatTitleSuggestion } from '@/features/chat/services/chat-title';
@@ -390,6 +390,7 @@ export function useTextGeneration({
           activeChatTitle = newChat.title;
           activeEnvironmentId = newChat.environmentId ?? null;
           createdChatDuringRequest = true;
+          moveNewChatDraft(newChat.id);
           if (onChatCreated) {
             boundAgentSelection = await onChatCreated(newChat.id);
             if (!boundAgentSelection) {

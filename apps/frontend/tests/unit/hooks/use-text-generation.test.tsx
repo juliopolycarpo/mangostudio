@@ -1419,6 +1419,24 @@ describe('useTextGeneration — a first message whose chat cannot be started', (
     expect(mockStream).toHaveBeenCalledTimes(1);
   });
 
+  it('takes what was typed while the chat was being created into that chat', async () => {
+    const creation = createDeferred<{ id: string }>();
+    const props = propsWithoutChat(jest.fn(() => creation.promise));
+    const { result } = renderHook(() => useTextGeneration(props));
+
+    await act(async () => {
+      const send = result.current.handleRespond('hello');
+      setComposerDraft(null, 'and one more thing');
+      creation.resolve({ id: 'chat-new' });
+      await send;
+    });
+
+    expect({ open: getComposerDraft('chat-new'), none: getComposerDraft(null) }).toEqual({
+      open: 'and one more thing',
+      none: '',
+    });
+  });
+
   it('sends nothing when stopped while the chat is being created, and gives the message back', async () => {
     const creation = createDeferred<{ id: string }>();
     const onChatCreated = jest.fn().mockResolvedValue({ agentId: 'default' });

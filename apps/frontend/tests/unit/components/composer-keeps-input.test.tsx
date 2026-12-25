@@ -13,6 +13,7 @@ import {
 import { en } from '@mangostudio/shared/i18n';
 import { act, createEvent, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 
 import { InputBar } from '../../../src/features/chat/components/InputBar';
 import { returnToComposer } from '../../../src/features/chat/lib/composer-draft-store';
@@ -261,6 +262,109 @@ describe('composer: a message that came back, though the hub had it', () => {
     expect(box).toHaveValue('');
     expect(screen.queryByText('screenshot.png')).not.toBeInTheDocument();
     expect(screen.getByText('later.png')).toBeInTheDocument();
+  });
+});
+
+describe('composer: the next message, typed while a reply runs', () => {
+  /** A composer whose send starts a reply, as the chat page wires it. */
+  function ComposerWithReplies({ onSubmit }: { readonly onSubmit: jest.Mock }) {
+    const [replying, setReplying] = useState(false);
+    return (
+      <>
+        <InputBar
+          chatId="chat-1"
+          disabled={replying}
+          isGenerating={replying}
+          onStop={() => setReplying(false)}
+          onSubmit={(prompt) => {
+            onSubmit(prompt);
+            setReplying(true);
+          }}
+        />
+        <button type="button" onClick={() => setReplying(false)}>
+          end the reply
+        </button>
+      </>
+    );
+  }
+
+  function renderWithReplies() {
+    const onSubmit = jest.fn();
+    render(<ComposerWithReplies onSubmit={onSubmit} />);
+    return { user: userEvent.setup(), onSubmit, box: screen.getByRole('textbox') };
+  }
+
+  it('keeps the focus and the text, and holds Enter until the reply has ended', async () => {
+    const { user, onSubmit, box } = renderWithReplies();
+    await user.type(box, 'first{Enter}');
+    expect(screen.getByRole('button', { name: en.chat.input.stop })).toBeInTheDocument();
+    expect(box, 'a box that takes text must not be announced as unavailable').toBeEnabled();
+    expect(box).not.toHaveAttribute('readonly');
+    expect(box).toHaveFocus();
+
+    await user.keyboard('second{Enter}');
+    expect(box).toHaveValue('second');
+    expect(onSubmit.mock.calls).toEqual([['first']]);
+
+    act(() => screen.getByText('end the reply').click());
+    expect(box).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(onSubmit.mock.calls).toEqual([['first'], ['second']]);
+  });
+
+  it('keeps the cursor in the box when Send and Stop were clicked', async () => {
+    const { user, box } = renderWithReplies();
+    await user.type(box, 'first');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    expect(box).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: en.chat.input.stop }));
+    expect(box).toHaveFocus();
+  });
+
+  it('leaves the box alone after a tap on Send, and keeps it after Enter, on a touch screen', async () => {
+    const harnessMatchMedia = globalThis.matchMedia;
+    globalThis.matchMedia = ((query: string) =>
+      query === '(pointer: coarse)'
+        ? { matches: true }
+        : harnessMatchMedia(query)) as typeof globalThis.matchMedia;
+    try {
+      const { user, onSubmit, box } = renderWithReplies();
+      await user.type(box, 'first');
+      await user.click(screen.getByRole('button', { name: 'Send' }));
+      expect(onSubmit.mock.calls).toEqual([['first']]);
+      expect(box, 'focus would bring the on-screen keyboard back over the reply').not.toHaveFocus();
+
+      act(() => screen.getByText('end the reply').click());
+      await user.type(box, 'second{Enter}');
+      expect(onSubmit.mock.calls).toEqual([['first'], ['second']]);
+      expect(box).toHaveFocus();
+    } finally {
+      globalThis.matchMedia = harnessMatchMedia;
+    }
+  });
+
+  it('runs no built-in command before the reply has ended', async () => {
+    const onNewChat = jest.fn();
+    render(
+      <InputBar chatId="chat-1" onSubmit={jest.fn()} onNewChat={onNewChat} disabled isGenerating />
+    );
+    const user = userEvent.setup();
+    const box = screen.getByRole('textbox');
+    await user.type(box, '/clear{Enter}');
+    expect(onNewChat).not.toHaveBeenCalled();
+    expect(box).toHaveValue('/clear');
+  });
+
+  it('keeps a message that comes back while an earlier prompt is on screen', async () => {
+    const { user, box } = renderWithReplies();
+    await user.type(box, 'first{Enter}');
+    await user.keyboard('typed since{Home}{ArrowUp}');
+    expect(box).toHaveValue('first');
+
+    act(() => returnToComposer('chat-1', 'came back'));
+    expect(box).toHaveValue('came back\n\nfirst');
+    await user.keyboard('{ArrowDown}');
+    expect(box).toHaveValue('came back\n\nfirst');
   });
 });
 
