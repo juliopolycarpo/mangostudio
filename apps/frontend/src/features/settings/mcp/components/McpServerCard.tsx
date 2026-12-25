@@ -70,8 +70,11 @@ export function McpServerCard({ server, onEdit, onDelete }: McpServerCardProps) 
 
   const [toolsOpen, setToolsOpen] = useState(false);
   const [resourcesOpen, setResourcesOpen] = useState(false);
-  const [testResult, setTestResult] = useState<TestMcpServerResponse | null>(null);
-  const [testError, setTestError] = useState<string | null>(null);
+  const [test, setTest] = useState<{
+    /** What was tested: the answer says nothing about a server that was edited since. */
+    readonly revision: string;
+    readonly result: TestMcpServerResponse;
+  } | null>(null);
 
   const testMutation = useTestMcpServer();
   const updateMutation = useUpdateMcpServer();
@@ -90,11 +93,19 @@ export function McpServerCard({ server, onEdit, onDelete }: McpServerCardProps) 
     server.environmentId;
 
   const handleTest = () => {
-    setTestResult(null);
-    setTestError(null);
+    setTest(null);
+    const { revision } = server;
     testMutation.mutate(server.id, {
-      onSuccess: (result) => setTestResult(result),
-      onError: (error) => setTestError(resolveApiErrorMessage(error, s.testFailed)),
+      onSuccess: (result) => setTest({ revision, result }),
+      onError: (error) =>
+        setTest({
+          revision,
+          result: {
+            ok: false,
+            status: 'error',
+            error: resolveApiErrorMessage(error, s.testFailed),
+          },
+        }),
     });
   };
 
@@ -105,17 +116,16 @@ export function McpServerCard({ server, onEdit, onDelete }: McpServerCardProps) 
     );
   };
 
-  // One line for whichever answer the last test produced; a new test clears both.
-  const testOutcome: { ok: boolean; message: string } | null = testError
-    ? { ok: false, message: testError }
-    : testResult
-      ? testResult.ok
-        ? {
-            ok: true,
-            message: formatMessage(s.testSuccess, { count: String(testResult.tools?.length ?? 0) }),
-          }
-        : { ok: false, message: testResult.error ?? s.testFailed }
-      : null;
+  // One line for whichever answer the last test produced; a new test clears it.
+  const testResult = test?.revision === server.revision ? (test?.result ?? null) : null;
+  const testOutcome: { ok: boolean; message: string } | null = testResult
+    ? testResult.ok
+      ? {
+          ok: true,
+          message: formatMessage(s.testSuccess, { count: String(testResult.tools?.length ?? 0) }),
+        }
+      : { ok: false, message: testResult.error ?? s.testFailed }
+    : null;
   // A fresh test answer replaces the stored cause, so the card never shows two
   // lines. The stored cause is state rather than something the user just
   // asked for, which is why it is not announced.

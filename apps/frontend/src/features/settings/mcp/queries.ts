@@ -38,6 +38,8 @@ export function mcpServerToolsQueryOptions(serverId: string) {
   return queryOptions({
     queryKey: mcpServerKeys.tools(serverId),
     staleTime: 30_000,
+    // Reading the tools starts the server, so a retry would run a wrong command again.
+    retry: false,
     queryFn: () => unwrapApi(client.api.mcp.servers({ id: serverId }).tools.get()),
   });
 }

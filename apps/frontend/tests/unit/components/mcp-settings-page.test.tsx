@@ -320,6 +320,84 @@ describe('McpSettingsPage', () => {
     expect(await screen.findByText(/2 tools available/i)).toBeInTheDocument();
   });
 
+  /** How often the page asked for `path`, which for a tool list starts the server. */
+  function requestsTo(method: string, path: string): number {
+    return fetchScenario.fetchMock.mock.calls.filter(([input, init]) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const used = (input instanceof Request ? input.method : init?.method) ?? 'GET';
+      return used === method && new URL(url, 'http://localhost').pathname === path;
+    }).length;
+  }
+
+  it('connects an added server once and shows why it failed, without a reload', async () => {
+    const user = userEvent.setup();
+    const failed = { ...STDIO_SERVER, status: 'error' as const, statusError: 'no such command' };
+    fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
+    fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: { tools: [] } });
+    render(<McpSettingsPage />);
+    await user.click(await screen.findByRole('button', { name: /add server/i }));
+    await user.type(screen.getByLabelText('Name'), 'Everything');
+    await user.type(screen.getByLabelText('Slug'), 'everything');
+    await user.type(screen.getByLabelText('Command'), 'bunx');
+    fetchScenario
+      .respondWithJson('POST', '/api/mcp/servers', { status: 201, body: STDIO_SERVER })
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [failed] } })
+      .respondWithJson('GET', '/api/mcp/servers/srv-stdio/tools', {
+        status: 502,
+        body: { error: 'no such command', code: 'PROVIDER_ERROR' },
+      });
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    expect(await screen.findByText('no such command')).toBeInTheDocument();
+    await waitFor(() => expect(requestsTo('GET', '/api/mcp/servers')).toBeGreaterThanOrEqual(3));
+    expect(requestsTo('GET', '/api/mcp/servers/srv-stdio/tools')).toBe(1);
+  });
+
+  it('connects a server that is switched on, and not one that is switched off', async () => {
+    const user = userEvent.setup();
+    const off = { ...STDIO_SERVER, enabled: false, status: 'disconnected' as const };
+    fetchScenario
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [STDIO_SERVER] } })
+      .respondWithJson('GET', '/api/settings/tools', { body: { tools: [] } })
+      .respondWithJson('GET', '/api/mcp/servers/srv-stdio/tools', { body: { tools: [] } })
+      .respondWithJson('PUT', '/api/mcp/servers/srv-stdio', { body: off });
+    render(<McpSettingsPage />);
+    const toggle = await screen.findByRole('switch');
+    fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [off] } });
+    await user.click(toggle);
+    await waitFor(() => expect(screen.getByRole('switch')).not.toBeChecked());
+    expect(requestsTo('GET', '/api/mcp/servers/srv-stdio/tools')).toBe(0);
+
+    fetchScenario
+      .respondWithJson('PUT', '/api/mcp/servers/srv-stdio', { body: STDIO_SERVER })
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [STDIO_SERVER] } });
+    await waitFor(() => expect(screen.getByRole('switch')).toBeEnabled());
+    await user.click(screen.getByRole('switch'));
+    await waitFor(() => expect(requestsTo('GET', '/api/mcp/servers/srv-stdio/tools')).toBe(1));
+  });
+
+  it('drops the answer of a test once the server was edited', async () => {
+    const user = userEvent.setup();
+    const edited = { ...STDIO_SERVER, updatedAt: 2, revision: '"2"' };
+    fetchScenario
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [STDIO_SERVER] } })
+      .respondWithJson('GET', '/api/settings/tools', { body: { tools: [] } })
+      .respondWithJson('GET', '/api/mcp/servers/srv-stdio/tools', { body: { tools: [] } })
+      .respondWithJson('POST', '/api/mcp/servers/srv-stdio/test', {
+        body: { ok: false, status: 'error', error: 'old command is missing' },
+      })
+      .respondWithJson('PUT', '/api/mcp/servers/srv-stdio', { body: edited });
+    render(<McpSettingsPage />);
+    await user.click(await screen.findByRole('button', { name: /^test$/i }));
+    await screen.findByText('old command is missing');
+
+    fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [edited] } });
+    await user.click(screen.getByRole('button', { name: /^edit$/i }));
+    await user.click(await screen.findByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(screen.queryByText('old command is missing')).toBeNull());
+  });
+
   it('writes the cause of an error status on the card instead of only in a tooltip', async () => {
     fetchScenario.respondWithJson('GET', '/api/mcp/servers', {
       body: { servers: [HTTP_SERVER] },

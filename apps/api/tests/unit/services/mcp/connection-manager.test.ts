@@ -6,6 +6,7 @@ import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import {
   closeAllMcpClients,
   disposeMcpServer,
+  failMcpServer,
   getMcpClient,
   getMcpRuntimeStatus,
   listMcpToolsCached,
@@ -15,6 +16,10 @@ import {
 import type { ConnectMcpClientOptions } from '../../../../src/services/mcp/runtime-session';
 import type { McpClientHandle, McpServerRuntimeConfig } from '../../../../src/services/mcp/types';
 import { makeFakeMcpHandle } from '../../../support/fixtures/mcp/fake-handle';
+import {
+  installRecordingRealtimeBus,
+  restoreRealtimeBus,
+} from '../../../support/mocks/recording-realtime-bus';
 
 function makeConfig(id: string): McpServerRuntimeConfig {
   return {
@@ -88,6 +93,79 @@ function expectOpenSessions(runtime: FakeSessionRuntime, expected: string[]): vo
 afterEach(async () => {
   setMcpClientConnectorForTest(null);
   await closeAllMcpClients();
+});
+
+describe('status changes', () => {
+  /** What an open settings page would read each time it is told to look again. */
+  function recordStatuses(userId: string, serverId: string): string[] {
+    const statuses: string[] = [];
+    const bus = installRecordingRealtimeBus();
+    const publish = bus.publish.bind(bus);
+    bus.publish = (publishedTo, message) => {
+      publish(publishedTo, message);
+      if (publishedTo !== userId) return;
+      expect(message).toEqual({ type: 'invalidate', topic: 'settings', scopes: ['mcp'] });
+      statuses.push(getMcpRuntimeStatus(userId, serverId).status);
+    };
+    return statuses;
+  }
+
+  afterEach(() => restoreRealtimeBus());
+
+  it('tells the settings page about a connect, a lost session and a failure', async () => {
+    const statuses = recordStatuses('user-1', 'server-1');
+    let endSession: (() => void) | undefined;
+    setMcpClientConnectorForTest((_config, options: ConnectMcpClientOptions) => {
+      endSession = options.onSessionClosed;
+      return Promise.resolve(makeHandle());
+    });
+    await getMcpClient('user-1', makeConfig('server-1'));
+    endSession?.();
+    setMcpClientConnectorForTest(() => Promise.reject(new Error('refused')));
+    await getMcpClient('user-1', makeConfig('server-1')).catch(() => undefined);
+
+    expect(statuses).toEqual(['connecting', 'connected', 'disconnected', 'connecting', 'error']);
+  });
+
+  it('says nothing about a connect whose server was edited meanwhile', async () => {
+    const runtime = new FakeSessionRuntime();
+    setMcpClientConnectorForTest(runtime.connect);
+    const stale = getMcpClient('user-1', makeConfig('server-1'));
+    await disposeMcpServer('user-1', 'server-1');
+    const current = getMcpClient('user-1', makeConfig('server-1'));
+    const statuses = recordStatuses('user-1', 'server-1');
+
+    runtime.refuseConnect(0);
+    await stale.catch(() => undefined);
+    expect(statuses).toEqual([]);
+    runtime.finishConnect(1);
+    await current;
+    expect(statuses).toEqual(['connected']);
+  });
+
+  it('keeps the cause of a failed check as the status, and connects again on use', async () => {
+    let closed = 0;
+    setMcpClientConnectorForTest(() =>
+      Promise.resolve(
+        makeHandle(() => {
+          closed += 1;
+        })
+      )
+    );
+    await getMcpClient('user-1', makeConfig('server-1'));
+    const statuses = recordStatuses('user-1', 'server-1');
+
+    await failMcpServer('user-1', 'server-1', 'no answer in 10s');
+
+    expect(closed).toBe(1);
+    expect(statuses).toEqual(['error']);
+    expect(getMcpRuntimeStatus('user-1', 'server-1')).toEqual({
+      status: 'error',
+      error: 'no answer in 10s',
+    });
+    await getMcpClient('user-1', makeConfig('server-1'));
+    expect(getMcpRuntimeStatus('user-1', 'server-1').status).toBe('connected');
+  });
 });
 
 describe('mcp connection manager', () => {

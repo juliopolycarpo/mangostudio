@@ -128,6 +128,41 @@ describe('MCP server hooks', () => {
     );
   });
 
+  it('connects the enabled servers an import wrote, and no other', async () => {
+    const server = (id: string, enabled: boolean): McpServer => ({ ...SERVER, id, enabled });
+    fetchScenario
+      .respondWithJson('GET', '/api/mcp/servers', {
+        body: { servers: [server('new', true), server('new-off', false), server('kept', true)] },
+      })
+      .respondWithJson('GET', '/api/mcp/servers/new/tools', { body: { tools: [] } })
+      .respondWithJson('POST', '/api/mcp/servers/portability/import/apply', {
+        body: {
+          added: 2,
+          replaced: 0,
+          copied: 0,
+          skipped: 1,
+          invalid: 0,
+          results: [
+            { key: 'new', decision: 'add', serverId: 'new' },
+            { key: 'new-off', decision: 'add', serverId: 'new-off' },
+            { key: 'kept', decision: 'skip', serverId: 'kept' },
+          ],
+        },
+      });
+    const { result } = renderHook(() => useApplyPortableMcpImport());
+
+    await act(async () => {
+      await result.current.mutateAsync({ json: '{}', previewToken: 'token', decisions: [] });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const toolReads = fetchScenario.fetchMock.mock.calls
+      .map(([input]) => (input instanceof Request ? input.url : String(input)))
+      .filter((url) => url.endsWith('/tools'))
+      .map((url) => new URL(url, 'http://localhost').pathname);
+    expect(toolReads).toEqual(['/api/mcp/servers/new/tools']);
+  });
+
   it('useTestMcpServer posts to the test endpoint and invalidates the tools cache', async () => {
     fetchScenario.respondWithJson('POST', '/api/mcp/servers/srv-1/test', {
       body: {

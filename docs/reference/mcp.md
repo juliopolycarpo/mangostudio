@@ -193,7 +193,9 @@ Connections are lazy and per `(user, server)` — a server row belongs to exactl
 environment, so that pair stays unique: the first use connects, concurrent callers share the
 in-flight connect, and idle sessions are kept alive until the server row changes or the app
 shuts down (`apps/api/src/services/mcp/connection-manager.ts`). There is no background
-retry loop — a dropped or crashed session (status falls to `disconnected`) simply reconnects on
+retry loop: the settings page reads a server's tools once after it was added, edited, enabled or
+imported, and nothing repeats a failed connect. Every change of a status is published on the
+`settings` topic (scope `mcp`), so an open page follows it. A dropped or crashed session (status falls to `disconnected`) simply reconnects on
 next use. An HTTP server that restarted answers 404, or a 400 that does not name the request; the
 runtime then drops the session and publishes `closed`. A listing or another read is repeated once on
 the new session. A tool call is never repeated, because it may have run: the model gets the failure
@@ -296,7 +298,7 @@ command runs there, with that machine's access, and any stored credentials are d
   allowlist admits its tools (`*`, `mcp__<slug>__*`, or the exact name). Use the **Test** action
   on the settings page to probe the connection and list tools without running a turn. A disabled
   server can be tested too; its session ends with the test.
-- **`status: error` after Test.** The `statusError` detail carries the connection or handshake
+- **`status: error` after a save or a Test.** The `statusError` detail carries the connection or handshake
   failure (bad command, unreachable URL, rejected headers).
 - **stdio server can't find a binary or config.** The child env is allowlisted; pass public
   values through `env` and credentials through write-only `secretEnv`. Check the binary exists

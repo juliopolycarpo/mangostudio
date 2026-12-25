@@ -37,7 +37,7 @@ use super::elicitation_order::{ObservedLines, SchemaOrder};
 use super::elicitation_schema::flatten_elicitation_schema;
 use super::http::{
     HttpError, McpHttp, endpoint_url, header_map, http_client, session_survives,
-    should_fall_back_to_sse,
+    should_fall_back_to_sse, shown_address,
 };
 use super::process::{GuardedStdioSpawner, ProcessOwner, StartError, StdioSpawner};
 use super::sse::LegacySse;
@@ -257,7 +257,12 @@ impl SdkConnector {
             (stdout, owned.stdin),
         )
         .await
-        .and_then(|result| result.map_err(|error| connect_failure(config)(error.to_string())));
+        .and_then(|result| {
+            result.map_err(|error| {
+                let target = format!("command \"{command}\"");
+                connect_failure(config)(initialize_failure(&target, &error))
+            })
+        });
         match initialized {
             Ok(service) => finish(config, service, Some(process), context.hooks).await,
             Err(failure) => {
@@ -285,6 +290,7 @@ impl SdkConnector {
         let timeout =
             timeout_from(config.timeout_ms, &config.slug).map_err(connect_failure(config))?;
         let url = endpoint_url(raw).map_err(connect_failure(config))?;
+        let address = shown_address(&url);
         let headers = header_map(&secrets.headers).map_err(connect_failure(config))?;
         let client = http_client().map_err(connect_failure(config))?;
         let order = Arc::new(SchemaOrder::default());
@@ -295,11 +301,17 @@ impl SdkConnector {
                 .reinit_on_expired_session(false),
         );
         let handler = self.handler(config, &context.hooks, &order);
-        match Self::initialize(handler, config, timeout, &context.cancel, streamable).await? {
-            Ok(service) => return finish(config, service, None, context.hooks).await,
-            Err(error) if should_fall_back_to_sse(&error) => {}
-            Err(error) => return Err(connect_failure(config)(error.to_string())),
-        }
+        let refusal =
+            match Self::initialize(handler, config, timeout, &context.cancel, streamable).await? {
+                Ok(service) => return finish(config, service, None, context.hooks).await,
+                Err(error) => {
+                    let refusal = initialize_failure(&address, &error);
+                    if !should_fall_back_to_sse(&error) {
+                        return Err(connect_failure(config)(refusal));
+                    }
+                    refusal
+                }
+            };
         let opened = tokio::select! {
             biased;
             () = context.cancel.cancelled() => {
@@ -320,11 +332,16 @@ impl SdkConnector {
                     timeout.as_millis()
                 ))
             })?
-            .map_err(|error| connect_failure(config)(error.0))?;
+            .map_err(|error| {
+                connect_failure(config)(format!(
+                    "{refusal}; it is no older SSE server either: {}",
+                    error.0
+                ))
+            })?;
         let handler = self.handler(config, &context.hooks, &order);
         let service = Self::initialize(handler, config, timeout, &context.cancel, legacy)
             .await?
-            .map_err(|error| connect_failure(config)(error.to_string()))?;
+            .map_err(|error| connect_failure(config)(initialize_failure(&address, &error)))?;
         finish(config, service, None, context.hooks).await
     }
 }
@@ -402,6 +419,55 @@ fn connect_failure(config: &McpConfig) -> impl Fn(String) -> McpFailure + '_ {
             config.slug
         ))
     }
+}
+
+/// Why the server behind `target` (a command or an address) did not complete the handshake.
+///
+/// The SDK's own text names its Rust types and quotes whole messages, so it is used only where it
+/// has neither.
+///
+/// # Example
+/// ```ignore
+/// initialize_failure("http://localhost:3000/mcp", &error);
+/// // "could not reach http://localhost:3000/mcp: Connection refused (os error 111)"
+/// ```
+fn initialize_failure(target: &str, error: &ClientInitializeError) -> String {
+    match error {
+        ClientInitializeError::TransportError { error, .. } => {
+            match error.error.downcast_ref::<StreamableHttpError<HttpError>>() {
+                Some(StreamableHttpError::Client(HttpError::Request(error))) => {
+                    format!("could not reach {target}: {}", root_cause(error))
+                }
+                Some(StreamableHttpError::Client(status @ HttpError::Status { .. })) => {
+                    format!("{target} answered {}", shortened(&status.to_string()))
+                }
+                Some(error) => {
+                    format!("{target} did not answer as an MCP server: {}", brief(error))
+                }
+                None => format!(
+                    "{target} stopped answering: {}",
+                    shortened(&root_cause(error.error.as_ref()))
+                ),
+            }
+        }
+        ClientInitializeError::ConnectionClosed(_) => {
+            format!("{target} ended the connection before it answered")
+        }
+        ClientInitializeError::ExpectedInitResponse(_)
+        | ClientInitializeError::ExpectedInitResult(_) => {
+            format!("{target} did not answer as an MCP server")
+        }
+        other => shortened(&other.to_string()),
+    }
+}
+
+/// The text of the innermost error, which is the one the operating system or the server gave.
+fn root_cause(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut cause = error;
+    while let Some(source) = cause.source() {
+        cause = source;
+    }
+    cause.to_string()
 }
 
 /// The failure a connect reports when its stdio server did not start.
@@ -805,10 +871,13 @@ fn transport_failure(error: &(dyn std::error::Error + Send + Sync + 'static)) ->
 
 /// An error's text without the rest of a long response body.
 fn brief(error: &StreamableHttpError<HttpError>) -> String {
-    let text = error.to_string();
+    shortened(&error.to_string())
+}
+
+fn shortened(text: &str) -> String {
     match text.char_indices().nth(MAX_FAILURE_CHARS) {
         Some((end, _)) => format!("{}...", &text[..end]),
-        None => text,
+        None => text.to_owned(),
     }
 }
 
@@ -1744,6 +1813,60 @@ mod tests {
             .err()
             .expect("expected a refused connection to fail");
         assert_eq!(failure.kind, super::super::types::FailureKind::Connection);
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_address_is_named_without_its_credentials_or_type_names() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("address");
+        drop(listener);
+        let failure = connect_http(&http_config(&format!(
+            "http://ada:hunter2@{address}/mcp?key=hunter2#hunter2"
+        )))
+        .await
+        .err()
+        .expect("expected a refused connection to fail");
+        let expected = format!(
+            "Failed to connect to MCP server \"remote\": could not reach http://{address}/mcp: "
+        );
+        assert!(
+            failure.message.starts_with(&expected),
+            "expected a message starting with {expected:?} | received {:?}",
+            failure.message
+        );
+        for unwanted in ["rmcp", "::", "hunter2", "error sending request"] {
+            assert!(
+                !failure.message.contains(unwanted),
+                "expected no {unwanted:?} in the message | received {:?}",
+                failure.message
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_address_that_is_no_mcp_server_is_named_with_its_answer() {
+        let server = FakeHttpMcpServer::start(Mode::Status(404)).await;
+        let failure = connect_http(&http_config(&server.url))
+            .await
+            .err()
+            .expect("expected HTTP 404 on both transports to fail the connect");
+        let expected = format!("{} answered HTTP 404", server.url);
+        assert!(
+            failure.message.contains(&expected) && !failure.message.contains("rmcp"),
+            "expected {expected:?} and no SDK type name | received {:?}",
+            failure.message
+        );
+    }
+
+    #[test]
+    fn a_command_that_ends_early_is_named() {
+        assert_eq!(
+            initialize_failure(
+                "command \"files-mcp\"",
+                &ClientInitializeError::ConnectionClosed("initialize response".to_owned())
+            ),
+            "command \"files-mcp\" ended the connection before it answered"
+        );
     }
 
     #[tokio::test]
