@@ -261,6 +261,50 @@ describe('OnboardingWizard', () => {
     ).toHaveAttribute('data-status', 'satisfied');
   });
 
+  // The next chat's picker started from the home folder, with an empty Recent list.
+  it.each([
+    { machine: 'Local', environmentId: 'local', recent: ['/home/dev/project', '/srv/older'] },
+    { machine: 'another machine', environmentId: 'box', recent: undefined },
+  ])('lists a folder chosen on $machine as recent only when it is on Local', async (row) => {
+    const settings = {
+      ...settingsWith({ welcomeAcknowledged: true, environmentId: row.environmentId }),
+      workspaceSettings: {
+        ...DEFAULT_APP_SETTINGS.workspaceSettings,
+        recentWorkdirs: ['/srv/older', '/home/dev/project'],
+      },
+    };
+    scenario
+      .respondWithJson('GET', '/api/settings/app', { body: settings })
+      .respondWithJson('PUT', '/api/settings/app', { body: settings })
+      .respondWithJson('GET', `/api/workspace/fs?environmentId=${row.environmentId}`, {
+        body: {
+          path: '/home/dev/project',
+          parent: '/home/dev',
+          entries: [],
+          home: '/home/dev',
+          roots: ['/'],
+          separator: '/',
+        },
+      });
+    render(<OnboardingWizard onDone={() => undefined} />);
+    await userEvent.click(await screen.findByTestId('onboarding-step-folder'));
+    await userEvent.click(await screen.findByTestId('onboarding-choose-folder'));
+    const select = await screen.findByRole('button', { name: en.workspace.selectFolder });
+    await waitFor(() => expect(select).toBeEnabled());
+    await userEvent.click(select);
+
+    await waitFor(() => {
+      const put = scenario.fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
+      // eslint-disable-next-line @typescript-eslint/no-base-to-string -- The fixture expects the request body to contain serialized JSON.
+      const body = JSON.parse(String(put?.[1]?.body ?? '{}')) as {
+        profileSettings?: { default: { onboarding: { workdir?: string } } };
+        workspaceSettings?: { recentWorkdirs: readonly string[] };
+      };
+      expect(body.profileSettings?.default.onboarding.workdir).toBe('/home/dev/project');
+      expect(body.workspaceSettings?.recentWorkdirs).toEqual(row.recent && [...row.recent]);
+    });
+  });
+
   it('says a step is not available here rather than leaving it looking unfinished', async () => {
     render(<OnboardingWizard onDone={() => undefined} />);
     await waitFor(() => expect(screen.getByTestId('onboarding-step-service')).toBeInTheDocument());

@@ -23,10 +23,11 @@ import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 
 import { StepFrame } from '../StepFrame';
+import type { OnboardingProgress } from '../use-onboarding-progress';
 
 interface FolderStepProps {
   readonly state: OnboardingState;
-  readonly onChange: (updater: (current: OnboardingState) => OnboardingState) => Promise<void>;
+  readonly onChange: OnboardingProgress['update'];
   /** A write is already open; a second choice would be built on the record it replaces. */
   readonly isSaving: boolean;
 }
@@ -118,7 +119,10 @@ export function FolderStep({ state, onChange, isSaving }: FolderStepProps) {
         initialPath={isUnusable ? null : (state.workdir ?? null)}
         showUseDefault={false}
         onSelect={async (path) => {
-          await onChange((current) => ({ ...current, workdir: path }));
+          await onChange(
+            (current) => ({ ...current, workdir: path }),
+            environmentId === LOCAL_ENVIRONMENT_ID ? { recentWorkdir: path } : {}
+          );
           setPickerOpen(false);
           // The same path keeps the old answer, and the folder may be back.
           if (path === state.workdir) void workdirCheck.refetch();

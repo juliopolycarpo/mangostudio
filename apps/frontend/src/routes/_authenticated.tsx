@@ -17,7 +17,8 @@ import { Spinner } from '@/components/ui/Spinner';
 import { BootstrapShellContent } from '@/features/bootstrap/BootstrapShellContent';
 import { isAuthFailure, loadShellBootstrap } from '@/features/bootstrap/shell-bootstrap';
 import { useShellBootstrap } from '@/features/bootstrap/use-shell-bootstrap';
-import { useChatHasTurns } from '@/features/chat/hooks/use-chat-has-turns';
+import { selectTranscriptIsEmpty, useChatHasTurns } from '@/features/chat/hooks/use-chat-has-turns';
+import { useMessagesQuery } from '@/features/chat/queries';
 import { CommandPaletteHost } from '@/features/command-palette/CommandPaletteHost';
 import { useCommandPalette } from '@/features/command-palette/use-command-palette';
 import { EnvironmentSelector } from '@/features/environments/components/EnvironmentSelector';
@@ -29,6 +30,7 @@ import { HeaderQuotaPill } from '@/features/external-agents/HeaderQuotaPill';
 import { RunnerSelectorContainer } from '@/features/external-agents/RunnerSelectorContainer';
 import { environmentAlerts } from '@/features/home/lib/environment-health';
 import { appSettingsQueryOptions } from '@/features/settings/app/queries';
+import { ChooseWorkdirButton } from '@/features/workspace/components/ChooseWorkdirButton';
 import { WorkspaceBreadcrumb } from '@/features/workspace/components/WorkspaceBreadcrumb';
 import {
   useBatchedGitSummaries,
@@ -155,6 +157,11 @@ function AuthenticatedLayout() {
   // forking, session adoption and summarize-to-new-chat write through the same
   // endpoint.
   const chatHasTurns = useChatHasTurns(app.currentChatId);
+  // A chat from a version without folders. An empty chat is not one: it is asked for
+  // a folder, or gets the default, as soon as it opens.
+  const { data: isTranscriptEmpty } = useMessagesQuery(app.currentChatId, selectTranscriptIsEmpty);
+  const isFolderlessChat =
+    app.currentEnvironmentId !== null && !app.currentWorkdir && isTranscriptEmpty === false;
   const bootstrap = useShellBootstrap();
 
   // New chat keeps its own chord rather than living in the palette's registry:
@@ -251,6 +258,8 @@ function AuthenticatedLayout() {
                 // that stops being a button reads as the fact it now is.
                 {...(chatHasTurns ? {} : { onChangeWorkdir: app.openWorkdirPicker })}
               />
+            ) : activePage === 'chat' && isFolderlessChat && !app.isGenerating ? (
+              <ChooseWorkdirButton onClick={app.openWorkdirPicker} />
             ) : undefined
           }
           quotaPill={activePage === 'chat' ? <HeaderQuotaPill /> : undefined}
