@@ -24,11 +24,11 @@ import { githubMessages } from '@/features/github/github-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
-import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { markPullRequestReady } from '../api';
 import { useForceRefresh } from '../hooks/use-force-refresh';
 import { reviewThreadsToTask } from '../lib/review-thread-task';
+import { githubWriteErrorMessage } from '../lib/write-error-message';
 import {
   githubKeys,
   githubPrChecksQueryOptions,
@@ -202,7 +202,7 @@ function MarkReadyAction({
       }
       await queryClient.invalidateQueries({ queryKey: githubKeys.all });
     },
-    onError: (error) => toast(resolveApiErrorMessage(error, t.github.errors.action), 'error'),
+    onError: (error) => toast(githubWriteErrorMessage(error, 'ready', t.github), 'error'),
   });
 
   if (!isDraft) return null;

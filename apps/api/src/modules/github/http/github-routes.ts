@@ -14,10 +14,12 @@
  * would pick one. It takes an `environmentId` to choose whose `gh` answers and
  * runs in that runtime's home directory.
  *
- * No route adds an error code. `gh-not-installed`, `not-authenticated`,
+ * No read adds an error code. `gh-not-installed`, `not-authenticated`,
  * `no-remote` and `not-a-github-remote` are 200s carrying a state — a checkout
  * with no GitHub remote is a successful read of a repository that has nothing
- * to say — and `ApiErrorResponse` stays for calls that actually failed.
+ * to say — and `ApiErrorResponse` stays for calls that actually failed. A write
+ * that failed answers `GITHUB_WRITE_FAILED`, naming the write and, when a person
+ * can do something about it, the reason.
  */
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
@@ -44,6 +46,8 @@ import {
   GithubPrsQuerySchema,
   GithubPrsResponseSchema,
   GithubPrThreadsResponseSchema,
+  type GithubWriteFailureReason,
+  type GithubWriteOperation,
   summarizeGhSubcommand,
 } from '@mangostudio/shared/github';
 import { Elysia, type ElysiaStatus, status } from 'elysia';
@@ -59,10 +63,16 @@ import {
 } from '../../chats/application/chat-workdir';
 import { type GetGithubContext, getGithubContext } from '../application/github-context-service';
 import { type GithubReadService, githubReadService } from '../application/github-read-service';
-import { type GithubWriteService, githubWriteService } from '../application/github-write-service';
+import {
+  GithubWriteReadbackError,
+  type GithubWriteService,
+  githubWriteService,
+} from '../application/github-write-service';
 import { GithubOutputError } from '../domain/gh-output';
+import { classifyGhWriteFailure } from '../domain/gh-write-failure';
 import {
   GhCliError,
+  GhCommandTooLongError,
   GhMutationDeniedError,
   type GhRuntimeSelection,
 } from '../infrastructure/gh-cli';
@@ -250,7 +260,7 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
         async ({ body, request, set, user }) => {
           const target = await resolveTarget(body.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
-          return await guard(set, () =>
+          return await guardWrite(set, 'create', () =>
             writes.createPullRequest(writeRequest(target, request.signal), body)
           );
         }
@@ -264,7 +274,7 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
         async ({ body, request, set, user }) => {
           const target = await resolveTarget(body.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
-          return await guard(set, () =>
+          return await guardWrite(set, 'ready', () =>
             writes.markPullRequestReady(writeRequest(target, request.signal), body)
           );
         }
@@ -278,7 +288,7 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
         async ({ body, request, set, user }) => {
           const target = await resolveTarget(body.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
-          return await guard(set, () =>
+          return await guardWrite(set, 'checkout', () =>
             writes.checkoutPullRequest(writeRequest(target, request.signal), body)
           );
         }
@@ -317,9 +327,17 @@ function writeRequest(target: GithubTarget, signal: AbortSignal) {
   return { ...repoRequest(target), chatId: target.chatId, signal };
 }
 
+const GITHUB_WRITE_ERRORS: Readonly<Record<GithubWriteOperation, string>> = {
+  create: 'The pull request could not be created',
+  ready: 'The pull request could not be marked as ready for review',
+  checkout: 'The pull request branch could not be checked out',
+};
+
+type ResponseHeaders = { headers?: Record<string, string | number | string[]> };
+
 /**
- * Runs one GitHub call and turns any failure into a fixed 500 — except an
- * unreachable environment (503) and a write the machine's consent refuses (403).
+ * Runs one GitHub read and turns any failure into a fixed 500 — except an
+ * unreachable environment (503).
  *
  * gh's own output never reaches the body. Its stderr routinely carries the
  * repository, the branch, the account and occasionally an API URL with a
@@ -327,25 +345,63 @@ function writeRequest(target: GithubTarget, signal: AbortSignal) {
  * the response says only that the read failed.
  */
 async function guard<T>(
-  set: { headers?: Record<string, string | number | string[]> },
+  set: ResponseHeaders,
   run: () => Promise<T>
-): Promise<T | GithubFailure> {
+): Promise<T | GithubSetupFailure | ElysiaStatus<500, ApiErrorResponse>> {
   try {
     return await run();
   } catch (error) {
-    return githubFailure(error, set);
+    const setupFailure = githubSetupFailure(error, set);
+    if (setupFailure) return setupFailure;
+    logGithubFailure(error);
+    return status(500, {
+      error: 'GitHub context could not be read',
+      code: error instanceof GithubOutputError ? error.code : ERROR_CODES.INTERNAL,
+    });
   }
 }
 
-type GithubFailure =
-  | ElysiaStatus<503, ApiErrorResponse>
-  | ElysiaStatus<500, ApiErrorResponse>
-  | ElysiaStatus<403, ApiErrorResponse>;
+/**
+ * {@link guard} for a write: the answer names the write that failed, and carries
+ * the reason as a code when a person can act on it, for the client to phrase.
+ * gh's output stays out of this body too; it only picks the code.
+ */
+async function guardWrite<T>(
+  set: ResponseHeaders,
+  operation: GithubWriteOperation,
+  run: () => Promise<T>
+): Promise<T | GithubSetupFailure | ElysiaStatus<409 | 500, ApiErrorResponse>> {
+  try {
+    return await run();
+  } catch (error) {
+    const setupFailure = githubSetupFailure(error, set);
+    if (setupFailure) return setupFailure;
+    logGithubFailure(error instanceof GithubWriteReadbackError ? error.cause : error);
+    const reason = githubWriteFailureReason(error);
+    const body: ApiErrorResponse = {
+      error:
+        reason === 'applied-unreadable'
+          ? 'The change was made, but the pull request could not be read back'
+          : GITHUB_WRITE_ERRORS[operation],
+      code: ERROR_CODES.GITHUB_WRITE_FAILED,
+      details: { operation, ...(reason ? { reason } : {}) },
+    };
+    return reason && reason !== 'applied-unreadable' ? status(409, body) : status(500, body);
+  }
+}
 
-function githubFailure(
-  error: unknown,
-  set: { headers?: Record<string, string | number | string[]> }
-): GithubFailure {
+function githubWriteFailureReason(error: unknown): GithubWriteFailureReason | undefined {
+  if (error instanceof GithubWriteReadbackError) return 'applied-unreadable';
+  if (error instanceof GhCommandTooLongError) return 'description-too-long';
+  if (error instanceof GhCliError)
+    return classifyGhWriteFailure(`${error.stderr}\n${error.stdout}`);
+  return undefined;
+}
+
+type GithubSetupFailure = ElysiaStatus<503, ApiErrorResponse> | ElysiaStatus<403, ApiErrorResponse>;
+
+/** The failures that are about the machine rather than the call. */
+function githubSetupFailure(error: unknown, set: ResponseHeaders): GithubSetupFailure | undefined {
   const unavailable = environmentUnavailableResponse(error, set);
   if (unavailable) return unavailable;
 
@@ -355,7 +411,10 @@ function githubFailure(
   if (error instanceof GhMutationDeniedError) {
     return status(403, { error: error.message, code: ERROR_CODES.PERMISSION_DENIED });
   }
+  return undefined;
+}
 
+function logGithubFailure(error: unknown): void {
   if (error instanceof GhCliError) {
     // A cancelled request is the client hanging up, not a server fault worth logging.
     if (!error.aborted) {
@@ -373,8 +432,4 @@ function githubFailure(
   } else {
     console.error('[github] request failed', error);
   }
-  return status(500, {
-    error: 'GitHub context could not be read',
-    code: error instanceof GithubOutputError ? error.code : ERROR_CODES.INTERNAL,
-  });
 }

@@ -12,7 +12,6 @@ import { githubMessages } from '@/features/github/github-i18n';
 import { invalidateGitScopes } from '@/features/workspace/hooks/use-git-state';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
-import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { checkoutPullRequest } from '../api';
 import { useForceRefresh } from '../hooks/use-force-refresh';
@@ -20,6 +19,7 @@ import { useIssueToNewChat } from '../hooks/use-issue-to-new-chat';
 import { type GithubPanelPrefs, ISSUE_FILTERS, PR_FILTERS } from '../lib/github-panel-prefs';
 import { onGithubCreatePrRequest } from '../lib/github-panel-request';
 import { type WriteAccess, writeAccessOf } from '../lib/write-access';
+import { githubWriteErrorMessage } from '../lib/write-error-message';
 import { githubIssuesQueryOptions, githubPrsQueryOptions } from '../queries';
 import { CreatePrForm } from './CreatePrForm';
 import { GithubIssueRow } from './GithubIssueRow';
@@ -279,7 +279,12 @@ function PrsPane({
       // to `githubKeys.all` too, so this needs no separate call of its own.
       await invalidateGitScopes(queryClient, chatId, gitWriteScopes.checkoutRemote);
     },
-    onError: (error) => toast(resolveApiErrorMessage(error, t.github.errors.action), 'error'),
+    onError: async (error) => {
+      toast(githubWriteErrorMessage(error, 'checkout', t.github), 'error');
+      // A checkout can fail after it switched branches: the local copy of the
+      // branch has diverged, or only reading the pull request back failed.
+      await invalidateGitScopes(queryClient, chatId, gitWriteScopes.checkoutRemote);
+    },
   });
 
   if (selectedPr !== null) {

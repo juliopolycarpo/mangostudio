@@ -419,6 +419,65 @@ describe('GithubPanel', () => {
     }
   });
 
+  it('says why the pull request could not be created', async () => {
+    const user = userEvent.setup();
+    const { scenario } = await renderPanel({
+      gitState: {
+        ...GIT_REPO_STATE,
+        status: {
+          ...GIT_REPO_STATE.status,
+          branch: { name: 'feat/x', upstream: 'origin/feat/x', ahead: 0, behind: 0 },
+        },
+      },
+    });
+    try {
+      scenario.respondWithJson('POST', '/api/github/pr', {
+        status: 409,
+        body: {
+          error: 'Server text',
+          code: 'GITHUB_WRITE_FAILED',
+          details: { operation: 'create', reason: 'pull-request-exists' },
+        },
+      });
+      await user.click(await screen.findByRole('button', { name: 'Create pull request' }));
+      await user.click(await screen.findByRole('button', { name: 'Create pull request' }));
+
+      expect(
+        await screen.findByText(
+          'The pull request could not be created. This branch already has an open pull request.'
+        )
+      ).toBeVisible();
+    } finally {
+      scenario.restore();
+    }
+  });
+
+  it('says why the branch could not be pushed for a new pull request', async () => {
+    const user = userEvent.setup();
+    const { scenario } = await renderPanel({
+      gitState: {
+        ...GIT_REPO_STATE,
+        status: { ...GIT_REPO_STATE.status, branch: { name: 'feat/x', ahead: 0, behind: 0 } },
+      },
+    });
+    try {
+      scenario.respondWithJson('POST', '/api/git/push', {
+        status: 422,
+        body: { error: 'Server text', code: 'AUTH_REQUIRED' },
+      });
+      await user.click(await screen.findByRole('button', { name: 'Create pull request' }));
+      await user.click(
+        await screen.findByRole('button', { name: 'Push the branch and create the pull request' })
+      );
+
+      expect(
+        await screen.findByText(/^The branch could not be pushed.*credential helper/)
+      ).toBeVisible();
+    } finally {
+      scenario.restore();
+    }
+  });
+
   it('keeps the review queue when only the repository has no remote', async () => {
     const { scenario } = await renderPanel({
       inbox: { state: 'ok', cachedAt: Date.now(), items: [INBOX_ITEM] },

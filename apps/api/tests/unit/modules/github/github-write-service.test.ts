@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 
+import type { GithubWriteOperation } from '@mangostudio/shared/github';
+
 import type { GitRuntimeSelection } from '../../../../src/modules/git/infrastructure/git-cli';
 import { createGithubCache } from '../../../../src/modules/github/application/github-cache';
 import { createGithubReadService } from '../../../../src/modules/github/application/github-read-service';
-import type { GithubWriteOperation } from '../../../../src/modules/github/application/github-realtime-service';
 import { createGithubWriteService } from '../../../../src/modules/github/application/github-write-service';
 import { GhCliError } from '../../../../src/modules/github/infrastructure/gh-cli';
 import { FakeGithubCli } from '../../../support/mocks/fake-github-cli';

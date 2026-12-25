@@ -89,6 +89,7 @@ const PROBLEM_TITLES: Record<ErrorCode, string> = {
   REMOTE_CHANGED: 'Remote changed',
   GIT_LOCKED: 'Repository locked',
   GIT_COMMAND_FAILED: 'Git command failed',
+  GITHUB_WRITE_FAILED: 'GitHub change failed',
   LAST_COPY_UNACKNOWLEDGED: 'Last copy not acknowledged',
   SIGN_UP_CLOSED: 'Sign-up closed',
   WRONG_PASSWORD: 'Wrong password',

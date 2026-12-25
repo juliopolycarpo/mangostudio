@@ -18,6 +18,7 @@ import type {
   GithubPrActionBody,
   GithubPrActionResponse,
   GithubPrSummary,
+  GithubWriteOperation,
 } from '@mangostudio/shared/github';
 
 import { createDiagnosticLogger } from '../../../lib/logger';
@@ -33,16 +34,24 @@ import {
 } from '../infrastructure/gh-cli';
 import { readCurrentBranch, readPullRequestTemplate } from '../infrastructure/pull-request-inputs';
 import { type GithubCache, githubCache } from './github-cache';
-import {
-  type GithubWriteOperation,
-  publishGithubWriteInvalidation,
-} from './github-realtime-service';
+import { publishGithubWriteInvalidation } from './github-realtime-service';
 import { createGithubRepoResolver, type ResolveGithubRepo } from './github-repo-resolver';
 
 /** `https://github.com/owner/repo/pull/123` — the only thing `pr create` prints. */
 const PR_URL_PATTERN = /https?:\/\/\S*\/pull\/(\d+)\b/;
 
 const logger = createDiagnosticLogger('github-write');
+
+/**
+ * The change landed and only reading the pull request back failed. Its own class
+ * so the answer does not say that nothing happened.
+ */
+export class GithubWriteReadbackError extends Error {
+  constructor(options: ErrorOptions) {
+    super('The GitHub write landed, but its pull request could not be read back.', options);
+    this.name = 'GithubWriteReadbackError';
+  }
+}
 
 /** What every write needs to reach the right checkout on the right machine. */
 export interface GithubWriteRequest {
@@ -175,8 +184,11 @@ export function createGithubWriteService(
     // the pre-mutation state and inviting a retry of something that already
     // happened.
     settle(request, operation, root);
-    const pr = await readSummary(request, number);
-    return { state: 'ok', pr };
+    try {
+      return { state: 'ok', pr: await readSummary(request, number) };
+    } catch (error) {
+      throw new GithubWriteReadbackError({ cause: error });
+    }
   }
 
   return {

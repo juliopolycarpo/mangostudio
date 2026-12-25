@@ -101,6 +101,14 @@ export class GhCliError extends RuntimeCliError {
   }
 }
 
+/** A command the Windows machine it runs on cannot be given; `gh` never started. */
+export class GhCommandTooLongError extends GhCliError {
+  constructor(args: readonly string[]) {
+    super(args, null, 'The command is too long for the Windows machine it runs on.');
+    this.name = 'GhCommandTooLongError';
+  }
+}
+
 /** Where one command runs: a directory, on a machine, for a request. */
 export interface GhCommandTarget {
   readonly cwd: string;
@@ -165,11 +173,7 @@ export async function runGh(
     // refuses the whole command line and `Bun.spawn` reports that as a failure
     // to start `gh`, with nothing in it about which argument was too long.
     if (runtime.manifest.pathStyle === 'win32' && exceedsWindowsCommandLine(args)) {
-      throw new GhCliError(
-        args,
-        null,
-        'This command is too long for the Windows machine it runs on. A pull request description of about 30,000 characters is the most `gh` can be given there; shorten it, or open the pull request with a shorter description and paste the rest as a comment.'
-      );
+      throw new GhCommandTooLongError(args);
     }
     // No consent pre-check against `runtime.manifest`: that is the handshake
     // copy, refreshed only on a timer, so a grant or a revocation made since
