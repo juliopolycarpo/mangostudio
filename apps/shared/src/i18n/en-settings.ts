@@ -77,13 +77,13 @@ export const messages: FeatureMessages<'settings'> = {
         'Show compaction choices when context usage reaches this percentage of the window.',
       dangerThresholdLabel: 'Danger threshold',
       dangerThresholdDescription:
-        'Escalate the warning tone at this percentage of the window, before the hard stop.',
-      hardStopThresholdLabel: 'Hard stop threshold',
+        'Make the warning stronger at this percentage of the window, before the critical threshold.',
+      hardStopThresholdLabel: 'Critical threshold',
       hardStopThresholdDescription:
-        'Treat context pressure as critical at or above this percentage of the window.',
+        'Show the strongest warning from this percentage of the window. The chat is not stopped.',
       thresholdsLabel: 'Thresholds',
       thresholdsDescription:
-        'When the context gauge warns, escalates and stops, as a share of the window.',
+        'When the context warning appears and when it gets stronger, as a share of the window.',
       summaryModelLabel: 'Preferred summary model',
       summaryModelDescription:
         'Use the current chat model or force a specific text model for summaries.',

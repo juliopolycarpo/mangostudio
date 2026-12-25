@@ -123,7 +123,7 @@ Users can configure compaction behavior in Settings → Context:
 | `compactionBehavior`    | `ask`           | `ask`, `auto_compact_current_chat`, `continue_with_summary_new_chat`, `off` |
 | `warningThreshold`      | `0.85`          | Warning ratio                                                               |
 | `dangerThreshold`       | `0.92`          | Danger ratio                                                                |
-| `hardStopThreshold`     | `0.97`          | Hard-stop ratio                                                             |
+| `hardStopThreshold`     | `0.97`          | Ratio of the strongest warning; it stops nothing                            |
 | `preferredSummaryModel` | `current_model` | Summary model selection                                                     |
 
 Canonical fields: `ContextSettingsSchema` in `apps/shared/src/chat/schemas.ts`; defaults: `DEFAULT_CONTEXT_SETTINGS` in `apps/shared/src/app-settings/defaults.ts`.

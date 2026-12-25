@@ -288,7 +288,7 @@ export const messages: CoreMessages = {
       modeDegraded: 'Degraded',
       warning: 'This chat is approaching the model context limit.',
       danger: 'MangoStudio may need to compact or leave stateful mode.',
-      critical: 'This chat can no longer remain stateful on the current provider.',
+      critical: 'The next message may not fit in the model context.',
       keepHistory: 'Original messages stay in chat history by default.',
       compactAction: 'Compact and continue',
       newChatAction: 'Start summarized chat',
