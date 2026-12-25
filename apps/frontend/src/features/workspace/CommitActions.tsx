@@ -104,7 +104,7 @@ export function useCommitActions({
     }
     onCommitted();
 
-    if (action === 'commit') {
+    if (action === 'commit' || action === 'stage-all-and-commit') {
       toast(formatMessage(commitLabels.success, { hash: committed }), 'success');
       return;
     }
@@ -150,7 +150,7 @@ export function CommitActions({
   amend,
   hasTitle,
   hasStagedChanges,
-  hasUnstagedWork,
+  canStageAll,
   generating,
   canGenerate,
   onGenerate,
@@ -160,7 +160,7 @@ export function CommitActions({
   readonly amend: boolean;
   readonly hasTitle: boolean;
   readonly hasStagedChanges: boolean;
-  readonly hasUnstagedWork: boolean;
+  readonly canStageAll: boolean;
   readonly generating: boolean;
   readonly canGenerate: boolean;
   readonly onGenerate: () => void;
@@ -176,7 +176,7 @@ export function CommitActions({
   // A filled form and a dead primary button, with nothing in the panel saying
   // why: say it, and name the menu entry that is the way forward. Without a
   // title the empty field already explains the button.
-  const showStageHint = hasTitle && !hasStagedChanges && !amend && hasUnstagedWork;
+  const showStageHint = hasTitle && !hasStagedChanges && !amend && canStageAll;
   const select = (action: CommitAction) => {
     setMenuOpen(false);
     void actions.run(action);
@@ -212,7 +212,7 @@ export function CommitActions({
                 {labels.commit}
               </MenuItem>
               <MenuItem
-                disabled={!hasTitle || !hasUnstagedWork}
+                disabled={!hasTitle || !canStageAll}
                 onSelect={() => select('stage-all-and-commit')}
               >
                 {labels.stageAllAndCommit}
