@@ -1,4 +1,4 @@
-import { isValidSemver, normalizeVersion } from './release-version';
+import { isCanaryVersionOf } from './canary-version';
 import {
   isCommitSha,
   isGitHubRepository,
@@ -173,16 +173,9 @@ function validateTagSource(
 function validateExpectation(
   expected: CanaryReleaseExpectation
 ): ReadonlyMap<string, ExpectedAsset> {
-  const source = expected.sourceSha;
-  const short = typeof source === 'string' ? source.slice(0, 7) : '';
-  const identifier = /^0\d+$/.test(short) ? `g${short}` : short;
   if (
     !isGitHubRepository(expected.repository) ||
-    !isCommitSha(source) ||
-    typeof expected.version !== 'string' ||
-    !isValidSemver(expected.version) ||
-    normalizeVersion(expected.version) !== expected.version ||
-    !expected.version.endsWith(`-canary.${identifier}`) ||
+    !isCanaryVersionOf(expected.version, expected.sourceSha) ||
     !Array.isArray(expected.assets) ||
     expected.assets.length === 0
   ) {

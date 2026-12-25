@@ -2,12 +2,12 @@ import { createCanaryManifestFromDigests } from '../release/stage-canary-assets'
 import { type CanaryDistribution, parseCanaryPushContext } from './canary-promotion';
 import type { CanarySource } from './canary-source';
 import type { CanaryValidationReceipt } from './canary-validation';
+import { isCanaryVersionOf } from './canary-version';
 import type { ApprovedArtifact } from './distribution-artifact';
 import { type DistributionManifest, parseDistributionManifest } from './distribution-manifest';
 import { parseGitHubTimestamp } from './github-timestamp';
 import { createReleaseAssetPlan, selectCanaryAssets } from './release-assets';
 import { ALL_BINARY_TARGETS } from './release-targets';
-import { isValidSemver, normalizeVersion } from './release-version';
 import {
   isCommitSha,
   isGitHubRepository,
@@ -149,13 +149,7 @@ function approvedPublicationManifest(
       `Invalid publication manifest: expected clean shipping canary ${source.sourceSha} with SHA256 ${receipt.manifestSha256}`
     );
   }
-  const short = source.sourceSha.slice(0, 7);
-  const identifier = /^0\d+$/.test(short) ? `g${short}` : short;
-  if (
-    !isValidSemver(manifest.packageVersion) ||
-    normalizeVersion(manifest.packageVersion) !== manifest.packageVersion ||
-    !manifest.packageVersion.endsWith(`-canary.${identifier}`)
-  )
+  if (!isCanaryVersionOf(manifest.packageVersion, source.sourceSha))
     throw new Error(
       `Invalid canary publication version: ${manifest.packageVersion}; expected canonical version naming ${source.sourceSha}`
     );

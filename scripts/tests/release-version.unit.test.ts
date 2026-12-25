@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { isCanaryVersionOf } from '../lib/canary-version';
 import {
   APP_VERSIONED_CRATES,
   assertVersionsInLockstep,
@@ -275,6 +276,33 @@ describe('canaryReleaseVersion', () => {
   test('rejects a sha that is not at least 7 hex characters', () => {
     repo.writePackage('package.json', '0.1.0');
     expect(() => canaryReleaseVersion('zzz', repo.dir)).toThrow(/Invalid commit sha/);
+  });
+});
+
+describe('isCanaryVersionOf', () => {
+  const sha = '1234abc'.padEnd(40, '0');
+  const digits = '0123456'.padEnd(40, 'a');
+
+  test('accepts what canaryReleaseVersion builds for the commit', () => {
+    repo.writePackage('package.json', '0.1.0');
+    for (const commit of [sha, digits, '0a3f1b2'.padEnd(40, 'c')])
+      expect(isCanaryVersionOf(canaryReleaseVersion(commit, repo.dir), commit), commit).toBe(true);
+  });
+
+  test.each([
+    ['another commit', '0.1.0-canary.1234abd', sha],
+    ['a leading v', 'v0.1.0-canary.1234abc', sha],
+    ['surrounding whitespace', ' 0.1.0-canary.1234abc', sha],
+    ['a stable version', '0.1.0', sha],
+    ['a missing g before a numeric identifier', '0.1.0-canary.0123456', digits],
+    ['a g that the identifier does not need', '0.1.0-canary.g1234abc', sha],
+    ['a root that is not semver', '1-canary.1234abc', sha],
+    ['an abbreviated commit', '0.1.0-canary.1234abc', '1234abc'],
+    ['an uppercase commit', '0.1.0-canary.1234abc', sha.toUpperCase()],
+    ['a version that is not a string', 1, sha],
+    ['a commit that is not a string', '0.1.0-canary.1234abc', undefined],
+  ])('refuses %s', (_name, version, commit) => {
+    expect(isCanaryVersionOf(version, commit)).toBe(false);
   });
 });
 
