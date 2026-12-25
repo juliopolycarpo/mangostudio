@@ -68,10 +68,9 @@
 //!
 //! # Runtime home
 //!
-//! This host replaced a TypeScript runtime;
-//! `docs/architecture/typescript-runtime-retirement.md` records what moved
-//! where. Homes that runtime wrote are still on operators' machines, so this
-//! on-disk layer must keep reading them byte for byte:
+//! This host replaced a TypeScript runtime. Homes that runtime wrote are still
+//! on operators' machines, so this on-disk layer must keep reading them byte
+//! for byte (`tests/fixtures/ts-home` is one of them, frozen):
 //!
 //! - [`config`]: every environment variable that configures this host,
 //!   parsed in one place. Machine probing reads the environment at the

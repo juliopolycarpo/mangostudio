@@ -189,116 +189,28 @@ implemented does not mean granted. An empty registry advertises no capability-ba
 only the schema fact `toolchain` remains true. Hello capabilities also announce the embedded
 catalog name and version in `contracts`.
 
-The porting comparisons below preserve historical design and fixture evidence from the
-TypeScript-to-Rust migration, not a list of methods still waiting to be implemented.
+## Rules the method families keep
 
-## Historical porting evidence: TypeScript contract/dispatch tests in Rust
+**Snapshots.** Capture, hash and revert take the same path locks as the `fs.*` methods. The blocking
+worker owns the locks, so a caller that is dropped cannot release them while the worker runs.
+`snapshot.revert` hashes the expected state first, then compiles the path policy again (consent and
+containment) under the same locks, because hashing can take long enough for either to change. That
+is the last point where a cancel stops it: once replay starts, every remaining operation runs. See
+[What a cancelled call is allowed to do](hub-runtime.md#what-a-cancelled-call-is-allowed-to-do).
 
-### Filesystem behavior
+**Command launches.** `shell.run`, `git.exec`, `gh.exec` and `gh.mutate` read consent again
+immediately before the process starts, after the toolchain was prepared. `ConsentSource` reads the
+file every time instead of comparing size and modification time: a rewrite of equal size with its
+timestamp restored must still revoke. After launch, a cancel stops the process, except for
+`gh.mutate`: it runs to completion or its deadline, because GitHub may already have accepted the
+change.
 
-The Hub still validates tool arguments and parses raw V4A text. Rust receives the catalog's
-structured parameters. These tests pin the host behavior; they do not replace the Hub's tool tests.
+**Toolchain caches.** `commands/toolchain/read_cache.rs` keeps version-directory listings and NVM
+alias files, each cache with at most 32 entries and 1 MiB. An entry is valid only while the path's
+identity and metadata are unchanged, Unix change time included. An alias is not cached on a platform
+without a change time, and failed or empty reads never are. The caches hold no consent and no child
+environment.
 
-| TypeScript assertion                                                                                    | Rust coverage                                                                                     |
-| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `services/file-freshness.test.ts`: "accumulates sequential windows until they cover the file"           | `filesystem::freshness::tests::whole_and_sequential_window_reads_control_content_completeness`    |
-| `services/fs-utils.test.ts`: "rejects files larger than maxBytes before allocating content"             | `filesystem::io::tests::descriptor_read_bounds_observed_bytes_and_checks_cancellation`            |
-| `tools/edit-file-tool.test.ts`: "uses non-overlapping replaceAll semantics"                             | `filesystem::text::tests::literal_edit_retains_bytes_and_uses_nonoverlapping_matches`             |
-| `services/grep-budget.test.ts`: "returns from a catastrophic pattern and reports the file as truncated" | `filesystem::search::tests::unfinished_file_discards_its_partial_matches_but_keeps_earlier_files` |
-
-`rust-filesystem-search-compat.integration.test.ts` checks the Rust runtime's results through
-Hub clients against the TypeScript answers recorded before that runtime was deleted (see
-[typescript-runtime-retirement.md](typescript-runtime-retirement.md)), including ordering, glob syntax, regex Unicode semantics, caps,
-and error types. `rust-runtime-qualification.integration.test.ts` exercises all eleven filesystem
-methods and snapshot capture/hash/revert against the compiled binary over stdio and direct URL
-serve. Its paired-connect sibling runs the same assertions through the Hub connection manager.
-`cargo-shim.yml`'s real-binary qualification job runs these suites on macOS and Windows.
-Ubuntu runs them in the ordinary CI shards against the debug runtime from `local-runtime.yml`.
-Windows-only junction tests and Unix non-UTF-8 identity tests live in `filesystem::policy::tests`.
-
-### Snapshot behavior
-
-The three snapshot methods share the filesystem path locks and freshness ledger. Capture
-returns a file of up to 1 MiB inline and streams a larger one into the staging area, up to the
-limit the caller sets; hash reads incrementally; revert checks expected hashes before replaying the
-supplied reverse operations. Rust rechecks consent and containment after hashing,
-under the same locks, before the first mutation. Once replay starts, cancellation does not
-interrupt its remaining operations. A dropped caller also cannot release a running worker's locks.
-
-| TypeScript assertion                                                                               | Rust coverage (`filesystem::snapshot::tests`)                              |
-| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `services/snapshot.test.ts`: rejects a file past the snapshot limit                                | `capture_refuses_a_file_past_the_requested_limit_and_names_size_and_limit` |
-| `services/snapshot.test.ts`: rejects an escape when containmentRoot is set                         | `revert_uses_the_typescript_containment_error_for_a_symlink_escape`        |
-| `services/cancellation.test.ts`: refuses an already-reverted retry cancelled during its final hash | `a_cancel_during_the_final_hash_refuses_an_already_reverted_retry`         |
-| `services/cancellation.test.ts`: finishes every revert operation after cancellation during replay  | `cancellation_after_the_first_replay_operation_completes_the_replay`       |
-
-`rust-snapshot-compat.integration.test.ts` checks the production Rust host through Hub clients
-against the recorded TypeScript answers: binary capture, missing files, size errors, reverse replay, freshness,
-retry conflicts, refusal of malformed base64, move collisions, and symlink or junction containment.
-It also exercises cross-device moves on Linux when the test filesystem provides two devices,
-including long filenames and retrying after source-removal permissions are restored.
-`cargo-shim.yml`'s real-binary qualification job includes this suite on macOS and Windows.
-Ubuntu runs it in the ordinary CI shards against the debug runtime from `local-runtime.yml`.
-
-### Command behavior
-
-`commands/service.rs` prepares exact argv, cwd, environment, output bounds, and deadlines for
-`subprocess::ProcessSpawner`. Shell commands resolve the selected toolchain before applying
-secret filtering; Git and GitHub CLI receive their own fixed environment allowlists. GitHub
-GraphQL queries come from the shared generated query pins. Rejected operands are excluded from
-audit and Hub error logs.
-
-Consent is read again at the launch boundary. The Rust consent source deliberately rereads the
-file rather than trusting its size and modification time: an equal-size rewrite with a restored
-timestamp must still revoke permission. Probe caches use opened-file identity, nanosecond
-modification time, size, and permissions. Shell availability and toolchain selection are resolved
-afresh. Successful version-directory listings are cached by directory identity and metadata,
-with at most 32 entries and 1 MiB retained. NVM alias reads use the same bounded cache with
-file identity and Unix change time, so equal-size edits with restored modification times still
-invalidate. Failed reads and empty observations are not cached. Executable existence and cached object
-identities are rechecked on every launch, and the current environment is always merged anew; the
-cache contains no consent or prepared child environment.
-
-Before launch, cancellation prevents an effect. After launch, read commands stop on cancellation;
-`gh.mutate` retains ownership until completion or its deadline because cancelling the caller cannot
-undo an accepted external mutation. Output is capped before allocation and further constrained by
-the negotiated response frame budget.
-
-`rust-command-compat.integration.test.ts` checks the compiled Rust host through Hub clients
-against the recorded TypeScript answers. It covers shell output, exit codes, byte caps, UTF-8 decoding, timeout reporting,
-environment filtering, Git's accepted nonzero exits, GitHub CLI local help, and typed argument
-rejections. Shared qualification assertions exercise the command methods over stdio, direct URL
-serve, and paired connect. Process containment and parent-death fixtures live under
-`crates/mangostudio-runtime/tests/`.
-
-### Library read behavior
-
-`crates/mangostudio-runtime/src/library/` ports the TypeScript shared readers. Location roots
-come from the runtime's own environment through `probing::host::build_runtime_path_env`, the seam
-`probing.*` also uses. A request's `pathEnv.env` pins apply to that call only, so a remote runtime
-never inherits the Hub's configured directories. Reads open files through
-`filesystem::open_contained_file`, which refuses a handle whose final path left the root.
-
-`crates/mangostudio-runtime/tests/fixtures/ts-library/corpus.json` records what the TypeScript
-readers answered for a fixed corpus: hash domains, `localeCompare` ordering, frontmatter scalars,
-scans, bounded reads, read-tree, settings sources and location resolution. `library::ts_compat_tests`
-replays that corpus. Which TOML documents are valid is one case table,
-`crates/mangostudio-runtime/tests/fixtures/library-toml/validity-cases.json`, that the hub's
-`Bun.TOML.parse` and the runtime's `toml_document` both replay. It is frozen: its generator was deleted with the TypeScript runtime, and the
-fixture freshness job pins its git tree instead. `assertRustRuntimeLibraryMethods` runs the
-five reads over stdio, direct URL serve and paired connect, and diffs the scan against
-`scanLibraryInstances` on the same tree. `crates/mangostudio-runtime/tests/it/library_stdio.rs`
-proves the relocated-home and runtime-local-override behavior against the compiled binary.
-
-### Dispatcher behavior
-
-| TypeScript test (`packages/protocol/tests/`, retired `apps/runtime/`)                                | Rust home                                                                                                                                                                                               |
-| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `contract.test.ts` — unregistered method answers `METHOD_UNSUPPORTED`                                | `mango-protocol`'s own `session/dispatch.rs` behaviour, relied on by `crates/mangostudio-runtime/tests/it/dispatch.rs::an_unknown_method_and_a_known_unimplemented_method_answer_byte_identical_errors` |
-| `contract.test.ts` — `rpc.discover` answers the catalog                                              | `crates/mangostudio-runtime/tests/it/dispatch.rs::rpc_discover_still_answers_the_full_catalog_with_an_empty_registry`                                                                                   |
-| `result-check.test.ts` — wire shape of a malformed result                                            | `crates/mango-protocol/src/contract.rs`'s `check_result_*` tests and `crates/mangostudio-runtime/tests/it/audit_isolation.rs::a_schema_invalid_result_names_its_path_and_masks_its_value`               |
-| `consent-gate.test.ts` — `consentDenial` message/detail shape                                        | `crates/mangostudio-runtime-core/src/ports/authorization.rs`'s unit tests                                                                                                                               |
-| `consent-gate.test.ts` — a zero-capability method passes with nothing granted                        | `crates/mangostudio-runtime/tests/it/consent.rs::a_zero_capability_method_passes_even_under_the_denying_default`                                                                                        |
-| `consent-gate.test.ts` — a capability-bearing method is denied and recorded                          | `crates/mangostudio-runtime/tests/it/consent.rs::denying_authorization_refuses_a_capability_bearing_method_and_records_it`                                                                              |
-| (no direct TypeScript equivalent — the SDK's own panic-to-`INTERNAL` mapping is unguarded there too) | `crates/mangostudio-runtime/tests/it/panic_isolation.rs::a_panicking_concurrent_request_does_not_take_down_a_normal_one`                                                                                |
-| `manifest.test.ts` — `features` reflects `allow`                                                     | `crates/mangostudio-runtime-core/src/manifest.rs`'s unit tests (extended with the implementation gate this crate adds)                                                                                  |
+**Library reads.** Locations resolve from the runtime's own environment. The request's `pathEnv.env`
+is laid over it for that call only, and the hub sends it only to a runtime on its own machine, so a
+remote runtime never inherits the hub's configured directories.

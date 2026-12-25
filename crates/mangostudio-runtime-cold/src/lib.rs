@@ -15,9 +15,6 @@
 //! `mangostudio-runtime` binary, which re-exports these modules under their old paths. Modules
 //! that cross the crate boundary are `pub` and `#[doc(hidden)]` unless they were public before
 //! the split.
-//!
-//! These modules replaced a TypeScript runtime; `docs/architecture/typescript-runtime-retirement.md`
-//! records what moved where.
 
 // The doc comments of the modules below keep their pre-split links to private items; those
 // resolve under `--document-private-items` and describe internals, so they stay links.
