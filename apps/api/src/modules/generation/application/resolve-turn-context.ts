@@ -9,7 +9,6 @@ import type { ProviderType, ReasoningEffort } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
-import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import type { AIProvider, ToolDefinition } from '../../../services/providers/types';
 import { getRuntimeClient } from '../../../services/runtime-client/runtime-connection-manager';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
@@ -34,8 +33,9 @@ import { appendWorkdirPromptSection } from '../../workspaces/application/workdir
 import { shouldExposeDelegateTool } from './delegate-tool-availability';
 import { resolveEnvironmentDisplayName } from './environment-display-name';
 import { resolveAgentRuntime, type ResolvedAgentRuntime } from './resolve-agent-runtime';
-import { type ResolvedModel, resolveModel } from './resolve-model';
+import { getChatTurnProvider, type ResolvedModel, resolveModel } from './resolve-model';
 import { resolveRunnerAgentProfile } from './resolve-runner-agent';
+import { selectTurnModel } from './select-turn-model';
 import { assertTextTurnHasContent, normalizeTextTurnAttachmentIds } from './text-turn-content';
 
 export interface TurnContextInput {
@@ -105,13 +105,21 @@ export async function resolveTurnContext(
   const resolvedModel =
     input.resolvedModel ??
     (await resolveModel({
-      requestedModel: input.model ?? resolvedAgentProfile.model,
+      requestedModel: await selectTurnModel(
+        {
+          chat,
+          chatId: input.chatId,
+          requestedModel: input.model,
+          agentModel: resolvedAgentProfile.model,
+        },
+        db
+      ),
       userId: input.userId,
       type: 'text',
       needsCapabilities: attachmentIds.length > 0,
     }));
 
-  const provider = await getProviderForResolvedModel(resolvedModel, input.userId);
+  const provider = await getChatTurnProvider(resolvedModel, input.userId);
   const {
     workdir,
     workdirPolicy,

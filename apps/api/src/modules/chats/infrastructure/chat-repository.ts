@@ -665,6 +665,8 @@ export async function verifyChatOwnership(
 
 /** Chat fields a generation turn needs; excludes the large persisted state blobs. */
 export interface OwnedChatRecord {
+  model: string | null;
+  textModel: string | null;
   runner: ChatRunnerConfiguration;
   runnerPermissions: ChatRunnerPermissions;
   runnerModelSelection: ChatRunnerModelSelection;
@@ -682,6 +684,8 @@ export async function getOwnedChat(
     .selectFrom('chats')
     .select([
       'id',
+      'model',
+      'textModel',
       'runnerKind',
       'runnerAgentId',
       'runnerTargetId',
@@ -698,6 +702,8 @@ export async function getOwnedChat(
     .executeTakeFirst();
   if (!row) return undefined;
   return {
+    model: row.model,
+    textModel: row.textModel,
     runner: toRunnerConfiguration(row),
     runnerPermissions: toRunnerPermissions(row),
     runnerModelSelection: toRunnerModelSelection(row),

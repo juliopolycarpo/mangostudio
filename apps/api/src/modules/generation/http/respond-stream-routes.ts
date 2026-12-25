@@ -12,7 +12,6 @@ import { type Elysia, t } from 'elysia';
 import { getDb } from '../../../db/database';
 import { type ApiErrorStatus, apiErrorStatus } from '../../../lib/api-error-status';
 import { requireAuth } from '../../../plugins/auth-middleware';
-import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { AgentSettingsError } from '../../agents/domain/agent-profile';
 import {
   assertChatAttachmentIdsAvailable,
@@ -39,6 +38,7 @@ import {
 import { trackProductOperationWork } from '../../operations/application/product-operation-work';
 import { registerActiveTurn } from '../application/active-turn-registry';
 import {
+  getChatTurnProvider,
   NoModelAvailableError,
   type ResolvedModel,
   resolveModel,
@@ -47,6 +47,7 @@ import {
   type ResolvedRunnerAgent,
   resolveRunnerAgentProfile,
 } from '../application/resolve-runner-agent';
+import { selectTurnModel } from '../application/select-turn-model';
 import { streamTextTurn } from '../application/stream-text-turn';
 import {
   assertTextTurnHasContent,
@@ -170,7 +171,15 @@ async function respondStream(
       agentId: inspectedRecovery?.agentId ?? body.agentId,
     });
     resolvedModel = await resolveModel({
-      requestedModel: inspectedRecovery?.modelName ?? body.model ?? resolvedAgent.profile.model,
+      requestedModel: await selectTurnModel(
+        {
+          chat: ownedChat,
+          chatId: body.chatId,
+          requestedModel: inspectedRecovery?.modelName ?? body.model,
+          agentModel: resolvedAgent.profile.model,
+        },
+        db
+      ),
       userId,
       type: 'text',
       needsCapabilities: attachmentIds.length > 0,
@@ -188,8 +197,12 @@ async function respondStream(
 
   // Provider lookup must be pre-flight to return HTTP 400 before SSE headers flush.
   try {
-    await getProviderForResolvedModel(resolvedModel, userId);
-  } catch {
+    await getChatTurnProvider(resolvedModel, userId);
+  } catch (err) {
+    if (err instanceof NoModelAvailableError) {
+      const refusal = modelUnavailableResponse(err);
+      return apiErrorStatus(refusal.status, refusal.body);
+    }
     return apiErrorStatus(400, {
       error: 'No provider available for the requested model.',
       code: ERROR_CODES.PROVIDER_ERROR,

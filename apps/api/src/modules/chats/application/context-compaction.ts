@@ -12,13 +12,19 @@ import { GenerationDeadlineError } from '../../../services/providers/core/genera
 import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { generateId } from '../../../utils/id';
 import { runTrackedReply } from '../../generation/application/reply-shutdown';
-import { resolveModel } from '../../generation/application/resolve-model';
+import { getChatTurnProvider, resolveModel } from '../../generation/application/resolve-model';
+import { resolveRunnerAgentProfile } from '../../generation/application/resolve-runner-agent';
+import { selectTurnModel } from '../../generation/application/select-turn-model';
 import { ProviderReplyError } from '../../generation/application/turn-failure';
 import {
   persistAiResponse,
   updateChatAfterTurn,
 } from '../../generation/infrastructure/conversation-persistence';
-import { loadHistory, loadRichHistory } from '../../messages/infrastructure/message-repository';
+import {
+  findLastUsedTextModel,
+  loadHistory,
+  loadRichHistory,
+} from '../../messages/infrastructure/message-repository';
 import { ChatNotFoundError } from '../domain/chat-ownership';
 import {
   type ChatRecord,
@@ -216,17 +222,36 @@ async function persistSummaryMessage(params: {
   return { summaryMessageId, contextInfo: toContextInfo(snapshot) };
 }
 
+/** A summary sends the whole history, so an unnamed model follows the chat's own order. */
+async function resolveSummaryModel(
+  chat: Awaited<ReturnType<typeof loadOwnedChat>>,
+  input: CompactChatInput,
+  db: Kysely<Database>
+) {
+  const { profile } = await resolveRunnerAgentProfile({
+    db,
+    userId: input.userId,
+    runner: chat.runner,
+  });
+  const resolvedModel = await resolveModel({
+    requestedModel: await selectTurnModel(
+      { chat, chatId: input.chatId, requestedModel: input.model, agentModel: profile.model },
+      db
+    ),
+    userId: input.userId,
+    type: 'text',
+  });
+  await getChatTurnProvider(resolvedModel, input.userId);
+  return resolvedModel;
+}
+
 export async function compactChatUseCase(
   input: CompactChatInput,
   db: Kysely<Database>
 ): Promise<ContextCompactionResponse> {
   const chat = await loadOwnedChat(input.chatId, input.userId, db);
   assertCompactable(chat);
-  const resolvedModel = await resolveModel({
-    requestedModel: input.model,
-    userId: input.userId,
-    type: 'text',
-  });
+  const resolvedModel = await resolveSummaryModel(chat, input, db);
   const boundary = await readCompactionBoundary(input.chatId, db);
   const summary = await generateSummary({
     modelName: resolvedModel.modelId,
@@ -255,11 +280,7 @@ export async function summarizeToNewChatUseCase(
 ): Promise<ContextCompactionResponse> {
   const sourceChat = await loadOwnedChat(input.chatId, input.userId, db);
   assertCompactable(sourceChat);
-  const resolvedModel = await resolveModel({
-    requestedModel: input.model,
-    userId: input.userId,
-    type: 'text',
-  });
+  const resolvedModel = await resolveSummaryModel(sourceChat, input, db);
   // The new chat would start without the rest of the answer. The boundary itself
   // is not needed: the summary goes to a chat that holds nothing else.
   await readCompactionBoundary(input.chatId, db);
@@ -285,7 +306,11 @@ export async function summarizeToNewChatUseCase(
     nextChat.id,
     input.userId,
     {
-      textModel: sourceChat.textModel ?? undefined,
+      // The new chat holds only the summary, so it cannot tell which model the
+      // conversation was on. Without this it would move to the first available.
+      textModel:
+        sourceChat.textModel ??
+        (sourceChat.model ? undefined : await findLastUsedTextModel(input.chatId, db)),
       imageModel: sourceChat.imageModel ?? undefined,
       runner: sourceChat.runner,
       workdir: sourceChat.workdir,

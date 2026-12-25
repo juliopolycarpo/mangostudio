@@ -1,7 +1,6 @@
+import { selectChatTextModel } from '@mangostudio/shared/generation/values';
 import type { ProviderType } from '@mangostudio/shared/types';
 import { useCallback, useMemo } from 'react';
-
-import { resolveActiveModeModel } from '@/utils/model-utils';
 
 import type { useModelCatalog } from './use-model-catalog';
 
@@ -10,24 +9,44 @@ interface UseActiveChatModelParams {
   /** Whether the hub has answered with a catalog yet (`useModelCatalog().isResolved`). */
   readonly isCatalogResolved: boolean;
   readonly currentTextModel?: string | null;
+  /** `chat.model`, which a chat created through the API may carry. */
+  readonly currentChatModel?: string | null;
+  /** The model of the selected agent, when it sets one. */
+  readonly agentModel?: string | null;
+  /** The model of the chat's newest reply; see `useChatLastUsedModel`. */
+  readonly lastUsedModel?: string | null;
+  /** True while the agent or the transcript that would name a model is still loading. */
+  readonly isChoicePending?: boolean;
 }
 
 export function useActiveChatModel({
   catalog,
   isCatalogResolved,
   currentTextModel,
+  currentChatModel,
+  agentModel,
+  lastUsedModel,
+  isChoicePending = false,
 }: UseActiveChatModelParams) {
   const activeModels = catalog.textModels;
-  const activeModel = useMemo(
-    () => resolveActiveModeModel(currentTextModel ?? undefined, undefined, activeModels),
-    [activeModels, currentTextModel]
-  );
+  // The order the hub uses, so the composer names the model that answers. A
+  // chat's model that left the catalog is kept: the hub refuses it by name.
+  const activeModel =
+    selectChatTextModel({
+      chatTextModel: currentTextModel,
+      chatModel: currentChatModel,
+      agentModel,
+      lastUsedModel,
+    }) ??
+    activeModels[0]?.modelId ??
+    '';
   const getActiveModel = useCallback(() => activeModel, [activeModel]);
   const isModelSelectorDisabled = catalog.status !== 'ready' || activeModels.length === 0;
   // Until the catalog answers, `activeModel` is '' for every chat — not the
   // chat's model, and not a choice anyone made. A turn sent then would run on
   // whatever the hub resolves, not on what the composer is about to show.
-  const isModelResolving = !isCatalogResolved;
+  const isModelResolving =
+    !isCatalogResolved || (!(currentTextModel || currentChatModel) && isChoicePending);
 
   const lockedProvider = useMemo((): ProviderType | null => {
     if (!currentTextModel) return null;

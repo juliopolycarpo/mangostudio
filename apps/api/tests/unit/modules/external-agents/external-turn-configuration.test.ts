@@ -55,6 +55,8 @@ function descriptor(overrides: Partial<ExternalAgentDescriptor> = {}): ExternalA
 
 function chat(selection: OwnedChatRecord['runnerModelSelection'] = {}): OwnedChatRecord {
   return {
+    model: null,
+    textModel: null,
     runner: { kind: 'external', targetId: 'claude' },
     runnerPermissions: { level: 'default', routing: 'user' },
     runnerModelSelection: selection,

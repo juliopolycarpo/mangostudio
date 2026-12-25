@@ -494,6 +494,8 @@ describe('Authenticated smoke: real vendor CLIs through the Rust runtime', () =>
         {
           userId: session.owner.id,
           chat: {
+            model: null,
+            textModel: null,
             runner: { kind: 'external', targetId: refusal.targetId },
             runnerPermissions: { level: 'default', routing: 'user' },
             runnerModelSelection: {},

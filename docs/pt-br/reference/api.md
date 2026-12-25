@@ -159,6 +159,24 @@ provedor é substituída. `POST /api/generate` responde a uma recusa, como a de 
 segurança, da mesma forma, assim como `POST /api/chats/:id/compact` e
 `POST /api/chats/:id/summarize-to-new-chat` quando o provedor se recusa a escrever o resumo.
 
+### Qual modelo responde
+
+`model` é opcional nas duas rotas de resposta. O hub usa o primeiro definido desta lista, e o
+composer segue a mesma ordem (`selectChatTextModel` em `@mangostudio/shared/generation`):
+
+1. `model` no request;
+2. o modelo escolhido para o chat (`textModel`, senão `model`);
+3. o modelo do agente que executa o turno (`agentId` do request, senão o agente do chat);
+4. o modelo da resposta de texto mais recente do chat;
+5. o primeiro modelo de texto disponível.
+
+A compactação, o "continuar em um novo chat" e a inspeção de capacidades resolvem um `model`
+ausente do mesmo jeito. Um subagente usa o modelo do próprio agente, senão o do turno que delegou.
+
+Um modelo que nenhum conector serve mais não é trocado pelo próximo da lista, porque isso
+mandaria o histórico do chat para outro provedor. O turno responde 503 com `code:
+"PROVIDER_ERROR"` e `details: { "reason": "model-removed", "action": "select-model", "modelId" }`.
+
 ### Body Do Request De Streaming
 
 ```json

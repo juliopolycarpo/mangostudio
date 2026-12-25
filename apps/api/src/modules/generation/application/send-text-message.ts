@@ -6,7 +6,6 @@ import { generateTextWithIdleDeadline } from '../../../services/providers/core/g
 import { GenerationDeadlineError } from '../../../services/providers/core/generation-deadline';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
 import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';
-import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { generateId } from '../../../utils/id';
 import { resolveProviderRuntimeAttachments } from '../../attachments/application/runtime-attachment-resolver';
 import { assertChatAttachmentIdsAvailable } from '../../attachments/infrastructure/attachment-repository';
@@ -23,7 +22,9 @@ import {
 } from '../infrastructure/conversation-persistence';
 import { persistFailedTextTurn } from './persist-failed-text-turn';
 import { runTrackedReply } from './reply-shutdown';
-import { resolveModel } from './resolve-model';
+import { getChatTurnProvider, resolveModel } from './resolve-model';
+import { resolveRunnerAgentProfile } from './resolve-runner-agent';
+import { selectTurnModel } from './select-turn-model';
 import { assertTextTurnHasContent, normalizeTextTurnAttachmentIds } from './text-turn-content';
 import { ProviderReplyError } from './turn-failure';
 
@@ -101,13 +102,23 @@ async function writeTextReply(
     db
   );
 
+  // This route runs no agent of its own, but the chat's agent still says which
+  // model it uses, as on the streaming route.
+  const { profile } = await resolveRunnerAgentProfile({
+    db,
+    userId: input.userId,
+    runner: chat.runner,
+  });
   const { modelId, capabilities, providerType } = await resolveModel({
-    requestedModel: input.model,
+    requestedModel: await selectTurnModel(
+      { chat, chatId: input.chatId, requestedModel: input.model, agentModel: profile.model },
+      db
+    ),
     userId: input.userId,
     type: 'text',
     needsCapabilities: attachmentIds.length > 0,
   });
-  const provider = await getProviderForResolvedModel({ modelId, providerType }, input.userId);
+  const provider = await getChatTurnProvider({ modelId, providerType }, input.userId);
   const warmupPromise = warmProviderForRequest(provider.providerType, {
     userId: input.userId,
     modelName: modelId,

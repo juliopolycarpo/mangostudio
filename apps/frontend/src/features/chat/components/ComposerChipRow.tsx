@@ -171,7 +171,8 @@ function summaryText(props: ComposerChipRowProps, t: CoreMessages, expanded: boo
   const model =
     (props.isExternalRunner
       ? props.externalModel
-      : props.activeModels?.find((option) => option.modelId === props.activeModel)?.displayName) ||
+      : props.activeModels?.find((option) => option.modelId === props.activeModel)?.displayName ||
+        props.activeModel) ||
     (props.isExternalRunner
       ? t.externalAgents.model.vendorDefault
       : getModelSelectorPlaceholder(props.modelCatalog ?? LOADING_MODEL_CATALOG, t.models));

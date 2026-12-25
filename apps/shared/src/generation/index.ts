@@ -1,3 +1,4 @@
+export { type ChatTextModelSources, selectChatTextModel } from './chat-model';
 export type { GeneratedMessage, GenerateImageResponse, GenerateTextResponse } from './contracts';
 export { appendMergedMessagePart, mergeMessageParts } from './merge-message-parts';
 export {

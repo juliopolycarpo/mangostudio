@@ -8,7 +8,8 @@ import {
 } from '../../../services/providers/catalog';
 import { recordDeprecatedProviderAttempt } from '../../../services/providers/core/provider-observability';
 import { resolveProviderTypeForModel } from '../../../services/providers/core/provider-registry';
-import type { ModelCapabilities } from '../../../services/providers/types';
+import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
+import type { AIProvider, ModelCapabilities } from '../../../services/providers/types';
 
 export interface ResolveModelInput {
   requestedModel?: string;
@@ -41,16 +42,22 @@ export class NoModelAvailableError extends Error {
   readonly details: ModelUnavailableDetails;
 
   constructor(type: 'text' | 'image', details?: ModelUnavailableDetails) {
-    super(
-      details?.reason === 'provider-deprecated'
-        ? `MangoStudio no longer runs ${details.provider ?? 'this provider'} models. Continue in a new chat with the ${details.targetId ?? 'vendor'} CLI, or pick another model.`
-        : type === 'text'
-          ? 'No text model available. Configure a connector in Settings.'
-          : 'No image model available. Configure a connector in Settings.'
-    );
+    super(refusalMessage(type, details));
     this.name = 'NoModelAvailableError';
     this.details = details ?? { reason: 'not-configured', action: 'configure-connector' };
   }
+}
+
+function refusalMessage(type: 'text' | 'image', details?: ModelUnavailableDetails): string {
+  if (details?.reason === 'provider-deprecated') {
+    return `MangoStudio no longer runs ${details.provider ?? 'this provider'} models. Continue in a new chat with the ${details.targetId ?? 'vendor'} CLI, or pick another model.`;
+  }
+  if (details?.reason === 'model-removed') {
+    return `The model "${details.modelId}" is no longer available. Pick another model, or turn it back on in its connector.`;
+  }
+  return type === 'text'
+    ? 'No text model available. Configure a connector in Settings.'
+    : 'No image model available. Configure a connector in Settings.';
 }
 
 /**
@@ -127,4 +134,28 @@ export async function resolveModel(input: ResolveModelInput): Promise<ResolvedMo
     ...(capabilities ? { capabilities } : {}),
     ...(providerType ? { providerType } : {}),
   };
+}
+
+/**
+ * The provider for a chat turn's model. A model that no connector serves any
+ * more is refused by name: falling back to another would send the chat's history
+ * to a provider nobody chose for it.
+ *
+ * // Usage: const provider = await getChatTurnProvider(resolvedModel, userId);
+ */
+export async function getChatTurnProvider(
+  model: ResolvedModel,
+  userId: string
+): Promise<AIProvider> {
+  try {
+    return await getProviderForResolvedModel(model, userId);
+  } catch (error) {
+    // A known provider type means routing is not what failed.
+    if (model.providerType) throw error;
+    throw new NoModelAvailableError('text', {
+      reason: 'model-removed',
+      action: 'select-model',
+      modelId: model.modelId,
+    });
+  }
 }
