@@ -25,6 +25,7 @@ interface RuleFileRowsProps {
   labels: {
     enabledLabel: string;
     injectionRoleLabel: string;
+    injectionRoleHint: string;
     injectionRoleSystem: string;
     injectionRoleUser: string;
     frequencyLabel: string;
@@ -136,7 +137,11 @@ export function RuleFileRows({
 
       {setting.enabled ? (
         <>
-          <SettingsRow label={labels.injectionRoleLabel} layout="stacked">
+          <SettingsRow
+            label={labels.injectionRoleLabel}
+            hint={labels.injectionRoleHint}
+            layout="stacked"
+          >
             <SettingsSegmented
               kind="radio"
               name={`role-${setting.id}`}
@@ -147,18 +152,21 @@ export function RuleFileRows({
             />
           </SettingsRow>
 
-          {/* The hint does not depend on the choice: a line that came and went with it
-              moved the control up by a line under the pointer. */}
-          <SettingsRow label={labels.frequencyLabel} hint={labels.frequencyHint} layout="stacked">
-            <SettingsSegmented
-              kind="radio"
-              name={`freq-${setting.id}`}
-              ariaLabel={labels.frequencyLabel}
-              value={setting.sendFrequency}
-              options={frequencyOptions}
-              onChange={(sendFrequency) => onUpdate({ sendFrequency })}
-            />
-          </SettingsRow>
+          {/* A system prompt rule goes with every message, so only a user one has a frequency.
+              Its hint does not depend on the choice: a line that came and went with it moved
+              the control up by a line under the pointer. */}
+          {setting.injectionRole === 'user' ? (
+            <SettingsRow label={labels.frequencyLabel} hint={labels.frequencyHint} layout="stacked">
+              <SettingsSegmented
+                kind="radio"
+                name={`freq-${setting.id}`}
+                ariaLabel={labels.frequencyLabel}
+                value={setting.sendFrequency}
+                options={frequencyOptions}
+                onChange={(sendFrequency) => onUpdate({ sendFrequency })}
+              />
+            </SettingsRow>
+          ) : null}
         </>
       ) : null}
     </>

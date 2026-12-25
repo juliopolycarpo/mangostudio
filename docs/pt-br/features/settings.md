@@ -118,8 +118,12 @@ ele segue a configuração. Nenhum outro agente usa `textSystemPrompt`.
 Versões anteriores a esta regra copiavam `textSystemPrompt` para o agente Default sempre que ele era
 salvo. Essa cópia conta como prompt próprio; limpe-a uma vez para voltar a seguir a configuração.
 
-Os arquivos de regras habilitados são somados ao agente que estiver no chat. "Primeiro prompt" é a
-primeira mensagem do usuário no chat, contando pedidos de imagem.
+Os arquivos de regras habilitados são somados ao agente que estiver no chat. Uma regra enviada no
+system prompt vai em todas as mensagens: o system prompt não faz parte do histórico, então a
+frequência não se aplica e a página não a oferece. Uma regra enviada como mensagem do usuário pode
+ir sempre ou só no primeiro prompt, que o histórico repete depois. "Primeiro prompt" é a primeira
+mensagem do usuário no chat, contando pedidos de imagem, e de novo a primeira depois de uma
+compactação, que tira as mensagens anteriores do histórico.
 
 Os arquivos de regras não são somados a:
 

@@ -728,6 +728,7 @@ export const messages = {
         'ex. Sempre gere imagens em estilo cinemático com iluminação dramática…',
       enabledLabel: 'Ativado',
       injectionRoleLabel: 'Função de injeção',
+      injectionRoleHint: 'Uma regra no system prompt vai em todas as mensagens.',
       injectionRoleSystem: 'Enviar como system prompt',
       injectionRoleUser: 'Enviar como user prompt',
       frequencyLabel: 'Frequência',

@@ -122,7 +122,31 @@ describe('composePrompt', () => {
     expect(result.effectivePrompt).toBe('Hello');
   });
 
-  it('does not apply first-turn rules on subsequent turns', () => {
+  it('does not apply first-turn user rules on subsequent turns', () => {
+    fileContents.set('~/.mango/AGENTS.md', '# Custom Rules');
+
+    const result = composePrompt({
+      settings: makeSettings({
+        agentsMd: {
+          id: 'agentsMd',
+          label: 'AGENTS.md',
+          path: '~/.mango/AGENTS.md',
+          enabled: true,
+          injectionRole: 'user',
+          sendFrequency: 'first-turn',
+        },
+      }),
+      baseSystemPrompt: 'You are a helpful assistant.',
+      visiblePrompt: 'Hello',
+      isFirstTurn: false,
+    });
+
+    expect(result.effectiveSystemPrompt).toBe('You are a helpful assistant.');
+    expect(result.effectivePrompt).toBe('Hello');
+    expect(result.appliedRuleFiles).toEqual([]);
+  });
+
+  it('keeps first-turn system rules on subsequent turns', () => {
     fileContents.set('~/.mango/AGENTS.md', '# Custom Rules');
 
     const result = composePrompt({
@@ -141,8 +165,7 @@ describe('composePrompt', () => {
       isFirstTurn: false,
     });
 
-    expect(result.effectiveSystemPrompt).toBe('You are a helpful assistant.');
-    expect(result.appliedRuleFiles).toEqual([]);
+    expect(result.effectiveSystemPrompt).toContain('# Custom Rules');
   });
 
   it('applies every-turn rules on subsequent turns', () => {
@@ -400,21 +423,15 @@ describe('composeTextTurnRules', () => {
   const block = (name: string) =>
     `<mangostudio-rule-file label="${name}" path="/${name}.md">\n${name} text\n</mangostudio-rule-file label="${name}" path="/${name}.md">`;
 
-  it('keeps first-turn rules apart from the stable system prompt', () => {
+  it('puts every system rule in the stable system prompt on every turn', () => {
     const settings = makeSettings({
       customRules: [rule('once', 'system', 'first-turn'), rule('always', 'system', 'every-turn')],
     });
-    const first = composeTextTurnRules({ settings, baseSystemPrompt: 'Base.', isFirstTurn: true });
-    const second = composeTextTurnRules({
-      settings,
-      baseSystemPrompt: 'Base.',
-      isFirstTurn: false,
-    });
+    for (const isFirstTurn of [true, false]) {
+      const rules = composeTextTurnRules({ settings, baseSystemPrompt: 'Base.', isFirstTurn });
 
-    expect(first.stableSystemPrompt).toBe(`Base.\n\n${block('always')}`);
-    expect(first.firstTurnSystemRules).toBe(block('once'));
-    expect(second.stableSystemPrompt).toBe(first.stableSystemPrompt);
-    expect(second.firstTurnSystemRules).toBeUndefined();
+      expect(rules.stableSystemPrompt).toBe(`Base.\n\n${block('once')}\n\n${block('always')}`);
+    }
   });
 
   it('sends every user rule and keeps only the first-turn ones for replay', () => {
@@ -444,7 +461,6 @@ describe('composeTextTurnRules', () => {
       });
 
       expect(rules.stableSystemPrompt).toBe('Base.');
-      expect(rules.firstTurnSystemRules).toBeUndefined();
       expect(rules.toProviderPrompt('Hello')).toBe('Hello');
       expect(rules.toReplayPrompt('Hello')).toBe('Hello');
     }

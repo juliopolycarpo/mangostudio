@@ -18,11 +18,11 @@ function createPromptSettings(overrides?: Partial<PromptSettingsData>): PromptSe
   };
 }
 
-/** Both built-in files switched on, so their role and frequency rows are drawn. */
+/** Both built-in files on and sent as user messages, so role and frequency rows are drawn. */
 function createEnabledPromptSettings(overrides?: Partial<PromptSettingsData>): PromptSettingsData {
   return createPromptSettings({
-    agentsMd: { ...DEFAULT_PROMPT_SETTINGS.agentsMd, enabled: true },
-    claudeMd: { ...DEFAULT_PROMPT_SETTINGS.claudeMd, enabled: true },
+    agentsMd: { ...DEFAULT_PROMPT_SETTINGS.agentsMd, enabled: true, injectionRole: 'user' },
+    claudeMd: { ...DEFAULT_PROMPT_SETTINGS.claudeMd, enabled: true, injectionRole: 'user' },
     ...overrides,
   });
 }
@@ -86,8 +86,8 @@ describe('PromptSettings', () => {
     if (!offCard) return;
     expect(within(offCard as HTMLElement).getByRole('switch')).not.toBeChecked();
     expect(within(offCard as HTMLElement).queryByRole('radiogroup')).not.toBeInTheDocument();
-    // Only the file that is on carries the two settings rows.
-    expect(screen.getAllByRole('radiogroup')).toHaveLength(2);
+    // Only the file that is on carries a settings row.
+    expect(screen.getAllByRole('radiogroup')).toHaveLength(1);
   });
 
   it('does not repeat the file name under a path that already ends in it', () => {
@@ -284,10 +284,10 @@ describe('PromptSettings', () => {
   it('calls onUpdateRuleFile when injection role is changed', () => {
     const props = renderPromptSettings({ promptSettings: createEnabledPromptSettings() });
 
-    const userRadios = screen.getAllByText('Send as user prompt');
-    fireEvent.click(userRadios[0]);
+    const systemRadios = screen.getAllByText('Send as system prompt');
+    fireEvent.click(systemRadios[0]);
 
-    expect(props.onUpdateRuleFile).toHaveBeenCalledWith('agentsMd', { injectionRole: 'user' });
+    expect(props.onUpdateRuleFile).toHaveBeenCalledWith('agentsMd', { injectionRole: 'system' });
   });
 
   it('calls onUpdateRuleFile when send frequency is changed', () => {
@@ -314,11 +314,13 @@ describe('PromptSettings', () => {
         agentsMd: {
           ...DEFAULT_PROMPT_SETTINGS.agentsMd,
           enabled: true,
+          injectionRole: 'user',
           sendFrequency: 'every-turn',
         },
         claudeMd: {
           ...DEFAULT_PROMPT_SETTINGS.claudeMd,
           enabled: true,
+          injectionRole: 'user',
           sendFrequency: 'every-turn',
         },
       }),
@@ -326,5 +328,18 @@ describe('PromptSettings', () => {
 
     // A hint that came and went with the choice moved the control up a line under the pointer.
     expect(screen.getAllByText('Sending once per chat is recommended.')).toHaveLength(2);
+  });
+
+  it('offers no frequency for a rule sent in the system prompt, which goes every time', () => {
+    renderPromptSettings({
+      promptSettings: createPromptSettings({
+        agentsMd: { ...DEFAULT_PROMPT_SETTINGS.agentsMd, enabled: true },
+      }),
+    });
+
+    expect(screen.queryByText('Frequency')).not.toBeInTheDocument();
+    expect(
+      screen.getByText('A system prompt rule is sent with every message.')
+    ).toBeInTheDocument();
   });
 });

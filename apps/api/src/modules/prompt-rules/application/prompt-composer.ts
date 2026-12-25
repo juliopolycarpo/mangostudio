@@ -20,9 +20,13 @@ export interface PromptCompositionResult {
   appliedRuleFiles: AppliedRuleFile[];
 }
 
-function ruleApplies(sendFrequency: PromptSendFrequency, isFirstTurn: boolean): boolean {
-  if (sendFrequency === 'every-turn') return true;
-  return isFirstTurn;
+/**
+ * A system prompt is not part of the history, so a rule sent in it reaches the
+ * model only if every turn sends it. "First prompt only" means something for a
+ * rule sent as a user message, which the history replays.
+ */
+function ruleApplies(rule: RuleFileSetting, isFirstTurn: boolean): boolean {
+  return rule.injectionRole === 'system' || rule.sendFrequency === 'every-turn' || isFirstTurn;
 }
 
 function buildRuleDelimiter(label: string, path: string, open: boolean): string {
@@ -59,7 +63,7 @@ function collectApplicableRules(
 
   for (const { rule, fixedKind } of allRules) {
     if (!rule.enabled) continue;
-    if (!ruleApplies(rule.sendFrequency, isFirstTurn)) continue;
+    if (!ruleApplies(rule, isFirstTurn)) continue;
 
     rules.push({
       label: rule.label,
@@ -155,14 +159,8 @@ export function composePrompt(input: {
 }
 
 export interface TextTurnPromptRules {
-  /** The base prompt plus the every-turn system rules: the same text on every turn. */
+  /** The base prompt plus the system rules: the same text on every turn. */
   readonly stableSystemPrompt: string | undefined;
-  /**
-   * System rules this turn sends and the next will not. They must stay out of
-   * the continuation hash, or the second turn of every chat would lose its
-   * provider cursor.
-   */
-  readonly firstTurnSystemRules: string | undefined;
   /** The user prompt as the provider receives it this turn. */
   readonly toProviderPrompt: (prompt: string) => string;
   /**
@@ -196,15 +194,13 @@ export function composeTextTurnRules(input: {
           (frequency === undefined || rule.sendFrequency === frequency)
       )
       .map(({ block }) => block);
-  const joinSections = (sections: string[]): string | undefined =>
-    sections.length > 0 ? sections.join('\n\n') : undefined;
+  const systemSections = [
+    ...(input.baseSystemPrompt ? [input.baseSystemPrompt] : []),
+    ...blocks('system'),
+  ];
 
   return {
-    stableSystemPrompt: joinSections([
-      ...(input.baseSystemPrompt ? [input.baseSystemPrompt] : []),
-      ...blocks('system', 'every-turn'),
-    ]),
-    firstTurnSystemRules: joinSections(blocks('system', 'first-turn')),
+    stableSystemPrompt: systemSections.length > 0 ? systemSections.join('\n\n') : undefined,
     toProviderPrompt: (prompt) => prependRuleContext(blocks('user'), prompt),
     toReplayPrompt: (prompt) => prependRuleContext(blocks('user', 'first-turn'), prompt),
   };

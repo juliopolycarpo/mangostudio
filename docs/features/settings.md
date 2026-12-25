@@ -120,8 +120,12 @@ follows the setting. No other agent uses `textSystemPrompt`.
 Versions before this rule copied `textSystemPrompt` into the Default agent whenever the agent was
 saved. Such a copy counts as the agent's own prompt; clear it once to follow the setting again.
 
-The enabled rule files are added to whichever agent runs the chat. "First prompt" means the first
-user message of the chat, image requests included.
+The enabled rule files are added to whichever agent runs the chat. A rule sent in the system
+prompt goes with every message: a system prompt is not part of the history, so its send frequency
+is not used and the page does not offer it. A rule sent as a user message can be sent every time
+or only with the first prompt, which the history then replays. "First prompt" means the first user
+message of the chat, image requests included, and again the first one after a compaction, which
+drops the earlier messages from the history.
 
 A custom rule's path must be absolute or start with `~`, and name a readable `.md` file. The path
 is saved either way; the Prompts page shows why the hub cannot use it, from

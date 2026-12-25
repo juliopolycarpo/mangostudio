@@ -77,8 +77,16 @@ describe('Settings Prompts Page — Integration', () => {
       ...createDefaultProps(),
       promptSettings: {
         ...DEFAULT_PROMPT_SETTINGS,
-        agentsMd: { ...DEFAULT_PROMPT_SETTINGS.agentsMd, enabled: true },
-        claudeMd: { ...DEFAULT_PROMPT_SETTINGS.claudeMd, enabled: true },
+        agentsMd: {
+          ...DEFAULT_PROMPT_SETTINGS.agentsMd,
+          enabled: true,
+          injectionRole: 'user' as const,
+        },
+        claudeMd: {
+          ...DEFAULT_PROMPT_SETTINGS.claudeMd,
+          enabled: true,
+          injectionRole: 'user' as const,
+        },
       },
     };
     render(<PromptSettings {...props} />);

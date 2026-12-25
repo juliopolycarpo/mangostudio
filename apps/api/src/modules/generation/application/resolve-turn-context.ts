@@ -74,7 +74,7 @@ export interface TurnContext {
   effectiveSystemPrompt: string | undefined;
   /**
    * The system prompt before the sections that differ between turns: the
-   * first-turn rule files, the Create images hint and the todo list. Used for
+   * Create images hint and the todo list. Used for
    * the continuation hash, because hashing them would degrade stateful
    * continuation to replay on the second turn, around every turn that asks for
    * an image, and on nearly every turn of agent work.
@@ -165,11 +165,6 @@ export async function resolveTurnContext(
     allowedToolNames
   );
   const continuationSystemPrompt = effectiveSystemPrompt;
-  if (promptRules.firstTurnSystemRules) {
-    effectiveSystemPrompt = effectiveSystemPrompt
-      ? `${effectiveSystemPrompt}\n\n${promptRules.firstTurnSystemRules}`
-      : promptRules.firstTurnSystemRules;
-  }
   if (
     input.toolIntent === 'image_generation_requested' &&
     allowedToolNames.has(GENERATE_IMAGE_TOOL_NAME)

@@ -452,13 +452,31 @@ async function replayedTextReader(
     );
 }
 
-/** Whether the user has already sent a message in the chat, an image request included. */
+/**
+ * Whether the user has sent a message the model can still see, an image request
+ * included. A compaction drops everything before it from the history, rule files
+ * sent with a prompt among it, so the next message counts as the first again.
+ */
 export async function chatHasUserMessage(chatId: string, db: Kysely<Database>): Promise<boolean> {
+  const boundary = await db
+    .selectFrom('messages')
+    .select((eb) => eb.fn.max('timestamp').as('timestamp'))
+    .where('chatId', '=', chatId)
+    .where(
+      sql<boolean>`${sql.join(
+        [...CONTEXT_BOUNDARY_EVENTS].map(
+          (event) => sql`instr(coalesce(parts, ''), ${`"event":"${event}"`}) > 0`
+        ),
+        sql` OR `
+      )}`
+    )
+    .executeTakeFirst();
   const row = await db
     .selectFrom('messages')
     .select('id')
     .where('chatId', '=', chatId)
     .where('role', '=', 'user')
+    .where('timestamp', '>', boundary?.timestamp ?? 0)
     .limit(1)
     .executeTakeFirst();
   return row !== undefined;
