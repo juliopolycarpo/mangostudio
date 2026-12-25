@@ -1776,6 +1776,9 @@ export const messages = {
     initializeFailed: 'Não foi possível inicializar o repositório.',
     cleanTitle: 'Árvore de trabalho limpa',
     cleanHint: 'Nenhuma alteração local para revisar.',
+    mergePendingTitle: 'Merge não concluído',
+    mergePendingHint:
+      'Os arquivos do merge são iguais aos deste branch, por isso nenhum aparece na lista. Escreva um resumo e faça o commit para concluir o merge.',
     detachedAt: 'HEAD destacado em {commit}',
     navigation: {
       changes: 'Alterações',
@@ -2018,7 +2021,7 @@ export const messages = {
       add: 'Adicionar worktree',
       addTitle: 'Nova worktree',
       pathLabel: 'Caminho da worktree',
-      pathHint: 'Absoluto ou relativo à raiz do repositório.',
+      pathHint: 'Absoluto, iniciado com ~ ou relativo à raiz do repositório.',
       pathPlaceholder: '../painel-feature',
       branchLabel: 'Branch',
       branchPlaceholder: 'feat/painel',

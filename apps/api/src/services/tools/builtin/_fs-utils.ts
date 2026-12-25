@@ -14,6 +14,7 @@ import {
 import type { PathListItem, ToolParameterDescriptor } from '@mangostudio/shared/tool-settings';
 
 import { getRuntimeClient, type RuntimeClient, type TargetPaths } from '../../runtime-client';
+import { expandHome } from '../../runtime-client/target-paths';
 import {
   type CapturedBefore,
   snapshotCaptureParams,
@@ -23,18 +24,6 @@ import { normalizePathList, normalizeStringList } from '../list-normalization';
 import type { ToolContext, WorkdirPolicy } from '../types';
 
 export { normalizePathList, normalizeStringList, PathAccessError };
-
-/**
- * Expands a leading `~` against the *target's* home directory. The hub's own
- * `HOME` describes the wrong machine, and on Windows hubs it is usually not
- * even set, which used to leave the tilde in place as a literal directory name.
- */
-export function expandHome(path: string, paths: TargetPaths): string {
-  const bare = path === '~';
-  const prefixed = path.startsWith('~/') || (paths.sep === '\\' && path.startsWith('~\\'));
-  if ((!bare && !prefixed) || !paths.homeDir) return path;
-  return bare ? paths.canonical(paths.homeDir) : paths.join(paths.homeDir, path.slice(2));
-}
 
 export interface PathValidationSettings {
   allowedPaths: readonly PathListItem[];

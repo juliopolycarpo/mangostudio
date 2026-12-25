@@ -1268,6 +1268,77 @@ describe('Git write routes', () => {
     expect(await Bun.file(join(workdir, 'nested', 'inner.txt')).exists()).toBe(true);
   });
 
+  it.skipIf(!hasGit)(
+    'switches to and deletes a branch that shares its name with a tag',
+    async () => {
+      const workdir = await realpath(makeFixtureDir());
+      await initFixtureRepository(workdir, { branch: 'main', files: { 'a.txt': 'one\n' } });
+      await runFixtureGit(workdir, ['branch', 'v2']);
+      await runFixtureGit(workdir, ['tag', 'v2']);
+      await runFixtureGit(workdir, ['update-ref', 'refs/remotes/origin/next', 'HEAD']);
+      await runFixtureGit(workdir, ['config', 'remote.origin.url', workdir]);
+      await runFixtureGit(workdir, [
+        'config',
+        'remote.origin.fetch',
+        '+refs/heads/*:refs/remotes/origin/*',
+      ]);
+      await runFixtureGit(workdir, ['tag', 'origin/next']);
+      const { app, chatId } = await createRouteFixture(workdir);
+
+      const listed = (await (await getBranches(app, chatId)).json()) as {
+        branches: Array<{ name: string }>;
+        remotes: unknown[];
+      };
+      expect(listed.branches.map((branch) => branch.name)).toEqual(['main', 'v2']);
+      expect(listed.remotes).toEqual([{ name: 'next', remote: 'origin', ref: 'origin/next' }]);
+
+      const body = { chatId, name: listed.branches[1]?.name };
+      const switched = await postJson(app, '/git/branches/switch', body);
+      expect(await switched.json()).toMatchObject({ status: { branch: { name: 'v2' } } });
+
+      const tracked = await postJson(app, '/git/branches/checkout-remote', {
+        chatId,
+        remoteRef: 'origin/next',
+      });
+      expect(await tracked.json()).toMatchObject({ status: { branch: { name: 'next' } } });
+      expect(await runFixtureGit(workdir, ['config', 'branch.next.merge'])).toBe('refs/heads/next');
+
+      const deleted = await deleteJson(app, '/git/branches', body);
+      expect(deleted.status).toBe(200);
+      expect(
+        await runFixtureGit(workdir, ['for-each-ref', '--format=%(refname)', 'refs/heads'])
+      ).toBe('refs/heads/main\nrefs/heads/next');
+    }
+  );
+
+  it.skipIf(!hasGit)('reports a merge resolved to this branch until it is committed', async () => {
+    const workdir = await realpath(makeFixtureDir());
+    await initFixtureRepository(workdir, { branch: 'main', files: { 'a.txt': 'one\n' } });
+    await runFixtureGit(workdir, ['switch', '-c', 'topic']);
+    await writeFile(join(workdir, 'a.txt'), 'topic\n');
+    await runFixtureGit(workdir, ['commit', '-am', 'topic']);
+    await runFixtureGit(workdir, ['switch', 'main']);
+    await writeFile(join(workdir, 'a.txt'), 'main\n');
+    await runFixtureGit(workdir, ['commit', '-am', 'main']);
+    await expect(runFixtureGit(workdir, ['merge', 'topic'])).rejects.toThrow('expected exit 0');
+    await runFixtureGit(workdir, ['checkout', '--ours', 'a.txt']);
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    // The panel's own "stage" answers with the status it shows next.
+    const staged = await postJson(app, '/git/stage', { chatId, paths: ['a.txt'] });
+    expect(await staged.json()).toMatchObject({ clean: true, mergePending: true });
+    const readState = async () =>
+      (await (
+        await app.handle(new Request(`http://localhost/git/state?chatId=${chatId}`))
+      ).json()) as { status: GitStatus };
+    expect((await readState()).status).toMatchObject({ clean: true, mergePending: true });
+
+    const committed = await postJson(app, '/git/commit', { chatId, title: 'Merge topic' });
+    expect(committed.status).toBe(200);
+    expect(await runFixtureGit(workdir, ['log', '-1', '--format=%P'])).toMatch(/^\w{40} \w{40}$/);
+    expect((await readState()).status).not.toHaveProperty('mergePending');
+  });
+
   it.skipIf(!hasGit)('lists remote branches and creates a local tracking branch', async () => {
     const bare = await realpath(makeFixtureDir('mango-git-bare-'));
     await runFixtureGit(bare, ['init', '--bare']);

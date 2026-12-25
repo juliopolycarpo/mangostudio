@@ -3,10 +3,12 @@ import { mkdirSync, mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createTargetPaths } from '../../../../src/services/runtime-client/target-paths';
+import {
+  createTargetPaths,
+  expandHome,
+} from '../../../../src/services/runtime-client/target-paths';
 import {
   createResultPathReporter,
-  expandHome,
   getRequiredPathArg,
   normalizePathList,
   normalizePathValidationSettings,

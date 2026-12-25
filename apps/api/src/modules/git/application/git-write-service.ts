@@ -41,7 +41,7 @@ import {
 } from '../infrastructure/git-cli';
 import { withMutationLock, withRepoMutationLock } from './git-mutation-lock';
 import { type GitInvalidationTarget, publishGitWriteInvalidation } from './git-realtime-service';
-import { getRepoRoot, getRepoStatus } from './git-status-service';
+import { getRepoRoot, getWorktreeStatus } from './git-status-service';
 
 type PathSelection = Pick<StagePathsBody | UnstagePathsBody, 'all' | 'paths'>;
 
@@ -197,7 +197,7 @@ interface RepoMutation {
 }
 
 function bindRepo(workdir: string, root: string, selection: GitRuntimeSelection): LockedRepo {
-  const status = () => getRepoStatus(root, undefined, selection);
+  const status = () => getWorktreeStatus(root, undefined, selection);
   return {
     root,
     git: (args, options) =>
@@ -685,16 +685,18 @@ async function readBranches(
   signal: AbortSignal | undefined,
   selection: GitRuntimeSelection
 ): Promise<GitBranchesResponse> {
+  // Not `refname:short`: next to a tag of the same name it answers `heads/<name>`,
+  // which no other command here takes for the branch.
   const [localResult, remoteResult] = await Promise.all([
     runGit(
       [
         'for-each-ref',
-        '--format=%(refname:short)%1f%(HEAD)%1f%(upstream:short)%1f%(upstream:track,nobracket)%00',
+        '--format=%(refname:lstrip=2)%1f%(HEAD)%1f%(upstream:short)%1f%(upstream:track,nobracket)%00',
         'refs/heads',
       ],
       { cwd: root, signal, ...selection }
     ),
-    runGit(['for-each-ref', '--format=%(refname:short)%00', 'refs/remotes'], {
+    runGit(['for-each-ref', '--format=%(refname:lstrip=2)%00', 'refs/remotes'], {
       cwd: root,
       signal,
       ...selection,
@@ -771,7 +773,7 @@ export function checkoutRemoteBranch(
         if (await hasLocalBranch(repo, localName)) {
           await repo.git(['switch', '--', localName]);
         } else {
-          await repo.git(['switch', '--track', '--', remoteRef]);
+          await repo.git(['switch', '--track', '-c', localName, `refs/remotes/${remoteRef}`]);
         }
       } catch (error) {
         mapBranchSwitchFailure(error);

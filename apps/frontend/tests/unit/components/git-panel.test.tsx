@@ -1200,6 +1200,33 @@ describe('GitPanel', () => {
     expect(screen.queryByRole('button', { name: 'Generate message' })).not.toBeInTheDocument();
   });
 
+  it('offers the commit that finishes a merge which left no file to list', async () => {
+    const user = userEvent.setup();
+    hooks.commit.mockResolvedValue({ hash: 'abcdef1234567890', subject: 'Merge topic' });
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [],
+        unstaged: [],
+        untracked: [],
+        conflicted: [],
+        clean: true,
+        mergePending: true,
+      },
+    });
+
+    render(<Panel />);
+
+    expect(screen.queryByText('Working tree clean')).not.toBeInTheDocument();
+    expect(screen.getByText('Merge not finished')).toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Summary' }), 'Merge topic');
+    await user.click(screen.getByRole('button', { name: 'Commit changes' }));
+
+    await waitFor(() =>
+      expect(hooks.commit).toHaveBeenCalledWith({ title: 'Merge topic', body: '' })
+    );
+  });
+
   it('confirms amend once per session, then prefills the HEAD message', async () => {
     const user = userEvent.setup();
     hooks.commit.mockResolvedValue({ hash: 'abcdef1234567890', subject: 'previous title' });

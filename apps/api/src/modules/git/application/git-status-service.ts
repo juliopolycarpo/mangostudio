@@ -1,4 +1,4 @@
-import type { GitRepoState } from '@mangostudio/shared/git';
+import type { GitRepoState, GitStatus } from '@mangostudio/shared/git';
 
 import { parseGitStatus } from '../domain/status-parser';
 import {
@@ -59,6 +59,27 @@ export async function getRepoStatus(
   return parseGitStatus(result.stdout);
 }
 
+/**
+ * The status the Git panel shows. Conflicts all resolved to this branch's side
+ * leave `git status` with nothing to list while the merge still waits for its
+ * commit, so a clean tree is also asked for a merge in progress.
+ */
+export async function getWorktreeStatus(
+  root: string,
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
+): Promise<GitStatus> {
+  const status = await getRepoStatus(root, signal, selection);
+  if (!status.clean) return status;
+  const mergeHead = await runGit(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], {
+    cwd: root,
+    signal,
+    acceptedExitCodes: [1],
+    ...selection,
+  });
+  return mergeHead.exitCode === 0 ? { ...status, mergePending: true } : status;
+}
+
 export async function getRepoState(
   workdir: string,
   signal: AbortSignal | undefined,
@@ -72,7 +93,7 @@ export async function getRepoState(
   // The key read is independent of the status read, so they overlap; a failed
   // key resolves to `undefined` and costs the state nothing.
   const [status, repoKey] = await Promise.all([
-    getRepoStatus(root, signal, selection),
+    getWorktreeStatus(root, signal, selection),
     resolveRepoKey(selection, root),
   ]);
   return {
