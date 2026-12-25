@@ -128,6 +128,10 @@ Ambiente: `MANGO_TERMINAL_ENABLED`, `MANGO_TERMINAL_IDLE_TIMEOUT_MINUTES`,
 `MANGO_TERMINAL_MAX_SESSIONS_PER_USER`, `MANGO_TERMINAL_SCROLLBACK_KIB`. Com `enabled = false`
 o painel fica oculto e aberturas respondem `TERMINAL_DISABLED`.
 
+Um runtime executa no máximo 16 shells, somando todos os usuários. Um terminal cujo shell saiu não
+ocupa vaga no hub nem no runtime, mas o runtime guarda no máximo 64 terminais contando esses,
+porque cada um mantém o seu scrollback.
+
 ## Limites e erros
 
 | Recusa                                     | Código                  |
