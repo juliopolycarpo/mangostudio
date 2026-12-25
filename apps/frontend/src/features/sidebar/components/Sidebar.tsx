@@ -23,7 +23,6 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 
 import { EdgeResizeHandle } from '@/components/layout/EdgeResizeHandle';
 import { Button } from '@/components/ui/Button';
-import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ContextRing } from '@/components/ui/ContextRing';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { FIELD_CLASS } from '@/components/ui/Input';
@@ -51,6 +50,7 @@ import { ROW_IN_VIEW_ATTRIBUTE, useRowsInView } from '../hooks/use-rows-in-view'
 import { filterChats } from '../lib/filter-chats';
 import { chatGroupLabel, groupChatsByDate } from '../lib/group-chats';
 import { runnerBadge } from '../lib/runner-badge';
+import { DeleteChatDialog } from './DeleteChatDialog';
 import { GitSummaryBadge } from './GitSummaryBadge';
 import { NavItem } from './NavItem';
 
@@ -708,12 +708,9 @@ export function Sidebar({
           for anything `fixed` inside it, and the dialog would be laid out as a
           sliver of the sidebar instead of over the window. */}
       {pendingDelete ? (
-        <ConfirmDialog
-          title={t.chat.deleteConfirmTitle}
-          description={t.chat.deleteConfirmDescription}
-          entityName={chatTitleLabel(pendingDelete.title, t.chat.untitled)}
-          confirmLabel={t.chat.deleteTitle}
-          cancelLabel={t.chat.deleteCancel}
+        <DeleteChatDialog
+          chatId={pendingDelete.id}
+          title={chatTitleLabel(pendingDelete.title, t.chat.untitled)}
           isPending={isDeleting}
           onConfirm={() => void handleConfirmDelete()}
           onCancel={() => setPendingDelete(null)}

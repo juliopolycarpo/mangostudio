@@ -5,7 +5,7 @@ import { Dialog } from '@/components/ui/Dialog';
 
 interface ConfirmDialogProps {
   readonly title: string;
-  readonly description: string;
+  readonly description: ReactNode;
   /** The thing the question is about, quoted under the sentence. Omit when the title names it. */
   readonly entityName?: string;
   readonly confirmLabel: string;

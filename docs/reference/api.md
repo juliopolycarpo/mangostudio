@@ -54,15 +54,16 @@ They take a browser session only; an API key is refused with 403 `API_KEY_SCOPE_
 
 ## Chat Endpoints
 
-| Method   | Path                   | Auth | Purpose                       |
-| -------- | ---------------------- | ---- | ----------------------------- |
-| `GET`    | `/api/chats`           | Yes  | Page user's chats             |
-| `GET`    | `/api/chats/overview`  | Yes  | Totals per folder and harness |
-| `GET`    | `/api/chats/:id`       | Yes  | One chat by id                |
-| `POST`   | `/api/chats`           | Yes  | Create new chat               |
-| `PUT`    | `/api/chats/:id`       | Yes  | Update chat (title, model)    |
-| `DELETE` | `/api/chats/:id`       | Yes  | Delete chat                   |
-| `GET`    | `/api/chats/:id/todos` | Yes  | Current todo list state       |
+| Method   | Path                              | Auth | Purpose                                            |
+| -------- | --------------------------------- | ---- | -------------------------------------------------- |
+| `GET`    | `/api/chats`                      | Yes  | Page user's chats                                  |
+| `GET`    | `/api/chats/overview`             | Yes  | Totals per folder and harness                      |
+| `GET`    | `/api/chats/:id`                  | Yes  | One chat by id                                     |
+| `GET`    | `/api/chats/:id/deletion-preview` | Yes  | Number of images a delete takes out of the gallery |
+| `POST`   | `/api/chats`                      | Yes  | Create new chat                                    |
+| `PUT`    | `/api/chats/:id`                  | Yes  | Update chat (title, model)                         |
+| `DELETE` | `/api/chats/:id`                  | Yes  | Delete chat                                        |
+| `GET`    | `/api/chats/:id/todos`            | Yes  | Current todo list state                            |
 
 `GET /api/chats` returns one page, `{ items, nextCursor }` (`ChatListPage` from
 `@mangostudio/shared/chat`), most recently updated first. `limit` is 1 to 100 (default 50). Pass

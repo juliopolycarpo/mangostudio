@@ -25,6 +25,8 @@ export {
   type ChatListPage,
   ChatListPageSchema,
   type ChatFolder,
+  type ChatDeletionPreview,
+  ChatDeletionPreviewSchema,
   type ChatOverview,
   ChatOverviewSchema,
   type ChatRunnerConfiguration,
