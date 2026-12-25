@@ -1,3 +1,6 @@
+import { join } from 'node:path';
+
+import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import {
   type GitCommitDetailsResponse,
@@ -8,6 +11,9 @@ import {
   splitCommitMessage,
 } from '@mangostudio/shared/git';
 
+import { getHomeMangoDir, getRuntimeHomeMangoDir } from '../../../lib/config';
+import { resolvePathThroughExistingAncestor } from '../../../lib/path-containment';
+import { resolveContainedPath as resolvePathInside } from '../../../utils/paths';
 import { parseCommitterIdentity } from '../domain/commit-command';
 import { GIT_LOG_FORMAT, parseCommitFiles, parseHistoryLog } from '../domain/history-parser';
 import {
@@ -16,6 +22,7 @@ import {
   validateRepoPaths,
 } from '../domain/path-validation';
 import { GitCliError, type GitRuntimeSelection, runGit } from '../infrastructure/git-cli';
+import { getRepoStatus } from './git-status-service';
 import { GitWriteError, mapWriteFailure, requireRepoRoot } from './git-write-service';
 
 const HISTORY_PAGE_SIZE = 20;
@@ -194,21 +201,24 @@ export async function getFileDiff(
           { cwd: root, signal, ...selection }
         )
       ).stdout;
-      if (!input.staged && !diff && !(await isTracked(root, pathspec, signal, selection))) {
-        // `--no-index` reads the worktree directly instead of walking it as Git
-        // does, so it follows symlinks out of the repository. Re-resolve the
-        // path and re-check containment before handing it over.
-        const containedPath = await resolveContainedPath(root, input.path, selection);
-        diff = containedPath
-          ? (
-              await runGit(['diff', '--no-index', '--no-color', '--', '/dev/null', containedPath], {
-                cwd: root,
-                signal,
-                acceptedExitCodes: [1],
-                ...selection,
-              })
-            ).stdout
-          : '';
+      if (!input.staged && !diff) {
+        const untrackedPath = await resolveUntrackedFile(
+          root,
+          input.path,
+          pathspec,
+          signal,
+          selection
+        );
+        if (untrackedPath) {
+          diff = (
+            await runGit(['diff', '--no-index', '--no-color', '--', '/dev/null', untrackedPath], {
+              cwd: root,
+              signal,
+              acceptedExitCodes: [1],
+              ...selection,
+            })
+          ).stdout;
+        }
       }
     }
     return { path: input.path, diff, binary: BINARY_DIFF_PATTERN.test(diff) };
@@ -224,23 +234,46 @@ export async function getFileDiff(
   }
 }
 
-async function isTracked(
+/**
+ * The path of `path` as Git reports it, when it is one untracked file whose
+ * content may be shown; null otherwise.
+ *
+ * `git diff --no-index` reads whatever file it is given, so `git status` decides
+ * first: it leaves out ignored files, `.git`, and everything inside submodules,
+ * linked worktrees and nested repositories, and it follows the user's
+ * `status.showUntrackedFiles`. It reports a whole directory with a trailing slash.
+ *
+ * Git's spelling of the path is returned, not the resolved one: a link to an
+ * ignored file is then shown as a link and not as the file it points to.
+ *
+ * @throws GitPathValidationError when the path leaves the repository, also through a link
+ */
+async function resolveUntrackedFile(
   root: string,
+  path: string,
   pathspec: string,
   signal: AbortSignal | undefined,
   selection: GitRuntimeSelection
-): Promise<boolean> {
-  try {
-    await runGit(['ls-files', '--error-unmatch', '--', pathspec], {
-      cwd: root,
-      signal,
-      ...selection,
-    });
-    return true;
-  } catch (error) {
-    if (error instanceof GitCliError && error.exitCode === 1) return false;
-    throw error;
-  }
+): Promise<string | null> {
+  const containedPath = await resolveContainedPath(root, path, selection);
+  if (!containedPath || isHubFile(root, containedPath, selection)) return null;
+
+  const { untracked } = await getRepoStatus(root, signal, selection, [pathspec]);
+  const [file] = untracked;
+  return untracked.length === 1 && file && !file.path.endsWith('/') ? file.path : null;
+}
+
+/**
+ * Whether the path is in this hub's own folder. A home directory kept in Git can
+ * report that folder as untracked, and it holds the auth secret, the provider
+ * keys and the control token.
+ */
+function isHubFile(root: string, containedPath: string, selection: GitRuntimeSelection): boolean {
+  if (selection.environmentId !== LOCAL_ENVIRONMENT_ID) return false;
+  const file = join(root, containedPath);
+  return [getHomeMangoDir(), getRuntimeHomeMangoDir()].some(
+    (folder) => resolvePathInside(resolvePathThroughExistingAncestor(folder), file) !== null
+  );
 }
 
 function isEmptyHistory(error: unknown): boolean {

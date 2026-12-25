@@ -501,6 +501,91 @@ describe('Git navigation routes', () => {
   );
 
   it.skipIf(!hasGit)(
+    'shows untracked files and never the ones Git does not report',
+    async () => {
+      const workdir = await createTempRepo();
+      const put = (path: string, text: string) => Bun.write(join(workdir, path), `${text}\n`);
+      await put('.gitignore', '.env\nbuild/');
+      await runFixtureGit(workdir, ['add', '.gitignore']);
+      await runFixtureGit(workdir, ['commit', '-m', 'base']);
+      await runFixtureGit(workdir, ['remote', 'add', 'origin', 'https://u:PRIVATE@git.test/r']);
+
+      const library = await createTempRepo();
+      await writeFile(join(library, 'lib.txt'), 'base\n');
+      await runFixtureGit(library, ['add', 'lib.txt']);
+      await runFixtureGit(library, ['commit', '-m', 'base']);
+      const addSubmodule = ['submodule', 'add', library, 'submodule'];
+      await runFixtureGit(workdir, ['-c', 'protocol.file.allow=always', ...addSubmodule]);
+      await runFixtureGit(workdir, ['commit', '-m', 'submodule']);
+      await runFixtureGit(workdir, ['worktree', 'add', 'linked']);
+      await initFixtureRepository(join(workdir, 'nested'), { branch: 'main' });
+
+      const hidden = [
+        '.env',
+        'build/out.txt',
+        'folder/.env',
+        'submodule/new.txt',
+        'linked/new.txt',
+        'nested/new.txt',
+      ];
+      for (const path of hidden) await put(path, 'PRIVATE');
+      await put('folder/deep/new.txt', 'visible');
+      await symlink('.env', join(workdir, 'link'));
+
+      const { app, chatId } = await createRouteFixture(workdir);
+      const readDiff = async (path: string) => {
+        const response = await getRoute(app, '/git/diff', { chatId, path });
+        expect(response.status, `(git diff ${path}): expected status 200`).toBe(200);
+        return ((await response.json()) as GitDiffResponse).diff;
+      };
+
+      const gitFiles = ['.git/config', 'submodule/.git', 'linked/.git', 'nested/.git/config'];
+      const respelled = ['./.env', 'folder/../.env', 'folder/', 'nested/'];
+      for (const path of [...hidden, ...gitFiles, ...respelled]) {
+        expect(await readDiff(path), `(git diff ${path}): expected no content`).toBe('');
+      }
+
+      expect(await readDiff('folder/deep/new.txt')).toContain('+visible');
+      const link = await readDiff('link');
+      expect(link).toContain('+.env');
+      expect(link).not.toContain('PRIVATE');
+
+      // From inside the linked worktree its own files are the repository's.
+      const linked = await createRouteFixture(join(workdir, 'linked'));
+      const inLinked = async (path: string) =>
+        await (await getRoute(linked.app, '/git/diff', { chatId: linked.chatId, path })).json();
+      expect(await inLinked('new.txt')).toMatchObject({
+        diff: expect.stringContaining('+PRIVATE'),
+      });
+      expect(await inLinked('.git')).toMatchObject({ diff: '' });
+    },
+    GIT_NAVIGATION_TIMEOUT_MS
+  );
+
+  it.skipIf(!hasGit)(
+    'never shows the files of the hub when the home directory is the repository',
+    async () => {
+      const home = await tempDirectory('mango-git-home-');
+      await initFixtureRepository(home, { branch: 'main' });
+      await Bun.write(join(home, '.mango', 'run', 'server.json'), 'PRIVATE\n');
+      await Bun.write(join(home, '.bashrc'), 'visible\n');
+      const { app, chatId } = await createRouteFixture(home);
+      const previous = process.env.MANGO_HOME;
+      process.env.MANGO_HOME = join(home, '.mango');
+      try {
+        const own = await getRoute(app, '/git/diff', { chatId, path: '.mango/run/server.json' });
+        expect(await own.json()).toMatchObject({ diff: '' });
+        const other = await getRoute(app, '/git/diff', { chatId, path: '.bashrc' });
+        expect(await other.json()).toMatchObject({ diff: expect.stringContaining('+visible') });
+      } finally {
+        if (previous === undefined) delete process.env.MANGO_HOME;
+        else process.env.MANGO_HOME = previous;
+      }
+    },
+    GIT_NAVIGATION_TIMEOUT_MS
+  );
+
+  it.skipIf(!hasGit)(
     'pushes, fetches, pulls fast-forward, and rejects divergence',
     async () => {
       const remote = await tempDirectory('mango-git-remote-');
