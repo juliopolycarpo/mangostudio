@@ -714,6 +714,32 @@ describe('external session manager', () => {
     }).toEqual({ verified: 'native-session-1', switched: undefined });
   });
 
+  it.each([
+    ['resumed', true],
+    ['new', false],
+  ])(
+    'notices another account in a live session that was %s during a failed check',
+    async (_label, resumed) => {
+      if (resumed) await managerFor(createFakeExternalRuntime()).ensureSession(baseInput());
+      const runtime = createFakeExternalRuntime();
+      const manager = managerFor(runtime);
+      const send = (vendorAccountFingerprint: string) =>
+        manager.ensureSession(baseInput({ vendorAccountFingerprint }));
+      await send(UNVERIFIED_VENDOR_ACCOUNT);
+      if (!resumed) await send('account-a');
+      const stored = await readContinuation(chatId, getDb());
+
+      const switched = await send('account-b');
+
+      expect({
+        recorded: stored?.vendorAccountFingerprint,
+        opens: runtime.calls.open.length,
+        closes: runtime.calls.close.length,
+        reset: switched.takeConversationReset(),
+      }).toEqual({ recorded: 'account-a', opens: 2, closes: 1, reset: 'nonresumable' });
+    }
+  );
+
   it('keeps a live session through a failed account check', async () => {
     const runtime = createFakeExternalRuntime();
     const manager = managerFor(runtime);

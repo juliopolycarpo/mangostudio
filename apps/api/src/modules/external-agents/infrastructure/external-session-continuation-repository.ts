@@ -176,6 +176,27 @@ export async function setContinuationUnresumable(
   return Number(result.numUpdatedRows) > 0;
 }
 
+/**
+ * Names the account of a conversation that began while the account check failed.
+ *
+ * @example
+ * await setContinuationAccount(chatId, 'session-1', 'account-a', db);
+ */
+export async function setContinuationAccount(
+  chatId: string,
+  runtimeSessionId: string,
+  vendorAccountFingerprint: string | null,
+  db: Kysely<Database>
+): Promise<void> {
+  await db
+    .updateTable('external_session_continuations')
+    .set({ vendorAccountFingerprint })
+    .where('chatId', '=', chatId)
+    .where('runtimeSessionId', '=', runtimeSessionId)
+    .where('vendorAccountFingerprint', '=', UNVERIFIED_VENDOR_ACCOUNT)
+    .execute();
+}
+
 export async function deleteContinuation(chatId: string, db: Kysely<Database>): Promise<void> {
   await db.deleteFrom('external_session_continuations').where('chatId', '=', chatId).execute();
 }
