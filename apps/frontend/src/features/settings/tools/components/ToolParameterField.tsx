@@ -2,11 +2,16 @@
  * Parameter input field generated from a descriptor.
  */
 
-import type { PathListItem, ToolParameterDescriptor } from '@mangostudio/shared/tool-settings';
+import {
+  isValidToolParameterText,
+  type PathListItem,
+  type ToolParameterDescriptor,
+} from '@mangostudio/shared/tool-settings';
 import { Pencil, Trash2 } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 
 import { CommitNumberInput } from '@/components/settings/CommitNumberInput';
+import { CommitTextInput } from '@/components/settings/CommitTextInput';
 import { SettingsField } from '@/components/settings/SettingsField';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { Button } from '@/components/ui/Button';
@@ -22,9 +27,12 @@ import { ICON_SM } from '@/lib/icon-sizes';
 import { isComposingKey } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
 
+import { toolParameterText } from '../lib/tool-text';
 import { StringListInput } from './StringListInput';
 
 interface ToolParameterFieldProps {
+  /** The tool the parameter belongs to. */
+  toolName: string;
   descriptor: ToolParameterDescriptor;
   value: unknown;
   onChange: (value: unknown) => void;
@@ -248,6 +256,7 @@ function PathListField({
 }
 
 export function ToolParameterField({
+  toolName,
   descriptor,
   value,
   onChange,
@@ -273,31 +282,7 @@ export function ToolParameterField({
     return { models, groups };
   }, [catalog.imageModels]);
 
-  const label = useMemo(() => {
-    if (descriptor.name === 'letAiDecideQuality') {
-      return t.settings.tools.letAiDecideQualityLabel;
-    }
-    if (descriptor.name === 'allowedPaths') {
-      return t.settings.tools.parameters.allowedPathsLabel;
-    }
-    if (descriptor.name === 'deniedPaths') {
-      return t.settings.tools.parameters.deniedPathsLabel;
-    }
-    return descriptor.label;
-  }, [descriptor.name, descriptor.label, t]);
-
-  const description = useMemo(() => {
-    if (descriptor.name === 'letAiDecideQuality') {
-      return t.settings.tools.letAiDecideQualityDescription;
-    }
-    if (descriptor.name === 'allowedPaths') {
-      return t.settings.tools.parameters.allowedPathsDescription;
-    }
-    if (descriptor.name === 'deniedPaths') {
-      return t.settings.tools.parameters.deniedPathsDescription;
-    }
-    return descriptor.description;
-  }, [descriptor.name, descriptor.description, t]);
+  const { label, description } = toolParameterText(toolName, descriptor, t.settings.tools);
 
   // A parameter's name is a field label like any other (14px/500), a weight step
   // under the tool's own 14px/600; the indented `stroke` rule carries the nesting,
@@ -423,6 +408,7 @@ export function ToolParameterField({
     }
 
     default: {
+      const { format } = descriptor;
       return (
         <SettingsRow
           label={label}
@@ -431,13 +417,27 @@ export function ToolParameterField({
           layout="field"
           className="p-0"
         >
-          <Input
-            id={`${fieldId}-text`}
-            type="text"
-            value={toSafeString(descriptorValue)}
-            onChange={(e) => onChange(e.target.value)}
-            disabled={disabled}
-          />
+          {format ? (
+            <CommitTextInput
+              id={`${fieldId}-text`}
+              value={toSafeString(descriptorValue)}
+              problemWith={(text) =>
+                !text || isValidToolParameterText(format, text)
+                  ? undefined
+                  : formatMessage(t.settings.tools.invalidText[format], { value: text })
+              }
+              onCommit={onChange}
+              disabled={disabled}
+            />
+          ) : (
+            <Input
+              id={`${fieldId}-text`}
+              type="text"
+              value={toSafeString(descriptorValue)}
+              onChange={(e) => onChange(e.target.value)}
+              disabled={disabled}
+            />
+          )}
         </SettingsRow>
       );
     }

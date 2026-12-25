@@ -1,8 +1,11 @@
+export { isValidToolParameterText } from './parameter-format';
 export {
   type PathListItem,
   PathListItemSchema,
   type ToolParameterDescriptor,
   ToolParameterDescriptorSchema,
+  type ToolParameterFormat,
+  ToolParameterFormatSchema,
   type ToolParameterOption,
   ToolParameterOptionSchema,
   TOOL_EXECUTION_TIMEOUT_PARAM,

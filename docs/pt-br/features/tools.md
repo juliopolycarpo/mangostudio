@@ -84,6 +84,13 @@ interface ToolSettingsMetadata {
 }
 ```
 
+O título, a descrição e os textos dos parâmetros aqui ficam em inglês, e as páginas de configurações
+só os usam para uma tool da qual não têm texto. O texto que o leitor vê está em `settings.tools` dos
+[dicionários](../architecture/i18n.md): `builtin` pelo nome da tool, `parameters` pelo nome do
+parâmetro e `parametersOf` para um parâmetro que tem outro sentido em uma tool.
+`tool-texts.test.ts` falha quando uma tool ou um parâmetro registrado não tem texto. O modelo lê
+`definition`, que continua em inglês.
+
 ## Tools Built-in
 
 As seções abaixo são exemplos selecionados, não uma referência exaustiva de schemas. O
@@ -265,6 +272,8 @@ A settings policy em `settings-policy.ts` oferece funções puras para:
 | `getDefaultToolSettings(tool)`              | Retorna defaults a partir dos metadados da tool        |
 | `mergeToolSettings(tool, saved?, updates?)` | Faz merge em três etapas: defaults < saved < overrides |
 | `normalizeToolParameters(tool, params)`     | Valida nomes, tipos, min/max e valores permitidos      |
+
+Um parâmetro `string` cujo texto precisa nomear algo traz `format` (`timezone` ou `locale`). `assertToolParameterTexts()` recusa um valor novo que o `Intl` não conhece, e a página avisa antes de enviar. Valores já gravados não são verificados: um valor recusado devolveria a tool inteira aos padrões.
 
 A normalização de parâmetros lança `ToolParameterError` com mensagem descritiva quando valores são inválidos. `executeTool()` captura isso via `getSafeEffectiveToolSettings()` e cai para defaults para evitar que settings corrompidos quebrem a execução da tool.
 

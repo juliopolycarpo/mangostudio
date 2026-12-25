@@ -1,4 +1,4 @@
-import { describe, expect, it, jest } from 'bun:test';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 
 import {
   type AgentProfile,
@@ -697,6 +697,24 @@ describe('AgentSettingsPage with the same agent open in another tab', () => {
 });
 
 describe('AgentToolPicker', () => {
+  afterEach(() => localStorage.removeItem('mangostudio:locale'));
+
+  it('names the tools in the language of the page', () => {
+    localStorage.setItem('mangostudio:locale', 'pt-BR');
+
+    render(
+      <AgentToolPicker
+        label="Allowed tools"
+        disabledLabel="No tools available."
+        tools={TOOLS_RESPONSE.tools}
+        selectedToolNames={[]}
+        onChange={jest.fn()}
+      />
+    );
+
+    expect(screen.getByRole('checkbox', { name: /Listar diretório/ })).toBeInTheDocument();
+  });
+
   it('calls update callback with selected tool names', async () => {
     const user = userEvent.setup();
     const onChange = jest.fn();
