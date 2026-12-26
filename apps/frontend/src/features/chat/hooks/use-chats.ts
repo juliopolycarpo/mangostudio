@@ -1,6 +1,6 @@
 import { createTimestampChatTitle, type UpdateChatBody } from '@mangostudio/shared/chat';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   useChatDetailQuery,
@@ -13,9 +13,12 @@ import {
 import { ApiError } from '@/lib/utils';
 
 import { chatPagingOf } from '../chat-list-pages';
+import { readOpenChat, storeOpenChat } from '../lib/open-chat-store';
 
 export function useChats() {
-  const [currentChatId, setCurrentChatId] = useState<string | null>(null);
+  // A reload starts on the chat this tab had open. One deleted since falls
+  // through to the newest, as one deleted elsewhere does below.
+  const [currentChatId, setCurrentChatId] = useState(readOpenChat);
   // What the sidebar's search box holds, searched on the hub rather than over
   // the pages that happen to be loaded; blank asks for nothing.
   const [chatSearchText, setChatSearchText] = useState('');
@@ -55,6 +58,7 @@ export function useChats() {
     if (newestChatId !== autoSelectedChatId) setAutoSelectedChatId(newestChatId);
   }
   const effectiveChatId = currentChatId ?? autoSelectedChatId;
+  useEffect(() => storeOpenChat(effectiveChatId), [effectiveChatId]);
 
   const loadChats = useCallback(async () => {
     await refetch();

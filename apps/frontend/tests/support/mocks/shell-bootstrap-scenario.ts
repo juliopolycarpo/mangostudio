@@ -24,6 +24,10 @@ type ShellPathKey = keyof typeof SHELL_PATHS;
 /** The transcript request the loader chains from the first chat. */
 export const FIRST_CHAT_MESSAGES_PATH = '/api/chats/chat-1/messages?limit=50&order=desc';
 
+/** The transcript request for a chat this tab had open, listed by the hub or not. */
+export const chatMessagesPath = (chatId: string): `/api/${string}` =>
+  `/api/chats/${chatId}/messages?limit=50&order=desc`;
+
 /** How a responsibility is refused: an HTTP status with the hub's error body, or a dropped connection. */
 export type ShellRefusal = 'server-error' | 'rate-limited' | 'unauthorized' | 'network';
 
@@ -102,8 +106,8 @@ export function createShellBootstrapHub() {
       };
     },
     /** How many times a path was requested, whatever the answer. */
-    requestCount(key: ShellPathKey | typeof FIRST_CHAT_MESSAGES_PATH): number {
-      const path = key === FIRST_CHAT_MESSAGES_PATH ? key : SHELL_PATHS[key];
+    requestCount(key: ShellPathKey | `/api/${string}`): number {
+      const path = key.startsWith('/') ? key : SHELL_PATHS[key as ShellPathKey];
       return scenario.fetchMock.mock.calls.filter(([input]) => pathOf(input) === path).length;
     },
     install() {

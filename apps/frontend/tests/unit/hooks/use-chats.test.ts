@@ -6,6 +6,7 @@ import { createMockChat } from '@mangostudio/shared/test-utils';
 
 import { NO_MORE_CHATS } from '../../../src/features/chat/chat-list-pages';
 import type { ChatSearchResult } from '../../../src/features/chat/queries';
+import { claimTabForAccount, resetTabAccountForTest } from '../../../src/lib/tab-account';
 import { ApiError } from '../../../src/lib/utils';
 import { act, renderHook } from '../../support/harness/render';
 import { useFakeTimers } from '../../support/harness/timers';
@@ -632,6 +633,98 @@ describe('useChats', () => {
 
       expect(mockChatSearch).toHaveBeenLastCalledWith('bet');
       expect(result.current.chatSearch).toBe(searchResult);
+    });
+  });
+
+  describe('the open chat across a reload', () => {
+    const listing = (data: Chat[]) =>
+      mockChatsQueryResult.mockReturnValue({
+        data,
+        isLoading: false,
+        error: null,
+        refetch: mockLoadChats,
+      });
+
+    /** What a reload keeps is the tab's storage; the hook starts over. */
+    const reload = (first: { unmount: () => void }) => {
+      first.unmount();
+      return renderHook(() => useChats());
+    };
+
+    it('opens the chosen chat, not the one that moved to the top', () => {
+      listing([CHAT_A, CHAT_B]);
+      const first = renderHook(() => useChats());
+      act(() => first.result.current.selectChat(CHAT_B.id));
+      listing([CHAT_A, CHAT_B]);
+
+      const { result } = reload(first);
+
+      expect(result.current.currentChatId).toBe(CHAT_B.id);
+    });
+
+    it('opens the chat that was open without ever being chosen', () => {
+      listing([CHAT_A, CHAT_B]);
+      const first = renderHook(() => useChats());
+      listing([CHAT_B, CHAT_A]);
+
+      const { result } = reload(first);
+
+      expect(result.current.currentChatId).toBe(CHAT_A.id);
+    });
+
+    it('reads a chat that is not on the first page by its id', () => {
+      listing([CHAT_A, CHAT_B]);
+      const first = renderHook(() => useChats());
+      act(() => first.result.current.selectChat(CHAT_B.id));
+      listing([CHAT_A]);
+      mockChatDetailQuery.mockReturnValue({ data: CHAT_B });
+
+      const { result } = reload(first);
+
+      expect(mockChatDetailQuery).toHaveBeenLastCalledWith(CHAT_B.id, true);
+      expect(result.current.currentChat).toEqual(CHAT_B);
+    });
+
+    it('opens the newest chat when the one that was open is gone', () => {
+      listing([CHAT_A, CHAT_B]);
+      const first = renderHook(() => useChats());
+      act(() => first.result.current.selectChat(CHAT_B.id));
+      listing([CHAT_A]);
+      mockChatDetailQuery.mockImplementation((chatId) =>
+        chatId === CHAT_B.id
+          ? {
+              data: undefined,
+              error: new ApiError({ error: 'Chat not found', code: ERROR_CODES.NOT_FOUND }),
+            }
+          : { data: undefined }
+      );
+
+      const { result } = reload(first);
+
+      expect(result.current.currentChatId).toBe(CHAT_A.id);
+      mockChatDetailQuery.mockImplementation(() => ({ data: undefined }));
+    });
+
+    it('does not carry the chat over to another account', () => {
+      resetTabAccountForTest();
+      claimTabForAccount('user-a');
+      listing([CHAT_A, CHAT_B]);
+      const first = renderHook(() => useChats());
+      act(() => first.result.current.selectChat(CHAT_B.id));
+      first.unmount();
+
+      // The page load another account's sign-in forces.
+      resetTabAccountForTest();
+      claimTabForAccount('user-b');
+      listing([CHAT_A]);
+      renderHook(() => useChats());
+
+      const asked = mockChatDetailQuery.mock.calls.map(([chatId]) => chatId);
+      expect(
+        asked.at(-1),
+        `expected the second account's newest chat | received: ${asked.at(-1)}`
+      ).toBe(CHAT_A.id);
+      resetTabAccountForTest();
     });
   });
 });
