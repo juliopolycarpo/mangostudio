@@ -275,7 +275,7 @@ describe('MCP server hooks', () => {
       body: {
         ok: true,
         status: 'connected',
-        tools: [{ name: 'echo', description: '', inputSchema: {} }],
+        tools: [{ name: 'echo', description: '', inputSchema: {}, enabled: true }],
       },
     });
 

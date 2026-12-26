@@ -6,9 +6,11 @@ import type {
   McpServer,
   McpServerListResponse,
   McpServerToolsResponse,
+  McpToolDescriptor,
   TestMcpServerResponse,
   UpdateMcpServerBody,
 } from '@mangostudio/shared/mcp';
+import { buildMcpToolName } from '@mangostudio/shared/mcp/tool-naming';
 import type { Kysely } from 'kysely';
 
 import type { Database, McpServerSelect } from '../../../db/types';
@@ -38,6 +40,7 @@ import { withPromiseTimeout } from '../../../services/providers/core/probe-timeo
 import { publishSettingsInvalidation } from '../../../services/realtime/settings-invalidation';
 import { generateId } from '../../../utils/id';
 import { environmentRepository } from '../../environments/infrastructure/environment-repository';
+import { listSavedToolSettings } from '../../tool-settings/infrastructure/tool-settings-repository';
 import { assertTransportInvariants, McpServerError } from '../domain/mcp-server';
 import {
   deleteMcpServerRow,
@@ -302,13 +305,21 @@ export async function listMcpServerTools(
 ): Promise<McpServerToolsResponse> {
   const row = await requireMcpServerRow(db, userId, id);
 
+  let tools: McpToolDescriptor[];
   try {
-    const tools = await readFromServerRow(db, row, (handle) => handle.listTools());
-    return { tools };
+    tools = await readFromServerRow(db, row, (handle) => handle.listTools());
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new McpServerError(detail, 502, ERROR_CODES.PROVIDER_ERROR);
   }
+  // Read after the server answered, which can take long enough for a switch to move.
+  const saved = await listSavedToolSettings(db, userId);
+  return {
+    tools: tools.map((tool) => ({
+      ...tool,
+      enabled: saved.get(buildMcpToolName(row.slug, tool.name))?.enabled ?? true,
+    })),
+  };
 }
 
 /** Settings reads in progress per server, so the last one to end closes a session nobody keeps. */

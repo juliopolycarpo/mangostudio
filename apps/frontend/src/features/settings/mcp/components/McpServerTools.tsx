@@ -1,11 +1,12 @@
 /**
  * Per-server tool list with enable/disable toggles. The list comes from the
- * server's discovery endpoint; enabled state and the toggle write go through
- * the shared tool-settings API under the namespaced `mcp__<slug>__<tool>` key.
+ * server's discovery endpoint, with each tool's saved switch; the toggle write
+ * goes through the shared tool-settings API under the namespaced
+ * `mcp__<slug>__<tool>` key.
  */
 
-import type { McpServer } from '@mangostudio/shared/mcp';
-import { useQuery } from '@tanstack/react-query';
+import type { McpServer, McpServerToolsResponse } from '@mangostudio/shared/mcp';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsLoading } from '@/components/settings/SettingsStates';
@@ -39,6 +40,20 @@ export function McpServerTools({ server }: McpServerToolsProps) {
   const toolsQuery = useQuery(mcpServerToolsQueryOptions(server.id));
   const { descriptors } = useToolSettings();
   const { mutate: updateToolSetting, isPending } = useUpdateToolSetting();
+  const queryClient = useQueryClient();
+
+  /** Writes the answer into the listing, which would otherwise start the server again to say it. */
+  const storeSwitch = (toolName: string, enabled: boolean) => {
+    queryClient.setQueryData<McpServerToolsResponse>(
+      mcpServerToolsQueryOptions(server.id).queryKey,
+      (current) =>
+        current && {
+          tools: current.tools.map((tool) =>
+            tool.name === toolName ? { ...tool, enabled } : tool
+          ),
+        }
+    );
+  };
 
   if (toolsQuery.isLoading) {
     return <SettingsLoading count={2} />;
@@ -58,7 +73,9 @@ export function McpServerTools({ server }: McpServerToolsProps) {
       <ul className="divide-y divide-stroke">
         {tools.map((tool) => {
           const settingsName = buildToolSettingsName(server.slug, tool.name);
-          const enabled = enabledByName.get(settingsName) ?? true;
+          // The tool settings list holds only the servers that answer it, and follows other
+          // tabs. A server that is off or slow is not in it.
+          const enabled = enabledByName.get(settingsName) ?? tool.enabled;
           return (
             <li key={tool.name}>
               <SettingsRow
@@ -74,6 +91,7 @@ export function McpServerTools({ server }: McpServerToolsProps) {
                     updateToolSetting(
                       { toolName: settingsName, body: { enabled: !enabled } },
                       {
+                        onSuccess: (descriptor) => storeSwitch(tool.name, descriptor.enabled),
                         onError: (error) =>
                           toast(resolveApiErrorMessage(error, t.settings.tools.saveError), 'error'),
                       }

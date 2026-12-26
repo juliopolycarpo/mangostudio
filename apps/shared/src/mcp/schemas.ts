@@ -375,7 +375,13 @@ export const McpServerListResponseSchema = Type.Object({
 });
 
 export const McpServerToolsResponseSchema = Type.Object({
-  tools: Type.Array(McpToolDescriptorSchema),
+  tools: Type.Array(
+    Type.Object({
+      ...McpToolDescriptorSchema.properties,
+      /** The user's saved switch for this tool, also while the server is off. */
+      enabled: Type.Boolean(),
+    })
+  ),
 });
 
 export const TestMcpServerResponseSchema = Type.Object({

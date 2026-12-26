@@ -22,6 +22,8 @@ Consequences worth knowing:
   absent from the turn, not offered-and-rejected — a tool whose side effects land on the wrong
   machine is worse than a missing tool. The tool-settings page still lists every server, because
   a per-tool toggle has to be reachable wherever the server lives.
+- A server's own card (`GET /api/mcp/servers/:id/tools`) returns each tool with its saved switch,
+  so it is right also while the server is off or too slow for the tool-settings list.
 - Moving a server between environments is an ordinary field edit. The old session is dropped and
   the next use connects on the new machine; no restart.
 - An environment with MCP servers bound to it cannot be deleted until they are moved or removed.
