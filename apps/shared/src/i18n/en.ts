@@ -41,7 +41,6 @@ export const messages: CoreMessages = {
     newChat: 'New chat',
     /** What a chat is called until its first prompt names it. */
     untitled: 'New chat',
-    empty: 'Start a chat',
     deleted: 'Chat deleted',
     stopFailed: 'Could not stop the reply. Try again.',
     newChatFailed: 'Could not start the chat. Your message is back in the composer.',
@@ -66,10 +65,8 @@ export const messages: CoreMessages = {
     sendStoppedUnsavedChoice:
       'Nothing was sent, because the new runner or permissions were not saved. Check them and send again.',
     sectionLabel: 'Chats',
-    streaming: 'Generating…',
     input: {
       send: 'Send',
-      generate: 'Generate',
       stop: 'Stop',
       placeholder: 'Ask the AI model anything…',
       /** Used instead of `placeholder` when a vendor CLI runs the chat. */
@@ -1098,7 +1095,6 @@ export const messages: CoreMessages = {
     limits: {
       remaining: '{percent}% left',
       resetsIn: 'resets in {duration}',
-      resetsAt: 'resets {time}',
       // Compact units for the `{duration}` above. They live in the catalogue
       // because a suffix is user-visible text like any other: 'm' is not the
       // minute abbreviation everywhere, and neither is the hours-minutes order.
@@ -1110,7 +1106,6 @@ export const messages: CoreMessages = {
       stale: 'Quota outdated',
       exhausted: 'Quota exhausted',
       refresh: 'Refresh quota',
-      refreshFailed: 'Could not refresh quota.',
     },
     model: {
       label: 'Agent model',
@@ -1133,7 +1128,6 @@ export const messages: CoreMessages = {
       acceptFailed: 'Your acknowledgement could not be saved, so the agent was not enabled.',
       cancel: 'Cancel',
       close: 'Close',
-      review: 'Review the notice',
       // Claude-specific, and rendered only for Claude. Codex and Cursor read
       // project files too, but nobody has written down what each of them loads,
       // and a disclosure that names the wrong sources for a vendor is worse than
@@ -1143,7 +1137,6 @@ export const messages: CoreMessages = {
       permissionNow: 'Right now this chat is set to: {level}.',
       terms: "{vendor}'s terms of service",
       privacy: "{vendor}'s privacy policy",
-      required: 'This agent needs its notice acknowledged before it can run.',
       manageDescription:
         'A third-party agent CLI shows a notice before it first receives a conversation. The ones you accepted are listed here.',
       manageEmpty: 'No external agents acknowledged yet',
@@ -1478,10 +1471,6 @@ export const messages: CoreMessages = {
   },
 
   tools: {
-    calling: 'Calling…',
-    running: 'Running tool',
-    done: 'Done',
-    error: 'Tool error',
     moreCount: '+{count} more',
     argsLabel: 'args',
     errorLabel: 'error',
@@ -1570,10 +1559,6 @@ export const messages: CoreMessages = {
       zsh: 'Zsh',
       powershell: 'PowerShell',
     },
-    errors: {
-      lineNumbersUnobserved:
-        'Line numbers for "{path}" were never observed: the last read was a byte view (hex or base64), which does not assign line numbers. Re-read the file as text with read_file first, then retry replacing this range.',
-    },
     retry: {
       action: 'Retry',
       retrying: 'Retrying…',
@@ -1634,13 +1619,5 @@ export const messages: CoreMessages = {
     noModelsAvailable: 'No models available',
     preview: 'Preview',
     providerLocked: 'This chat started with {provider}. Start a new chat to use another provider.',
-  },
-
-  api: {
-    unauthorized: 'Unauthorized',
-  },
-
-  generation: {
-    toolLoopExhausted: 'The model exceeded the maximum number of tool interactions.',
   },
 };
