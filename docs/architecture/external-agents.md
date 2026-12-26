@@ -868,11 +868,9 @@ steer's own runtime acknowledgement is not part of what a turn's terminal path w
 indefinitely, either: `terminate` gives it a few seconds to land and correct the record in place,
 but an unresponsive one no longer keeps Stop, or the vendor's own completion, waiting for it.
 
-The Codex adapter refuses locally, before any request, when an approval is currently outstanding on
-the same turn. The shared JSON-RPC client answers one message at a time and does not read past an
-unanswered server→client request, so a `turn/steer` sent into that window could never see its own
-response — the adapter reports `turn-not-steerable` instead of leaving the caller to hit the
-request's own timeout.
+An approval or question waiting on the same turn does not stop a steer. The shared JSON-RPC client
+keeps reading while a server→client request is unanswered, so the `turn/steer` is sent and gets its
+own response. The steered text does not answer the request, which still waits for the person.
 
 ## Adopting a session started outside MangoStudio
 
