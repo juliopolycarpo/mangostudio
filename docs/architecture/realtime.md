@@ -134,7 +134,8 @@ already had. The API publishes it through `publishChatListInvalidation`
 `persistTextTurnStart` and the turn resume announce a start; chat create, update
 and delete, which do not move that column, publish on their own. So does a revert
 of a turn's files, because a page reads its todos and its Revert buttons again on
-the same frames.
+the same frames, and a steer once it is stored, because a page that does not
+stream the turn has no other way to hear of the text.
 `chat-list-signal-boundary.test.ts` enforces both.
 
 `chat-activity` means the answer of `GET /api/chats/activity` changed: a live turn started or
@@ -143,7 +144,8 @@ topic and never refetches the chat list. The active-turn registry
 (`apps/api/src/modules/generation/application/active-turn-registry.ts`) publishes it through
 `publishChatActivityInvalidation`, so a turn that ends in any way announces it and takes its waits
 with it. The sidebar reads the list again on each frame and after each `subscribed` ack, which
-covers a hub restart.
+covers a hub restart. When the open chat starts or stops waiting there, a page that does not
+stream its reply reads that transcript again, so the approval or question shows at once.
 
 `repo:<key>` is the repository-wide counterpart of `git:<chatId>`. A git or
 GitHub write publishes the same scopes on both: the per-chat frame reaches the

@@ -18,7 +18,11 @@ import { BootstrapShellContent } from '@/features/bootstrap/BootstrapShellConten
 import { isAuthFailure, loadShellBootstrap } from '@/features/bootstrap/shell-bootstrap';
 import { useShellBootstrap } from '@/features/bootstrap/use-shell-bootstrap';
 import { selectTranscriptIsEmpty, useChatHasTurns } from '@/features/chat/hooks/use-chat-has-turns';
-import { useChatActivity, useMessagesQuery } from '@/features/chat/queries';
+import {
+  useChatActivity,
+  useMessagesQuery,
+  useTranscriptFollowsWaits,
+} from '@/features/chat/queries';
 import { CommandPaletteHost } from '@/features/command-palette/CommandPaletteHost';
 import { useCommandPalette } from '@/features/command-palette/use-command-palette';
 import { EnvironmentSelector } from '@/features/environments/components/EnvironmentSelector';
@@ -139,6 +143,11 @@ function AuthenticatedLayout() {
   // re-renders and bails out on the reference.
   const [gitChatIdsInView, setGitChatIdsInView] = useState<readonly string[]>(NO_CHAT_IDS);
   const chatActivity = useChatActivity();
+  useTranscriptFollowsWaits(
+    app.currentChatId,
+    app.currentChatId !== null && chatActivity?.get(app.currentChatId) === 'waiting',
+    app.isReplyStreamedHere
+  );
   const gitSummaries = useBatchedGitSummaries(gitChatIdsInView, { includeCached: true });
   // A commit, push or pull request from any chat in a repository, or from a
   // linked worktree of it, refreshes the badges of the rows in that repository.

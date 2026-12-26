@@ -63,6 +63,7 @@ import {
   isEnvironmentUnavailable,
 } from '../../../lib/environment-unavailable';
 import { createDiagnosticLogger } from '../../../lib/logger';
+import { publishChatListInvalidation } from '../../../services/realtime/chat-list-invalidation';
 import { isRequestNotSent } from '../../../services/runtime-client/request-not-sent';
 import { getRuntimeConnectionManager } from '../../../services/runtime-client/runtime-connection-manager';
 import { generateId } from '../../../utils/id';
@@ -1640,6 +1641,7 @@ export function createExternalTurnController(
         // reported as durably-after it, so `onEnvelope` holds them back
         // instead of notifying a live listener out of the durable order.
         live.pendingSteerIds.add(input.clientMessageId);
+        let isStored = false;
         try {
           // Durable *and awaited* before any vendor call is attempted: a write
           // still queued when the process died would be exactly the acknowledgement
@@ -1660,6 +1662,7 @@ export function createExternalTurnController(
           await live.writer.writeRequired(() =>
             live.transcript.resolveSteerRejected(input.clientMessageId, 'turn-not-steerable')
           );
+          isStored = true;
           // The entry guard held when the write started, not when it resolved:
           // a cancel or any other terminal path can land while it was awaited.
           // The correction is in-memory only — the turn's final write is still
@@ -1718,6 +1721,8 @@ export function createExternalTurnController(
         } finally {
           live.pendingSteerIds.delete(input.clientMessageId);
           if (live.pendingSteerIds.size === 0) flushDeferredEvents(live);
+          // A page that does not stream this turn reads the text from the transcript.
+          if (isStored) publishChatListInvalidation(input.userId);
         }
       })();
       // Cached before it settles, and never deleted: a concurrent repeat
