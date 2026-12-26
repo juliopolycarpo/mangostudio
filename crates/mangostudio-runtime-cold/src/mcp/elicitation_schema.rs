@@ -90,7 +90,7 @@ fn flatten_property(name: &str, raw: &Value, required: bool) -> Option<Value> {
 }
 
 fn flatten_string(field: &mut Map<String, Value>, raw: &Map<String, Value>) {
-    if let Some(options) = enum_options(raw) {
+    if let Some(options) = enum_options(raw).or_else(|| titled_options(raw, "oneOf")) {
         field.insert("kind".into(), json!("enum"));
         field.insert("options".into(), json!(options));
         if let Some(default) = text(raw, "default") {
@@ -112,7 +112,7 @@ fn flatten_string(field: &mut Map<String, Value>, raw: &Map<String, Value>) {
 
 fn flatten_multi_enum(mut field: Map<String, Value>, raw: &Map<String, Value>) -> Option<Value> {
     let items = raw.get("items")?.as_object()?;
-    let options = enum_options(items).or_else(|| any_of_options(items))?;
+    let options = enum_options(items).or_else(|| titled_options(items, "anyOf"))?;
     field.insert("kind".into(), json!("multi_enum"));
     field.insert("options".into(), json!(options));
     for key in ["minItems", "maxItems"] {
@@ -157,9 +157,11 @@ fn enum_options(raw: &Map<String, Value>) -> Option<Vec<Value>> {
     )
 }
 
-fn any_of_options(raw: &Map<String, Value>) -> Option<Vec<Value>> {
+/// Choices with a name for each value: MCP lists them under `oneOf` where one
+/// may be picked, and under `anyOf` where several may.
+fn titled_options(raw: &Map<String, Value>, keyword: &str) -> Option<Vec<Value>> {
     let options = raw
-        .get("anyOf")?
+        .get(keyword)?
         .as_array()?
         .iter()
         .filter_map(Value::as_object)
@@ -225,14 +227,15 @@ mod tests {
     }
 
     #[test]
-    fn keeps_known_formats_and_any_of_options_and_skips_unsupported_types() {
-        let order = ["email", "color", "picks", "nested"].map(String::from);
+    fn keeps_known_formats_and_titled_options_and_skips_unsupported_types() {
+        let order = ["email", "color", "size", "picks", "nested"].map(String::from);
         let fields = flatten_elicitation_schema(
             &json!({
                 "type": "object",
                 "properties": {
                     "email": { "type": "string", "format": "email" },
                     "color": { "type": "string", "format": "color" },
+                    "size": { "type": "string", "oneOf": [{ "const": "s", "title": "Small" }, { "const": "l", "title": "Large" }], "default": "l" },
                     "picks": { "type": "array", "items": { "anyOf": [{ "const": "x", "title": "Ex" }, { "const": "y" }] }, "minItems": 1 },
                     "nested": { "type": "object" },
                 },
@@ -244,6 +247,7 @@ mod tests {
             vec![
                 json!({ "name": "email", "required": false, "kind": "string", "format": "email" }),
                 json!({ "name": "color", "required": false, "kind": "string" }),
+                json!({ "name": "size", "required": false, "kind": "enum", "options": [{ "value": "s", "label": "Small" }, { "value": "l", "label": "Large" }], "default": "l" }),
                 json!({ "name": "picks", "required": false, "kind": "multi_enum", "options": [{ "value": "x", "label": "Ex" }, { "value": "y", "label": "y" }], "minItems": 1 }),
             ]
         );
