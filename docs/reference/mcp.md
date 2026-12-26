@@ -226,7 +226,10 @@ the new session. A tool call is never repeated, because it may have run: the mod
 and its next call reconnects. Other error statuses (401, 429, 5xx) fail one request and keep the
 session. During turn resolution, each server gets a 3s budget to connect and list its tools; a
 server that misses the budget is skipped and logged, and never fails the turn or hides other
-servers' tools. Tool execution honors the server's `timeoutMs` (default 60s), enforced by the
+servers' tools. For the next 5 minutes that server gets 200ms, so only one message waits for a server
+that is down. Each turn still starts a connect that goes on in the background: once the server
+answers, its tools are in the next turn. Editing the server gives it the full budget at once. Tool
+execution honors the server's `timeoutMs` (default 60s), enforced by the
 SDK so a timed-out request is actually cancelled.
 
 Failures degrade instead of aborting the turn: a server tool error, an unreachable server, or a

@@ -25,6 +25,14 @@ import type { McpCallResult } from './types';
 /** Per-server budget for the lazy connect + listTools during turn resolution. */
 const MCP_TOOL_LIST_BUDGET_MS = 3_000;
 
+/** The budget of a server that lately missed the full one: enough for a session that is open. */
+const SILENT_SERVER_BUDGET_MS = 200;
+/** After this, a turn gives a silent server the full budget again. */
+const SILENT_SERVER_MEMORY_MS = 5 * 60_000;
+
+/** When each server missed the budget, by user, server and the row's last edit. */
+const silentSince = new Map<string, number>();
+
 /** Execution cap when the server row does not configure its own timeout. */
 export const MCP_TOOL_EXECUTE_TIMEOUT_MS = 60_000;
 
@@ -89,7 +97,9 @@ export type McpBridgeScope =
  *
  * A server that fails to connect or list within the budget is reported with
  * `listed: false` and logged — it never fails the turn or hides other
- * servers' tools.
+ * servers' tools. One that missed the budget gets a short one for a while, or
+ * every message would wait for it. Each listing still starts a connect that
+ * goes on past the budget, so its tools are back one listing after it answers.
  *
  * // Usage: const servers = await listMcpBridgeServers(db, userId, { environmentId })
  */
@@ -103,12 +113,20 @@ export async function listMcpBridgeServers(
   return Promise.all(
     rows.map(async (row) => {
       const snapshot = unlistedSnapshot(row, false);
+      const silentKey = JSON.stringify([userId, row.id, row.updatedAt]);
+      const missedAt = silentSince.get(silentKey);
+      const wasSilent = missedAt !== undefined && Date.now() - missedAt < SILENT_SERVER_MEMORY_MS;
+      const budgetMs = wasSilent ? SILENT_SERVER_BUDGET_MS : MCP_TOOL_LIST_BUDGET_MS;
       try {
         const tools = await withPromiseTimeout(
           () => listMcpToolsCached(userId, toMcpRuntimeConfig(row)),
-          `MCP server "${row.slug}" did not list tools within ${MCP_TOOL_LIST_BUDGET_MS}ms.`,
-          MCP_TOOL_LIST_BUDGET_MS
+          `MCP server "${row.slug}" did not list tools within ${budgetMs}ms.`,
+          budgetMs,
+          () => {
+            if (!wasSilent) silentSince.set(silentKey, Date.now());
+          }
         );
+        silentSince.delete(silentKey);
         snapshot.tools = toBridgeTools(row, tools);
         snapshot.listed = true;
       } catch (error) {
