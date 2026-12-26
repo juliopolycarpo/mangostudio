@@ -846,7 +846,7 @@ export const messages: FeatureMessages<'environments'> = {
       },
       doctor: {
         title: 'Doctor',
-        summary: '{warnings} warnings, {failures} failures',
+        summary: 'Warnings: {warnings}, failures: {failures}',
         clear: 'Every check passed.',
         /**
          * One template per doctor label or detail, keyed by the key the check

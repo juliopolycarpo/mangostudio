@@ -10,6 +10,7 @@ import { MicroLabel } from '@/components/ui/MicroLabel';
 import { Spinner } from '@/components/ui/Spinner';
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { pluralMessage } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 
@@ -138,7 +139,12 @@ function StatsBody({
   }
 
   const streakValue = (days: number) =>
-    formatMessage(s.chatgptStatsStreakValue, { days: formatTokenCount(days, locale) });
+    pluralMessage(
+      { one: s.chatgptStatsStreakValueOne, other: s.chatgptStatsStreakValueOther },
+      days,
+      locale,
+      { count: formatTokenCount(days, locale) }
+    );
 
   return (
     <div className="space-y-4">

@@ -149,7 +149,7 @@ describe('MachinePage', () => {
 
     await waitFor(() =>
       expect(screen.getByTestId('machine-doctor-summary').textContent).toBe(
-        '1 warnings, 0 failures'
+        'Warnings: 1, failures: 0'
       )
     );
     expect(screen.getByText('Runtime binary', { selector: 'span' })).toBeTruthy();
