@@ -558,9 +558,7 @@ export const messages: FeatureMessages<'settings'> = {
         mcp: 'MCP',
       },
       cannotDisable: 'This tool cannot be disabled.',
-      save: 'Save',
       saving: 'Saving…',
-      saved: 'Settings saved',
       loadError: 'Failed to load tools',
       saveError: 'Failed to save tool settings',
       noTools: 'No tools available.',
@@ -754,8 +752,6 @@ export const messages: FeatureMessages<'settings'> = {
         add: 'Add',
         edit: 'Edit {path}',
         delete: 'Delete {path}',
-        save: 'Save',
-        cancel: 'Cancel',
         pathPlaceholder: 'e.g. /home/user/projects',
       },
     },
@@ -879,8 +875,6 @@ export const messages: FeatureMessages<'settings'> = {
       import: {
         button: 'Import',
         title: 'Import MCP servers',
-        description:
-          'Copy servers from an mcp.json file (the mcpServers format used by Claude Code, Cursor, and VS Code). This is a one-shot copy — later changes to the file are not synced.',
         sourcePath: 'File path',
         sourceJson: 'Paste JSON',
         pathLabel: 'Path',

@@ -120,7 +120,6 @@ export const messages: FeatureMessages<'github'> = {
     },
 
     createPr: {
-      title: 'Create pull request',
       titleLabel: 'Title',
       titlePlaceholder: 'e.g. Fix redirect after sign-in',
       bodyLabel: 'Description',

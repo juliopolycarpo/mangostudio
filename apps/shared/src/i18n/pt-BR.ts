@@ -33,7 +33,6 @@ export const messages = {
     newChat: 'Novo chat',
     /** Como um chat se chama até o primeiro prompt dar um nome a ele. */
     untitled: 'Novo chat',
-    empty: 'Inicie um chat',
     deleted: 'Chat excluído',
     stopFailed: 'Não foi possível parar a resposta. Tente de novo.',
     newChatFailed: 'Não foi possível iniciar o chat. Sua mensagem voltou para o campo de texto.',
@@ -59,10 +58,8 @@ export const messages = {
     sendStoppedUnsavedChoice:
       'Nada foi enviado, porque o novo executor ou as novas permissões não foram salvos. Confira e envie de novo.',
     sectionLabel: 'Chats',
-    streaming: 'Gerando…',
     input: {
       send: 'Enviar',
-      generate: 'Gerar',
       stop: 'Parar',
       placeholder: 'Pergunte ao modelo de IA…',
       /** Usado no lugar de `placeholder` quando uma CLI de fornecedor conduz o chat. */
@@ -1177,9 +1174,7 @@ export const messages = {
         mcp: 'MCP',
       },
       cannotDisable: 'Esta ferramenta não pode ser desativada.',
-      save: 'Salvar',
       saving: 'Salvando…',
-      saved: 'Configurações salvas',
       loadError: 'Falha ao carregar ferramentas',
       saveError: 'Falha ao salvar as configurações da ferramenta',
       noTools: 'Nenhuma ferramenta disponível.',
@@ -1384,8 +1379,6 @@ export const messages = {
         add: 'Adicionar',
         edit: 'Editar {path}',
         delete: 'Excluir {path}',
-        save: 'Salvar',
-        cancel: 'Cancelar',
         pathPlaceholder: 'ex. /home/usuario/projetos',
       },
     },
@@ -1511,8 +1504,6 @@ export const messages = {
       import: {
         button: 'Importar',
         title: 'Importar servidores MCP',
-        description:
-          'Copie servidores de um arquivo mcp.json (formato mcpServers usado por Claude Code, Cursor e VS Code). A cópia é única — mudanças posteriores no arquivo não são sincronizadas.',
         sourcePath: 'Caminho do arquivo',
         sourceJson: 'Colar JSON',
         pathLabel: 'Caminho',
@@ -2453,7 +2444,6 @@ export const messages = {
     },
 
     createPr: {
-      title: 'Criar pull request',
       titleLabel: 'Título',
       titlePlaceholder: 'ex. Corrige o redirecionamento após o login',
       bodyLabel: 'Descrição',
@@ -4634,7 +4624,6 @@ export const messages = {
     limits: {
       remaining: '{percent}% restante',
       resetsIn: 'renova em {duration}',
-      resetsAt: 'renova {time}',
       // Unidades compactas do {duration} acima. Ficam no catálogo porque um
       // sufixo é texto visível como qualquer outro: 'min' não é 'm' em toda
       // língua, e a ordem horas-minutos também não é universal.
@@ -4646,7 +4635,6 @@ export const messages = {
       stale: 'Cota desatualizada',
       exhausted: 'Cota esgotada',
       refresh: 'Atualizar cota',
-      refreshFailed: 'Não foi possível atualizar a cota.',
     },
     model: {
       label: 'Modelo do agente',
@@ -4669,13 +4657,11 @@ export const messages = {
       acceptFailed: 'Não foi possível salvar seu aceite, então o agente não foi ativado.',
       cancel: 'Cancelar',
       close: 'Fechar',
-      review: 'Rever o aviso',
       inheritedConfigurationClaude:
         'O Claude Code também carrega os hooks, skills, plugins, servidores MCP, memória automática e o CLAUDE.md configurados naquela máquina fora do MangoStudio, e os executa como parte do seu turno.',
       permissionNow: 'Agora este chat está em: {level}.',
       terms: 'Termos de serviço do {vendor}',
       privacy: 'Política de privacidade do {vendor}',
-      required: 'Este agente precisa que o aviso seja aceito antes de rodar.',
       manageDescription:
         'A CLI de um agente de terceiros mostra um aviso antes de receber uma conversa pela primeira vez. Os avisos que você aceitou aparecem aqui.',
       manageEmpty: 'Nenhum agente externo aceito ainda',
@@ -5006,10 +4992,6 @@ export const messages = {
   },
 
   tools: {
-    calling: 'Chamando…',
-    running: 'Executando ferramenta',
-    done: 'Concluído',
-    error: 'Erro na ferramenta',
     moreCount: '+{count} mais',
     argsLabel: 'argumentos',
     errorLabel: 'erro',
@@ -5098,10 +5080,6 @@ export const messages = {
       zsh: 'Zsh',
       powershell: 'PowerShell',
     },
-    errors: {
-      lineNumbersUnobserved:
-        'Os números de linha de "{path}" nunca foram observados: a última leitura foi uma visão de bytes (hex ou base64), que não atribui numeração. Leia o arquivo novamente como texto com read_file primeiro e então tente substituir este trecho.',
-    },
     retry: {
       action: 'Tentar de novo',
       retrying: 'Tentando de novo…',
@@ -5164,14 +5142,6 @@ export const messages = {
     preview: 'Pré-visualização',
     providerLocked:
       'Este chat começou com {provider}. Inicie um novo chat para usar outro provedor.',
-  },
-
-  api: {
-    unauthorized: 'Unauthorized',
-  },
-
-  generation: {
-    toolLoopExhausted: 'O modelo excedeu o número máximo de interações com ferramentas.',
   },
 
   onboarding: {
