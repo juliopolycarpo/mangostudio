@@ -562,7 +562,7 @@ impl Service {
         self.rewrite_file("fs.replace-range", mutation, path, response, cancel, move |observed| {
             // Before the range check: a range the chat never saw is refused as
             // unobserved, not as invalid.
-            lock(&state.ledger).assert_line_numbers(&params.mutation.chat_id, &params.resolved_path, params.end_line as u64)?;
+            lock(&state.ledger).assert_line_numbers(&params.mutation.chat_id, &params.resolved_path, params.start_line as u64, params.end_line as u64)?;
             let total = text::total_lines(observed);
             let (start, end) = validated_range(&params, total)?;
             let updated = text::replace_range(observed,start,end,&params.content);
@@ -1381,6 +1381,25 @@ mod tests {
             id: "response".to_owned(),
             limit_bytes: 4096,
         }
+    }
+
+    async fn replace_lines(
+        service: &Arc<Service>,
+        path: &Path,
+        (start, end): (u64, u64),
+        content: &str,
+    ) -> Result<Value, RemoteError> {
+        let params = decode(json!({
+            "chatId":"chat", "captureSnapshot":false, "inputPath":"file", "resolvedPath":path,
+            "startLine":start, "endLine":end, "content":content
+        }));
+        Arc::clone(service)
+            .replace_range(
+                params,
+                ResponseBudget::unbounded(),
+                CancellationToken::new(),
+            )
+            .await
     }
 
     async fn seed_and_read(service: &Arc<Service>, path: &Path, content: &[u8]) {
@@ -3125,6 +3144,41 @@ mod tests {
 
     /// The TypeScript runtime rejected every out-of-range pair, including a
     /// zero or fractional start, with one range message naming the file's size.
+    /// The tool's refusal says to read the lines again, so doing that has to be enough.
+    #[tokio::test]
+    async fn lines_read_again_after_an_edit_can_be_replaced() {
+        let (home, service) = fixture();
+        let path = home.join("file");
+        seed_and_read(&service, &path, "line\n".repeat(100).as_bytes()).await;
+        replace_lines(&service, &path, (10, 10), "ten\neleven")
+            .await
+            .expect("an edit that adds a line");
+        let refused = replace_lines(&service, &path, (51, 51), "x").await;
+        assert_eq!(
+            refused.unwrap_err().details.unwrap()["kind"],
+            "stale_line_numbers"
+        );
+
+        let window = decode(json!({
+            "chatId":"chat", "inputPath":"file", "resolvedPath":path,
+            "startLine":50, "maxLines":5
+        }));
+        Arc::clone(&service)
+            .read(
+                window,
+                ResponseBudget::unbounded(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        replace_lines(&service, &path, (51, 51), "replaced")
+            .await
+            .expect("the lines that were read again");
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().nth(50), Some("replaced"));
+    }
+
     #[tokio::test]
     async fn replace_range_reports_every_invalid_range_like_typescript() {
         let (home, service) = fixture();
