@@ -15,6 +15,7 @@ import { getHomeMangoDir, getRuntimeHomeMangoDir } from '../../../lib/config';
 import { resolvePathThroughExistingAncestor } from '../../../lib/path-containment';
 import { resolveContainedPath as resolvePathInside } from '../../../utils/paths';
 import { parseCommitterIdentity } from '../domain/commit-command';
+import { hasOurVersion, parseConflictKind } from '../domain/conflict-parser';
 import { GIT_LOG_FORMAT, parseCommitFiles, parseHistoryLog } from '../domain/history-parser';
 import {
   GitPathValidationError,
@@ -27,6 +28,8 @@ import { GitWriteError, mapWriteFailure, requireRepoRoot } from './git-write-ser
 
 const HISTORY_PAGE_SIZE = 20;
 const BINARY_DIFF_PATTERN = /^Binary files |^GIT binary patch$/m;
+/** What `git diff` prints for an unmerged path: a combined diff, or only its name. */
+const UNMERGED_DIFF_PATTERN = /^(?:diff --(?:cc|combined) |\* Unmerged path )/;
 
 export async function listHistory(
   workdir: string,
@@ -201,6 +204,10 @@ export async function getFileDiff(
           { cwd: root, signal, ...selection }
         )
       ).stdout;
+      if (UNMERGED_DIFF_PATTERN.test(diff)) {
+        const conflicted = await readConflictDiff(root, pathspec, diff, signal, selection);
+        if (conflicted) return { path: input.path, ...conflicted };
+      }
       if (!input.staged && !diff) {
         const untrackedPath = await resolveUntrackedFile(
           root,
@@ -232,6 +239,48 @@ export async function getFileDiff(
     }
     return mapWriteFailure(error, 'Reading diff');
   }
+}
+
+/**
+ * What to show for an unmerged path. Git's own answer is a combined diff, or
+ * nothing but the name when a side is missing, so the file on disk is compared
+ * with one side instead: the conflict markers then read as added lines.
+ *
+ * Null when the path is no longer unmerged by the time the stages are read.
+ */
+async function readConflictDiff(
+  root: string,
+  pathspec: string,
+  combined: string,
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
+): Promise<Omit<GitDiffResponse, 'path'> | null> {
+  const stages = await runGit(['ls-files', '-u', '-z', '--', pathspec], {
+    cwd: root,
+    signal,
+    ...selection,
+  });
+  const conflict = parseConflictKind(stages.stdout);
+  if (!conflict) return null;
+
+  // Neither side of `both-deleted` kept the file, so there is nothing to compare.
+  const side = conflict === 'both-deleted' ? null : hasOurVersion(conflict) ? '--ours' : '--theirs';
+  const diff = side
+    ? (
+        await runGit(['diff', side, '--no-ext-diff', '--no-color', '--', pathspec], {
+          cwd: root,
+          signal,
+          ...selection,
+        })
+      ).stdout
+    : '';
+  return {
+    diff,
+    // A binary file that kept one side's content compares equal to it; only the
+    // combined diff still says that it is binary.
+    binary: BINARY_DIFF_PATTERN.test(combined) || BINARY_DIFF_PATTERN.test(diff),
+    conflict,
+  };
 }
 
 /**

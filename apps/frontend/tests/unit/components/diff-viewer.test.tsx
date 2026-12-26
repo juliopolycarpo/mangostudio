@@ -83,6 +83,31 @@ describe('DiffViewer', () => {
     });
   }
 
+  it('says how a file conflicts, above the lines that differ', async () => {
+    hooks.diff = { path: PATH, binary: false, diff: CHANGED_LINES, conflict: 'both-modified' };
+    render(<DiffViewer chatId="chat-1" selection={{ path: PATH, title: 'Conflicted' }} />);
+    await flushAsyncRender();
+
+    expect(screen.getByText(gitMessages.git.conflictDiff['both-modified'])).toBeInTheDocument();
+    expect(screen.getByText('new line')).toBeInTheDocument();
+  });
+
+  const unchangedConflicts = [
+    ['deleted-by-them', gitMessages.git.conflictDiff.sameAsOurs],
+    ['deleted-by-us', gitMessages.git.conflictDiff.sameAsTheirs],
+  ] as const;
+  for (const [conflict, sentence] of unchangedConflicts) {
+    it(`never says a ${conflict} file has no changes`, async () => {
+      hooks.diff = { path: PATH, binary: false, diff: '', conflict };
+      render(<DiffViewer chatId="chat-1" selection={{ path: PATH, title: 'Conflicted' }} />);
+      await flushAsyncRender();
+
+      expect(screen.getByText(gitMessages.git.conflictDiff[conflict])).toBeInTheDocument();
+      expect(screen.getByText(sentence)).toBeInTheDocument();
+      expect(screen.queryByText(en.git.diff.empty)).toBeNull();
+    });
+  }
+
   it('says a new folder is one, instead of a file without changes', async () => {
     renderViewer('docs/', '');
     await flushAsyncRender();

@@ -351,10 +351,29 @@ export const GitDiffQuerySchema = Type.Object({
   commit: Type.Optional(GitCommitHashSchema),
 });
 
+/**
+ * How an unmerged path conflicts, named for the two sides Git keeps: `us` is
+ * `HEAD`, `them` is what is being merged, rebased or applied onto it.
+ */
+export const GitConflictKindSchema = Type.Union([
+  Type.Literal('both-modified'),
+  Type.Literal('both-added'),
+  Type.Literal('deleted-by-us'),
+  Type.Literal('deleted-by-them'),
+  Type.Literal('added-by-us'),
+  Type.Literal('added-by-them'),
+  Type.Literal('both-deleted'),
+]);
+
 export const GitDiffResponseSchema = Type.Object({
   path: Type.String(),
   diff: Type.String(),
   binary: Type.Boolean(),
+  /**
+   * Present for an unmerged path. `diff` then compares the file on disk with the
+   * `us` side, or with the `them` side when `us` has no version of it.
+   */
+  conflict: Type.Optional(GitConflictKindSchema),
 });
 
 export const GitFetchBodySchema = Type.Object({
@@ -507,6 +526,7 @@ export type GitCommitQuery = Static<typeof GitCommitQuerySchema>;
 export type GitCommitFile = Static<typeof GitCommitFileSchema>;
 export type GitCommitDetailsResponse = Static<typeof GitCommitDetailsResponseSchema>;
 export type GitDiffQuery = Static<typeof GitDiffQuerySchema>;
+export type GitConflictKind = Static<typeof GitConflictKindSchema>;
 export type GitDiffResponse = Static<typeof GitDiffResponseSchema>;
 export type GitFetchBody = Static<typeof GitFetchBodySchema>;
 export type GitRemoteBody = Static<typeof GitRemoteBodySchema>;
