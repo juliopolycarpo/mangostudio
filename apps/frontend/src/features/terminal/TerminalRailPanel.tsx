@@ -1,13 +1,14 @@
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import { Link } from '@tanstack/react-router';
 import { Plus, TerminalSquare } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { Button, buttonClassName } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
+import { useUnsentDraft } from '@/lib/unsent-drafts';
 
 import { CloseTerminalDialog } from './CloseTerminalDialog';
 import { LazyTerminalView } from './LazyTerminalView';
@@ -24,6 +25,8 @@ import { onNewTerminalSessionRequest } from './terminal-panel-request';
 import { TerminalListError } from './TerminalListError';
 import { TerminalUnavailableNotice } from './TerminalUnavailableNotice';
 import { useTerminalAvailability } from './use-terminal-availability';
+
+const NO_TAB: { readonly id: string | null } = { id: null };
 
 export interface TerminalRailPanelProps {
   readonly chatId: string;
@@ -46,7 +49,9 @@ export function TerminalRailPanel({ chatId, environmentId }: TerminalRailPanelPr
   const { t } = useI18n();
   const { toast } = useToast();
   const refreshTerminals = useRefreshTerminals();
-  const [activeId, setActiveId] = useState<string | null>(null);
+  // Kept outside the panel, which unmounts whenever another one opens: a command typed
+  // into the wrong shell is worse than an extra click.
+  const [lastTab, keepLastTab] = useUnsentDraft(`terminal-tab:${chatId}`, NO_TAB);
   // The session "New terminal" just opened, until the user picks a tab: only
   // that one takes the keyboard.
   const [justOpenedId, setJustOpenedId] = useState<string | null>(null);
@@ -63,20 +68,14 @@ export function TerminalRailPanel({ chatId, environmentId }: TerminalRailPanelPr
     chatId,
     environmentId !== null
   );
-  // Memoized so the empty fallback keeps one identity: it is an effect
-  // dependency below, and a fresh `[]` on every render re-runs that effect for
-  // the whole time the query has no data.
-  const sessions = useMemo(() => sessionsQuery.data ?? [], [sessionsQuery.data]);
+  const sessions = sessionsQuery.data ?? [];
 
   const openMutation = useOpenTerminalMutation();
   const openTerminal = openMutation.mutate;
   const renameMutation = useRenameTerminalMutation();
   const closeMutation = useCloseTerminalMutation();
 
-  useEffect(() => {
-    if (activeId !== null && sessions.some((session) => session.id === activeId)) return;
-    setActiveId(sessions[0]?.id ?? null);
-  }, [activeId, sessions]);
+  const activeId = (sessions.find(({ id }) => id === lastTab.id) ?? sessions[0])?.id ?? null;
 
   // The mutation object changes each render; its mutate function is stable.
   const openSession = useCallback(() => {
@@ -85,13 +84,13 @@ export function TerminalRailPanel({ chatId, environmentId }: TerminalRailPanelPr
       { environmentId, chatId },
       {
         onSuccess: (session) => {
-          setActiveId(session.id);
+          keepLastTab({ id: session.id });
           setJustOpenedId(session.id);
         },
         onError: (error) => toast(openFailureMessage(t, error), 'error'),
       }
     );
-  }, [environmentId, chatId, unavailable, t, toast, openTerminal]);
+  }, [environmentId, chatId, unavailable, t, toast, openTerminal, keepLastTab]);
 
   // The command palette's "New terminal session" row: fires whether or not
   // this panel happened to be mounted yet. Subscribing is deferred until the
@@ -106,7 +105,7 @@ export function TerminalRailPanel({ chatId, environmentId }: TerminalRailPanelPr
 
   function selectSession(id: string): void {
     setJustOpenedId(null);
-    setActiveId(id);
+    keepLastTab({ id });
   }
 
   function confirmClose(): void {

@@ -255,6 +255,36 @@ describe('TerminalRailPanel', () => {
     await expectShown('term-2', false);
   });
 
+  it('comes back to the tab that was open, and to the first once that one is closed', async () => {
+    const user = userEvent.setup();
+    const first = session();
+    const second = session({ id: 'term-2', title: 'Terminal 2' });
+    const listOf = (sessions: TerminalSession[]) =>
+      fetchScenario.respondWithJson(
+        'GET',
+        `/api/terminals?environmentId=${ENVIRONMENT_ID}&chatId=${CHAT_ID}`,
+        { body: { sessions } }
+      );
+    const shown = async () => (await screen.findByTestId('terminal-view-stub')).textContent;
+    const openPanel = () =>
+      render(<TerminalRailPanel chatId={CHAT_ID} environmentId={ENVIRONMENT_ID} />);
+    mockAvailable();
+    listOf([first, second]);
+
+    const { unmount } = openPanel();
+    const tab = await screen.findByTestId('terminal-tab-term-2');
+    await user.click(within(tab).getByRole('tab'));
+    unmount();
+
+    const again = openPanel();
+    expect(await shown()).toBe('term-2');
+    again.unmount();
+
+    listOf([first]);
+    openPanel();
+    expect(await shown()).toBe('term-1');
+  });
+
   it('shows the refusal reason of a rejected open and returns the button to idle', async () => {
     const user = userEvent.setup();
     mockAvailable();
