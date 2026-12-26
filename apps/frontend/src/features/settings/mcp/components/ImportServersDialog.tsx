@@ -19,6 +19,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { FIELD_CLASS, Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Textarea } from '@/components/ui/Textarea';
+import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
@@ -446,6 +447,21 @@ function PreviewStep({
               </SettingsField>
             )}
 
+            {state.decision === 'replace' &&
+              entry.conflicts
+                .filter((candidate) => candidate.serverId === state.targetServerId)
+                .map((candidate) => (
+                  <ReplacementPlacementNote
+                    key={candidate.serverId}
+                    environmentId={candidate.environmentId}
+                    switchedOn={entry.enabled ?? candidate.enabled}
+                  />
+                ))}
+
+            {(state.decision === 'add' || state.decision === 'copy') && entry.enabled === false && (
+              <StatusNote tone="info">{s.portability.addedOff}</StatusNote>
+            )}
+
             {state.decision === 'copy' && entry.copyName && entry.copySlug && (
               <StatusNote tone="info">
                 {formatMessage(s.portability.copyIdentity, {
@@ -505,6 +521,26 @@ function PreviewStep({
         );
       })}
     </div>
+  );
+}
+
+/** Where the replacement of a server will run, and whether it will be on. */
+function ReplacementPlacementNote({
+  environmentId,
+  switchedOn,
+}: {
+  environmentId: string;
+  switchedOn: boolean;
+}) {
+  const { t } = useI18n(settingsMessages);
+  const s = t.settings.mcp.portability;
+  const environments = useEnvironmentEntitiesQuery();
+  const environment =
+    environments.data?.find(({ id }) => id === environmentId)?.name ?? environmentId;
+  return (
+    <StatusNote tone="info">
+      {formatMessage(switchedOn ? s.replacementStaysOn : s.replacementStaysOff, { environment })}
+    </StatusNote>
   );
 }
 

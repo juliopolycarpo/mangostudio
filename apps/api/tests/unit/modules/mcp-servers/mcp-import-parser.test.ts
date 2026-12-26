@@ -173,17 +173,27 @@ describe('parseMcpImportSource', () => {
     expect(preview.action).toBe('create');
   });
 
-  it('flags sse and websocket transports as unsupported, never guessing a fallback', () => {
-    const sse = parseOne({ type: 'sse', url: 'https://mcp.example.com/sse' });
+  it('imports an sse entry as http, which falls back to sse when it connects', () => {
+    const { preview, body } = parseOne({ type: 'sse', url: 'https://mcp.example.com/sse' });
+
+    expect(preview).toMatchObject({ action: 'create', transport: 'http' });
+    expect(body).toMatchObject({ transport: 'http', url: 'https://mcp.example.com/sse' });
+  });
+
+  it('flags a websocket transport as unsupported, never guessing a fallback', () => {
     const ws = parseOne({ type: 'websocket', url: 'wss://mcp.example.com/' });
 
-    expect(sse.preview).toMatchObject({
-      action: 'unsupported',
-      reason: 'unsupported-transport',
-      detail: 'sse',
-    });
-    expect(sse.body).toBeUndefined();
     expect(ws.preview).toMatchObject({ action: 'unsupported', reason: 'unsupported-transport' });
+    expect(ws.body).toBeUndefined();
+  });
+
+  it.each([
+    [{ command: 'bun', disabled: true }, false],
+    [{ url: 'https://mcp.example.com/', disabled: true }, false],
+    [{ command: 'bun', disabled: false }, true],
+    [{ command: 'bun' }, undefined],
+  ])('reads the on or off state of %j', (entry, enabled) => {
+    expect(parseOne(entry).body?.enabled).toBe(enabled);
   });
 
   it('flags placeholder expansions in any string field', () => {

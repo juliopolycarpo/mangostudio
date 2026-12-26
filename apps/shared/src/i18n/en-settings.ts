@@ -946,6 +946,9 @@ export const messages: FeatureMessages<'settings'> = {
           'command-args': 'command and arguments',
         },
         copyIdentity: 'Copy will be saved as {name} ({slug}).',
+        replacementStaysOn: 'The replacement stays on {environment} and will be switched on.',
+        replacementStaysOff: 'The replacement stays on {environment} and will be switched off.',
+        addedOff: 'This server will be added switched off.',
         literalSecretWarning:
           '{name} contains a credential-shaped literal. It will be converted to write-only secret storage.',
         referenceSecretWarning: 'Enter a destination value for unresolved secret {name}.',

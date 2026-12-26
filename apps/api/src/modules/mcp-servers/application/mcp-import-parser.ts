@@ -161,9 +161,14 @@ function mapServerEntry(
     return invalid(base, 'unsupported-transport', transport.detail);
   }
 
+  // `disabled` is how other clients switch an entry off; a MangoStudio export says `enabled`.
+  const stated =
+    metadata.enabled === undefined && typeof value.disabled === 'boolean'
+      ? { ...metadata, enabled: !value.disabled }
+      : metadata;
   return transport.kind === 'stdio'
-    ? mapStdioEntry(base, value, metadata, isMangoExport)
-    : mapHttpEntry(base, value, metadata);
+    ? mapStdioEntry(base, value, stated, isMangoExport)
+    : mapHttpEntry(base, value, stated);
 }
 
 type TransportClass =
@@ -173,7 +178,8 @@ function classifyTransport(value: Record<string, unknown>): TransportClass {
   const type = value.type;
   if (type !== undefined) {
     if (type === 'stdio') return { kind: 'stdio' };
-    if (type === 'http' || type === 'streamable-http') return { kind: 'http' };
+    // `sse` too: an HTTP server that refuses the streamable handshake is tried as SSE.
+    if (type === 'http' || type === 'streamable-http' || type === 'sse') return { kind: 'http' };
     return { kind: 'unsupported', detail: typeof type === 'string' ? type : undefined };
   }
   if (typeof value.command === 'string') return { kind: 'stdio' };

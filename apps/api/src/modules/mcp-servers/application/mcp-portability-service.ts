@@ -66,6 +66,8 @@ interface NormalizedServer {
   env: Record<string, string>;
   url: string | null;
   enabled: boolean;
+  /** `enabled` as an imported source states it; absent when it says nothing. */
+  statedEnabled?: boolean;
   timeoutMs: number | null;
   secretEnvNames: string[];
   headerNames: string[];
@@ -74,6 +76,7 @@ interface NormalizedServer {
 
 interface ExistingServer extends NormalizedServer {
   id: string;
+  environmentId: string;
 }
 
 interface PortabilityPlanEntry {
@@ -194,7 +197,8 @@ export async function applyMcpPortabilityImport(
         }
       }
       for (const operation of operations) {
-        await insertMcpServerRow(trx, toInsertRow(userId, operation));
+        const replaced = replacedRows.find(({ id }) => id === operation.replaceId);
+        await insertMcpServerRow(trx, toInsertRow(userId, operation, replaced));
       }
     });
   } catch (error) {
@@ -270,6 +274,7 @@ async function buildPortabilityPlan(
         transport: normalized.transport,
         ...(normalized.command !== null && { command: normalized.command }),
         ...(normalized.url !== null && { url: normalized.url }),
+        ...(normalized.statedEnabled !== undefined && { enabled: normalized.statedEnabled }),
         fingerprint: normalized.fingerprint,
         status: 'ready' as const,
         conflicts,
@@ -338,6 +343,7 @@ function normalizeParsedServer(entry: ParsedImportEntry): NormalizedServer | und
     env: stdio ? sortRecord(body.env ?? {}) : {},
     url: stdio ? null : canonicalizeUrl(body.url),
     enabled: body.enabled ?? true,
+    ...(body.enabled !== undefined && { statedEnabled: body.enabled }),
     timeoutMs: body.timeoutMs ?? null,
     secretEnvNames,
     headerNames,
@@ -352,6 +358,7 @@ async function normalizeExistingServer(row: McpServerSelect): Promise<ExistingSe
   const storedHeaderNames = stdio ? [] : await mcpHeaderSecrets.listNames(row);
   return {
     id: row.id,
+    environmentId: row.environmentId,
     ...withFingerprint({
       key: row.slug,
       name: row.name.trim(),
@@ -425,6 +432,8 @@ function findConflicts(
       slug: current.slug,
       keys: CONFLICT_KEY_ORDER.filter((key) => keys.includes(key)),
       exact: keys.includes('fingerprint'),
+      environmentId: current.environmentId,
+      enabled: current.enabled,
       ...(replaceBlockedBySlug !== undefined && { replaceBlockedBySlug }),
     });
   }
@@ -570,7 +579,8 @@ async function stageSecrets(operation: SelectedOperation): Promise<void> {
 
 function toInsertRow(
   userId: string,
-  { newId: id, server, secretSlot }: SelectedOperation
+  { newId: id, server, secretSlot }: SelectedOperation,
+  replaced: McpServerSelect | undefined
 ): McpServerInsert {
   const now = Date.now();
   return {
@@ -579,15 +589,15 @@ function toInsertRow(
     name: server.name,
     slug: server.slug,
     transport: server.transport,
-    // A portable document describes a server, not a machine: an import lands
+    // A portable document describes a server, not a machine: a new entry lands
     // on Local and the user moves it from the settings card if it belongs
-    // elsewhere.
-    environmentId: LOCAL_ENVIRONMENT_ID,
+    // elsewhere. A replacement stays where the user put the server.
+    environmentId: replaced?.environmentId ?? LOCAL_ENVIRONMENT_ID,
     command: server.command,
     argsJson: JSON.stringify(server.args),
     envJson: JSON.stringify(server.env),
     url: server.url,
-    enabled: server.enabled ? 1 : 0,
+    enabled: (server.statedEnabled ?? (replaced ? replaced.enabled !== 0 : true)) ? 1 : 0,
     timeoutMs: server.timeoutMs,
     secretSlot,
     createdAt: now,

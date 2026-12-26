@@ -457,6 +457,63 @@ describe('mcp portability routes', () => {
     expect(exactPlan.entries.every((entry) => entry.allowedDecisions.length === 1)).toBe(true);
   });
 
+  it.each([
+    ['says nothing about it', {}, false],
+    ['says it is on', { disabled: false }, true],
+  ])(
+    'keeps a replaced server on its environment, and off unless the file %s',
+    async (_said, extra, enabled) => {
+      const app = authedApp();
+      const environmentId = `mcp-portability-env-${userSeq}-${String(enabled)}`;
+      const now = Date.now();
+      await getDb()
+        .insertInto('environments')
+        .values({
+          id: environmentId,
+          userId: owner.id,
+          name: 'Remote box',
+          transportKind: 'wsl',
+          configJson: `{"distro":"${environmentId}"}`,
+          enabled: 1,
+          allowInstalls: 0,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .execute();
+      const original = await addServer(app, {
+        name: 'Tools',
+        slug: 'tools',
+        transport: 'stdio',
+        command: 'old-server',
+        environmentId,
+        enabled: false,
+      });
+      const source = JSON.stringify({
+        mcpServers: { tools: { command: 'new-server', ...extra } },
+      });
+
+      const plan = await preview(app, source);
+      expect(plan.entries[0]?.conflicts).toMatchObject([{ environmentId, enabled: false }]);
+      expect(plan.entries[0]?.enabled).toBe('disabled' in extra ? true : undefined);
+      const applied = await app.handle(
+        jsonRequest('/mcp/servers/portability/import/apply', 'POST', {
+          json: source,
+          previewToken: plan.previewToken,
+          decisions: [{ key: 'tools', decision: 'replace', targetServerId: original.id }],
+        })
+      );
+      expect(applied.status).toBe(200);
+
+      const list = await app.handle(jsonRequest('/mcp/servers', 'GET'));
+      const [server] = ((await list.json()) as McpServerListResponse).servers;
+      expect([server?.command, server?.environmentId, server?.enabled]).toEqual([
+        'new-server',
+        environmentId,
+        enabled,
+      ]);
+    }
+  );
+
   it('rejects stale previews after source or managed state changes', async () => {
     const app = authedApp();
     const source = JSON.stringify({ mcpServers: { fresh: { command: 'bun' } } });

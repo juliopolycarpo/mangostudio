@@ -81,7 +81,12 @@ Import accepts a browser file, pasted JSON, or an absolute (or `~`-prefixed) `.j
 the API host (capped at 1 MiB). Preview normalizes configurations and compares exact
 fingerprints, slug/name, canonical URL, and stdio command+arguments. Exact matches default to
 **skip**; non-identical collisions require an explicit **skip**, **replace**, or **copy**
-decision, with a deterministic copy name/slug shown before apply. Unsupported transports,
+decision, with a deterministic copy name/slug shown before apply. A new entry or a copy lands
+on Local. A replacement stays on the environment of the server it replaces and stays switched on
+or off as that server was, unless the source says otherwise; the preview shows both. A source
+says so with `disabled` (other clients) or with `enabled` in `x-mangostudio`. `"type": "sse"` is
+imported as `http`, which falls back to SSE when the server refuses the streamable handshake.
+Unsupported transports,
 `${VAR}`-style placeholders, malformed entries, and duplicate source slugs are reported,
 never guessed. An editor expands a placeholder before it starts the server; MangoStudio passes
 the text on unchanged. So a placeholder in the command, arguments or `env` of a v1 document is
@@ -209,7 +214,7 @@ environment, so that pair stays unique: the first use connects, concurrent calle
 in-flight connect, and idle sessions are kept alive until the server row changes or the app
 shuts down (`apps/api/src/services/mcp/connection-manager.ts`). There is no background
 retry loop: the settings page reads a server's tools once after it was added, edited, enabled or
-imported, and nothing repeats a failed connect. The page keeps at most three such reads open,
+imported, and nothing repeats a failed connect. The page keeps at most four such reads open,
 counting the prompts and resources the chat's MCP menu asks for, because a browser opens six
 connections per host and a slow server holds its read until it times out. Every change of a status is published on the
 `settings` topic (scope `mcp`), so an open page follows it. A dropped or crashed session (status falls to `disconnected`) simply reconnects on
