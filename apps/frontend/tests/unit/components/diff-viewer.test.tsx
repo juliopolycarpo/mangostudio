@@ -108,6 +108,21 @@ describe('DiffViewer', () => {
     });
   }
 
+  const pureRenames = [
+    ['rename', gitMessages.git.renameDiff.renamedUnchanged],
+    ['copy', gitMessages.git.renameDiff.copiedUnchanged],
+  ] as const;
+  for (const [kind, sentence] of pureRenames) {
+    it(`says a pure ${kind} changed nothing in the file`, async () => {
+      renderViewer(
+        PATH,
+        `diff --git a/old b/new\nsimilarity index 100%\n${kind} from old\n${kind} to new\n`
+      );
+      await flushAsyncRender();
+      expect(screen.getByText(sentence)).toBeInTheDocument();
+    });
+  }
+
   it('says a new folder is one, instead of a file without changes', async () => {
     renderViewer('docs/', '');
     await flushAsyncRender();

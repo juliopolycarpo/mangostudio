@@ -42,7 +42,7 @@ export function DiffViewerFrame({
           <ArrowLeft size={ICON_SM} />
         </IconButton>
         <div className="min-w-0 flex-1">
-          <FilePathLabel path={selection.path} />
+          <FilePathLabel path={selection.path} oldPath={selection.oldPath} />
           <p
             className={cn('text-micro text-fg-subtle', selection.commit && 'font-mono')}
             title={selection.commit}

@@ -104,6 +104,13 @@ export function DiffViewer({
         ? t.git.conflictDiff.sameAsTheirs
         : t.git.conflictDiff.sameAsOurs;
     }
+    // A pure rename or copy has a header and no hunk.
+    const unchanged = /^similarity index 100%\n(rename|copy) from /m.exec(query.data?.diff ?? '');
+    if (unchanged) {
+      return unchanged[1] === 'copy'
+        ? t.git.renameDiff.copiedUnchanged
+        : t.git.renameDiff.renamedUnchanged;
+    }
     // Git names an untracked folder, with a trailing slash, and not the files in it.
     return selection.path.endsWith('/') ? t.git.newFolder : t.git.diff.empty;
   };

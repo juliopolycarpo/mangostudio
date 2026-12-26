@@ -7,6 +7,10 @@ import type { FeatureMessages } from './types';
  */
 export const messages: FeatureMessages<'git'> = {
   git: {
+    renameDiff: {
+      renamedUnchanged: 'Renamed without changes to its content.',
+      copiedUnchanged: 'Copied without changes to its content.',
+    },
     conflictDiff: {
       'both-modified': 'Conflict: both sides changed this file.',
       'both-added': 'Conflict: both sides added this file.',

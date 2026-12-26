@@ -28,6 +28,7 @@ import {
   resolveContainedPath,
   validateRepoPaths,
 } from '../domain/path-validation';
+import { selectRenameSection } from '../domain/rename-diff';
 import { GitCliError, type GitRuntimeSelection, runGit } from '../infrastructure/git-cli';
 import { getRepoStatus } from './git-status-service';
 import { GitWriteError, mapWriteFailure, requireRepoRoot } from './git-write-service';
@@ -219,7 +220,7 @@ export async function getCommitDetails(
 
 export async function getFileDiff(
   workdir: string,
-  input: { path: string; staged?: boolean; commit?: string },
+  input: { path: string; oldPath?: string; staged?: boolean; commit?: string },
   signal: AbortSignal | undefined,
   selection: GitRuntimeSelection
 ): Promise<GitDiffResponse> {
@@ -227,6 +228,11 @@ export async function getFileDiff(
     const root = await requireRepoRoot(workdir, signal, selection);
     const [pathspec] = validateRepoPaths(root, [input.path]);
     if (!pathspec) throw new GitPathValidationError(input.path);
+    // Git pairs a rename only when the diff is limited to both of its paths.
+    const renameArgs = input.oldPath ? ['--find-renames', '--find-copies'] : [];
+    const pathspecs = input.oldPath
+      ? [...validateRepoPaths(root, [input.oldPath]), pathspec]
+      : [pathspec];
 
     let diff: string;
     if (input.commit) {
@@ -239,10 +245,10 @@ export async function getFileDiff(
             '--format=',
             '--no-ext-diff',
             '--no-color',
-            '--find-renames',
+            ...renameArgs,
             input.commit,
             '--',
-            pathspec,
+            ...pathspecs,
           ],
           { cwd: root, signal, ...selection }
         )
@@ -255,8 +261,9 @@ export async function getFileDiff(
             ...(input.staged ? ['--cached'] : []),
             '--no-ext-diff',
             '--no-color',
+            ...renameArgs,
             '--',
-            pathspec,
+            ...pathspecs,
           ],
           { cwd: root, signal, ...selection }
         )
@@ -285,6 +292,7 @@ export async function getFileDiff(
         }
       }
     }
+    if (input.oldPath) diff = selectRenameSection(diff);
     return { path: input.path, diff, binary: BINARY_DIFF_PATTERN.test(diff) };
   } catch (error) {
     if (error instanceof GitPathValidationError) {

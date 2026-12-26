@@ -347,6 +347,11 @@ export const GitCommitDetailsResponseSchema = Type.Object({
 export const GitDiffQuerySchema = Type.Object({
   chatId: Type.String({ minLength: 1 }),
   path: Type.String({ minLength: 1 }),
+  /**
+   * Where a renamed or copied file came from, as status and commit details list
+   * it. Without it the diff shows the whole file as added.
+   */
+  oldPath: Type.Optional(Type.String({ minLength: 1 })),
   staged: Type.Optional(Type.Boolean()),
   commit: Type.Optional(GitCommitHashSchema),
 });

@@ -1957,6 +1957,10 @@ export const messages = {
   git: {
     title: 'Repositório',
     refresh: 'Atualizar estado do repositório',
+    renameDiff: {
+      renamedUnchanged: 'Renomeado sem mudanças no conteúdo.',
+      copiedUnchanged: 'Copiado sem mudanças no conteúdo.',
+    },
     conflictDiff: {
       'both-modified': 'Conflito: os dois lados alteraram este arquivo.',
       'both-added': 'Conflito: os dois lados adicionaram este arquivo.',

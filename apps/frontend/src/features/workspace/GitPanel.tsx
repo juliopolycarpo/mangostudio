@@ -337,6 +337,14 @@ function RepositoryStatus({
   // Shared so the recovery banner appears whether the push came from the branch
   // row or from a commit chain.
   const [remoteFailure, setRemoteFailure] = useState<unknown>(null);
+  const openDiff = ({ path, oldPath }: GitFileChange, staged?: boolean) =>
+    setDiffSelection({
+      path,
+      // Spread, so an ordinary file sends no `oldPath` at all.
+      ...(oldPath ? { oldPath } : {}),
+      ...(staged === true ? { staged } : {}),
+      title: formatMessage(labels.diff.view, { path }),
+    });
   const branchName = status.branch.name
     ? status.branch.name
     : formatMessage(labels.detachedAt, {
@@ -537,9 +545,7 @@ function RepositoryStatus({
                 action="stage"
                 pending={anyPending}
                 onAction={(paths) => void mutatePaths('stage', paths)}
-                onDiff={(path) =>
-                  setDiffSelection({ path, title: formatMessage(labels.diff.view, { path }) })
-                }
+                onDiff={openDiff}
               />
               <ChangeGroup
                 title={labels.groups.changes}
@@ -548,9 +554,7 @@ function RepositoryStatus({
                 pending={anyPending}
                 onAction={(paths) => void mutatePaths('stage', paths)}
                 onDiscard={setDiscardRequest}
-                onDiff={(path) =>
-                  setDiffSelection({ path, title: formatMessage(labels.diff.view, { path }) })
-                }
+                onDiff={openDiff}
               />
               <ChangeGroup
                 title={labels.groups.staged}
@@ -558,13 +562,7 @@ function RepositoryStatus({
                 action="unstage"
                 pending={anyPending}
                 onAction={(paths) => void mutatePaths('unstage', paths)}
-                onDiff={(path) =>
-                  setDiffSelection({
-                    path,
-                    staged: true,
-                    title: formatMessage(labels.diff.view, { path }),
-                  })
-                }
+                onDiff={(change) => openDiff(change, true)}
               />
             </div>
           )}
@@ -685,7 +683,7 @@ function ChangeGroup({
   readonly pending: boolean;
   readonly onAction: (paths: string[]) => void;
   readonly onDiscard?: (selections: GitDiscardSelection[]) => void;
-  readonly onDiff: (path: string) => void;
+  readonly onDiff: (change: GitFileChange) => void;
 }) {
   const { t } = useI18n(gitMessages);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -788,7 +786,7 @@ function ChangeGroup({
                 ? () => onDiscard([{ paths: changePaths([change]), mode: discardModeFor(change) }])
                 : undefined
             }
-            onDiff={() => onDiff(change.path)}
+            onDiff={() => onDiff(change)}
           />
         ))}
       </RowList>

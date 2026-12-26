@@ -54,6 +54,8 @@ export const gitPanelHooks = {
   historyLoading: false,
   commitDetails: undefined as GitCommitDetailsResponse | undefined,
   diff: undefined as GitDiffResponse | undefined,
+  /** What the diff viewer last asked for. */
+  diffInput: undefined as unknown,
   githubData: { state: 'no-remote' } as GithubContext,
   githubError: null as Error | null,
   githubLoading: false,
@@ -140,7 +142,10 @@ void mock.module('../../../src/features/workspace/hooks/use-git-state', () => ({
     fetchNextPage: jest.fn(),
   }),
   useGitCommit: () => ({ data: hooks.commitDetails, isLoading: false, error: null }),
-  useGitDiff: () => ({ data: hooks.diff, isLoading: false, error: null }),
+  useGitDiff: (_chatId: string, input: unknown) => {
+    hooks.diffInput = input;
+    return { data: hooks.diff, isLoading: false, error: null };
+  },
   useGitWorktrees: () => ({
     data: hooks.worktrees,
     error: hooks.worktreesError,
@@ -187,6 +192,7 @@ export function resetGitPanelHooks(): void {
   hooks.historyLoading = false;
   hooks.commitDetails = undefined;
   hooks.diff = undefined;
+  hooks.diffInput = undefined;
   hooks.githubData = { state: 'no-remote' };
   hooks.githubError = null;
   hooks.githubLoading = false;

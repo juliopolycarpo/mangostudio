@@ -102,7 +102,14 @@ const gitWorktreeKeys = {
 const gitDiffKeys = {
   all: ['git-diff'] as const,
   detail: (chatId: string, input: GitDiffInput) =>
-    [...gitDiffKeys.all, chatId, input.path, input.staged ?? false, input.commit ?? null] as const,
+    [
+      ...gitDiffKeys.all,
+      chatId,
+      input.path,
+      input.oldPath ?? null,
+      input.staged ?? false,
+      input.commit ?? null,
+    ] as const,
 };
 
 type GitPathSelection = { paths: string[] } | { all: true };
@@ -137,6 +144,8 @@ export type AddWorktreeInput = Omit<AddWorktreeBody, 'chatId'>;
 export type RemoveWorktreeInput = Omit<RemoveWorktreeBody, 'chatId'>;
 export interface GitDiffInput {
   path: string;
+  /** Where a renamed or copied file came from. */
+  oldPath?: string;
   staged?: boolean;
   commit?: string;
 }

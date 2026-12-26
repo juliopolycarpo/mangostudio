@@ -234,3 +234,63 @@ describe('Git history and commit routes: merge commits', () => {
     GIT_DIFF_TIMEOUT_MS
   );
 });
+
+describe('Git diff route: renamed files', () => {
+  const lines = `${Array.from({ length: 40 }, (_, index) => `line ${index + 1}`).join('\n')}\n`;
+
+  it.skipIf(!hasGit)(
+    'shows only what changed, staged and in a commit',
+    async () => {
+      const other = lines.replaceAll('line', 'row');
+      const workdir = await createRepo({ 'old name.txt': lines, 'source.txt': other });
+      await runFixtureGit(workdir, ['config', 'diff.renames', 'false']);
+      await runFixtureGit(workdir, ['mv', 'old name.txt', 'new name.txt']);
+      const reader = await gitReader(workdir);
+      const paths = { path: 'new name.txt', oldPath: 'old name.txt' };
+
+      const staged = await reader.diff({ ...paths, staged: 'true' });
+      expect(changedLines(staged.diff)).toEqual([]);
+      expect(staged.diff).toContain('similarity index 100%\nrename from old name.txt\n');
+
+      await writeFile(join(workdir, 'new name.txt'), `${lines}added\n`);
+      await writeFile(join(workdir, 'source.txt'), `${other}source edit\n`);
+      await writeFile(join(workdir, 'copy.txt'), other);
+      await commitAll(workdir, 'rename, copy and edit');
+      const { commits } = await reader.history();
+      const hash = commits[0]?.hash ?? '';
+
+      expect(changedLines((await reader.diff({ ...paths, commit: hash })).diff)).toEqual([
+        '+added',
+      ]);
+      const { files } = await reader.commit(hash);
+      const copied = files.find((file) => file.path === 'copy.txt');
+      expect(copied).toMatchObject({ status: 'copied', oldPath: 'source.txt' });
+      // The source's own edit belongs to its row, not to the copy's diff.
+      const copy = await reader.diff({ path: 'copy.txt', oldPath: 'source.txt', commit: hash });
+      expect(changedLines(copy.diff)).toEqual([]);
+      expect(copy.diff).toContain('copy from source.txt\n');
+    },
+    GIT_DIFF_TIMEOUT_MS
+  );
+
+  it.skipIf(!hasGit)(
+    'refuses an old path outside the repository',
+    async () => {
+      const workdir = await createRepo({ 'kept.txt': 'kept\n' });
+      const user = await insertTestUser();
+      const chat = await insertTestChat(user.id, { workdir });
+      const authenticated = createAuthenticatedApiTestApp(user, gitRoutes);
+      restoreAuth = authenticated.restore;
+
+      for (const oldPath of ['../outside.txt', '/etc/hostname']) {
+        const url = new URL('http://localhost/git/diff');
+        url.searchParams.set('chatId', chat.id);
+        url.searchParams.set('path', 'kept.txt');
+        url.searchParams.set('oldPath', oldPath);
+        const response = await authenticated.app.handle(new Request(url.toString()));
+        expect(response.status, `(oldPath ${oldPath}): expected 422`).toBe(422);
+      }
+    },
+    GIT_DIFF_TIMEOUT_MS
+  );
+});

@@ -219,6 +219,7 @@ function CommitBody({
               onClick={() =>
                 onOpenDiff({
                   path: file.path,
+                  ...(file.oldPath ? { oldPath: file.oldPath } : {}),
                   commit: hash,
                   title: formatMessage(t.git.diff.view, { path: file.path }),
                 })
