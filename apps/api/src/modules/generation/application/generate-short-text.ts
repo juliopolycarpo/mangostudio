@@ -3,7 +3,7 @@ import {
   SHORT_TEXT_GENERATION_TIMEOUT_MS,
 } from '../../../services/providers/core/generation-deadline';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
-import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
+import { getProvider } from '../../../services/providers/core/provider-registry';
 import type { TextGenerationRequest } from '../../../services/providers/types';
 import { runTrackedReply } from './reply-shutdown';
 import { resolveModel } from './resolve-model';
@@ -41,7 +41,7 @@ export async function generateShortText({
   const { userId } = request;
   const resolvedModel = await resolveModel({ requestedModel, userId, type: 'text' });
   const { modelId, capabilities } = resolvedModel;
-  const provider = await getProviderForResolvedModel(resolvedModel, userId);
+  const provider = getProvider(resolvedModel.providerType);
   await warmProviderForRequest(provider.providerType, { userId, modelName: modelId });
   const { text } = await runTrackedReply(userId, request.signal, (signal) =>
     provider

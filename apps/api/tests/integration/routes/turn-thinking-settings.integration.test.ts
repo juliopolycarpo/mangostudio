@@ -17,7 +17,6 @@ import {
 } from '../../../src/modules/agents/application/agent-settings-service';
 import { respondStreamRoutes } from '../../../src/modules/generation/http/respond-stream-routes';
 import { upsertProviderSettings } from '../../../src/modules/provider-settings/infrastructure/provider-settings-repository';
-import { invalidateProviderRoutingCache } from '../../../src/services/providers/core/provider-registry';
 import type { GenerationConfig } from '../../../src/services/providers/types';
 import {
   insertTestChat,
@@ -63,7 +62,6 @@ beforeEach(async () => {
   user = await insertTestUser();
   chatId = (await insertTestChat(user.id)).id;
   await insertTestConnector(user.id, { provider: 'gemini', enabledModels: [MODEL_ID] });
-  invalidateProviderRoutingCache(user.id);
   await upsertProviderSettings(getDb(), user.id, 'gemini', PROVIDER_SETTINGS);
   // Written as an older release stored it, so the row holds the retired fields.
   await getDb()

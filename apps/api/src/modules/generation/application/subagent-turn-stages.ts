@@ -8,8 +8,8 @@ import { createDiagnosticLogger } from '../../../lib/logger';
 import { safeJsonParse } from '../../../lib/safe-parse';
 import { executeMcpTool } from '../../../services/mcp/tool-bridge';
 import { ProviderCredentialRejectedError } from '../../../services/providers/core/provider-credential-rejected';
+import { getProvider } from '../../../services/providers/core/provider-registry';
 import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';
-import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { streamAgentTurn } from '../../../services/providers/core/tool-wire-names';
 import type {
   AgentTurnRequest,
@@ -117,7 +117,7 @@ export async function prepareSubagentTurn(
   }
 ): Promise<SubagentTurnSession> {
   const resolvedModel = await resolveSubagentModel(input);
-  const provider = await getProviderForResolvedModel(resolvedModel, input.userId);
+  const provider = getProvider(resolvedModel.providerType);
   const [runtimeClient, environmentName] = await Promise.all([
     getRuntimeClient(input.userId, input.environmentId, input.signal),
     resolveEnvironmentDisplayName(input.userId, input.environmentId),

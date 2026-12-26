@@ -21,11 +21,7 @@ const PERSIST_DEBOUNCE_MS = 5_000;
 /** Upper bound on back-to-back writes one explicit flush makes while mutations keep arriving. */
 const MAX_FLUSH_PASSES = 5;
 const SNAPSHOT_ROW_ID = 'observability-state';
-const CACHE_ORDER: ReadonlyArray<ProviderCacheName> = [
-  'sdk-client',
-  'prepared-runtime',
-  'provider-route',
-];
+const CACHE_ORDER: ReadonlyArray<ProviderCacheName> = ['sdk-client', 'prepared-runtime'];
 const PROBE_OPERATION_ORDER: ReadonlyArray<ProviderProbeOperation> = ['healthcheck', 'model-list'];
 
 interface MutableCacheMetrics {

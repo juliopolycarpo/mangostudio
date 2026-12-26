@@ -12,7 +12,6 @@ import { turnRecoveryRoutes } from '../../../src/modules/generation/http/turn-re
 import { mcpServerRoutes } from '../../../src/modules/mcp-servers/http/mcp-server-routes';
 import { closeAllMcpClients } from '../../../src/services/mcp/connection-manager';
 import { resetElicitationRegistryForTest } from '../../../src/services/mcp/elicitation-registry';
-import { invalidateProviderRoutingCache } from '../../../src/services/providers/core/provider-registry';
 import {
   insertTestChat,
   insertTestConnector,
@@ -80,7 +79,6 @@ beforeEach(async () => {
       updatedAt: now,
     })
     .execute();
-  invalidateProviderRoutingCache(user.id);
   const authenticated = createAuthenticatedApiTestApp(
     user,
     respondStreamRoutes,

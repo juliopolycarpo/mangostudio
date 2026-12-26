@@ -7,7 +7,6 @@ import { getDb } from '../../../src/db/database';
 import { createTurnCheckpointPart } from '../../../src/modules/generation/application/turn-checkpoint';
 import { respondStreamRoutes } from '../../../src/modules/generation/http/respond-stream-routes';
 import { insertMessage } from '../../../src/modules/messages/infrastructure/message-repository';
-import { invalidateProviderRoutingCache } from '../../../src/services/providers/core/provider-registry';
 import {
   insertTestChat,
   insertTestConnector,
@@ -42,7 +41,6 @@ beforeEach(async () => {
     name: 'Recovery Prompt Fit Test Connector',
     enabledModels: [MODEL_ID],
   });
-  invalidateProviderRoutingCache(user.id);
   const authenticated = createAuthenticatedApiTestApp(user, respondStreamRoutes);
   app = authenticated.app;
   restoreAuth = authenticated.restore;

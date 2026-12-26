@@ -12,7 +12,7 @@ import { type Elysia, t } from 'elysia';
 import { getDb } from '../../../db/database';
 import { type ApiErrorStatus, apiErrorStatus } from '../../../lib/api-error-status';
 import { requireAuth } from '../../../plugins/auth-middleware';
-import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
+import { getProvider } from '../../../services/providers/core/provider-registry';
 import { AgentSettingsError } from '../../agents/domain/agent-profile';
 import {
   assertChatAttachmentIdsAvailable,
@@ -197,7 +197,7 @@ async function respondStream(
 
   // Provider lookup must be pre-flight to return HTTP 400 before SSE headers flush.
   try {
-    await getProviderForResolvedModel(resolvedModel, userId);
+    getProvider(resolvedModel.providerType);
   } catch {
     return apiErrorStatus(400, {
       error: 'No provider available for the requested model.',
