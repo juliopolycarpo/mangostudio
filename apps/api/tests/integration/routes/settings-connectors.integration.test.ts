@@ -432,7 +432,7 @@ describe('Gemini connectors API', () => {
     expect(await listSecretMetadata('gemini', user.id)).toEqual([]);
   });
 
-  it('PUT /settings/connectors/:id/models updates models', async () => {
+  it('PATCH /settings/connectors/:id/models updates models', async () => {
     const user = await insertTestUser();
     const connector = await insertTestConnector(user.id, {
       provider: 'gemini',
@@ -442,7 +442,10 @@ describe('Gemini connectors API', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      connectorRequest(`/${connector.id}/models`, 'PUT', { enabledModels: ['gemini-2.0-flash'] })
+      connectorRequest(`/${connector.id}/models`, 'PATCH', {
+        modelId: 'gemini-2.0-flash',
+        enabled: true,
+      })
     );
 
     expect(response.status).toBe(200);
@@ -451,12 +454,15 @@ describe('Gemini connectors API', () => {
     expect(row?.enabledModels).toBe(JSON.stringify(['gemini-2.0-flash']));
   });
 
-  it('PUT /settings/connectors/:id/models returns 404 for a missing connector', async () => {
+  it('PATCH /settings/connectors/:id/models returns 404 for a missing connector', async () => {
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
     restoreAuth = restore;
 
     const response = await app.handle(
-      connectorRequest('/missing-gemini-id/models', 'PUT', { enabledModels: ['gemini-2.0-flash'] })
+      connectorRequest('/missing-gemini-id/models', 'PATCH', {
+        modelId: 'gemini-2.0-flash',
+        enabled: true,
+      })
     );
 
     expect(response.status).toBe(404);
@@ -773,7 +779,7 @@ describe('openai connector routes', () => {
     );
   });
 
-  it('PUT /settings/connectors/:id/models updates a shared OpenAI connector loaded from config-file', async () => {
+  it('PATCH /settings/connectors/:id/models updates a shared OpenAI connector loaded from config-file', async () => {
     const connectorId = 'shared-openai-config-connector';
 
     await upsertSecretMetadata({
@@ -795,9 +801,9 @@ describe('openai connector routes', () => {
 
     const response = await app.handle(
       new Request(`http://localhost/settings/connectors/${connectorId}/models`, {
-        method: 'PUT',
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabledModels: ['gpt-4o'] }),
+        body: JSON.stringify({ modelId: 'gpt-4o', enabled: true }),
       })
     );
 
@@ -818,15 +824,15 @@ describe('openai connector routes', () => {
     expect(row?.enabledModels).toBe(JSON.stringify(['gpt-4o']));
   });
 
-  it('PUT /settings/connectors/:id/models returns 404 for a missing connector', async () => {
+  it('PATCH /settings/connectors/:id/models returns 404 for a missing connector', async () => {
     const { app, restore } = createAuthenticatedApiTestApp(OPENAI_LIST_USER, settingsRoutes);
     restoreAuth = restore;
 
     const response = await app.handle(
       new Request('http://localhost/settings/connectors/missing-openai-id/models', {
-        method: 'PUT',
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabledModels: ['gpt-4o'] }),
+        body: JSON.stringify({ modelId: 'gpt-4o', enabled: true }),
       })
     );
 
@@ -936,7 +942,7 @@ describe('openai project-scoped connector routes', () => {
     });
   });
 
-  it('PUT /settings/connectors/:id/models preserves organizationId and projectId for OpenAI connectors', async () => {
+  it('PATCH /settings/connectors/:id/models preserves organizationId and projectId for OpenAI connectors', async () => {
     await withFetch(makeOpenAISuccessFetch(globalThis.fetch), async () => {
       const { app, restore } = createAuthenticatedApiTestApp(OPENAI_PROJ_USER, settingsRoutes);
       restoreAuth = restore;
@@ -962,9 +968,9 @@ describe('openai project-scoped connector routes', () => {
 
       const updateResponse = await app.handle(
         new Request(`http://localhost/settings/connectors/${created.id}/models`, {
-          method: 'PUT',
+          method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabledModels: ['gpt-4o'] }),
+          body: JSON.stringify({ modelId: 'gpt-4o', enabled: true }),
         })
       );
 

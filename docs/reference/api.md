@@ -217,12 +217,12 @@ SSE with `Content-Type: text/event-stream`. See [../architecture/streaming.md](.
 
 ### Connectors
 
-| Method   | Path                                  | Auth | Purpose               |
-| -------- | ------------------------------------- | ---- | --------------------- |
-| `GET`    | `/api/settings/connectors`            | Yes  | List connectors       |
-| `POST`   | `/api/settings/connectors`            | Yes  | Add connector         |
-| `DELETE` | `/api/settings/connectors/:id`        | Yes  | Remove connector      |
-| `PUT`    | `/api/settings/connectors/:id/models` | Yes  | Update enabled models |
+| Method   | Path                                  | Auth | Purpose          |
+| -------- | ------------------------------------- | ---- | ---------------- |
+| `GET`    | `/api/settings/connectors`            | Yes  | List connectors  |
+| `POST`   | `/api/settings/connectors`            | Yes  | Add connector    |
+| `DELETE` | `/api/settings/connectors/:id`        | Yes  | Remove connector |
+| `PATCH`  | `/api/settings/connectors/:id/models` | Yes  | Switch one model |
 
 ### Provider Settings
 

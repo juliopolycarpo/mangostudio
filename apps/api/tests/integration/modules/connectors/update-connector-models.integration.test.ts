@@ -12,6 +12,7 @@ import { getProvider } from '../../../../src/services/providers/core/provider-re
 import { createProviderSecretService } from '../../../../src/services/providers/core/secret-service';
 import type { ModelInfo } from '../../../../src/services/providers/types';
 import {
+  getSecretMetadataById,
   listSecretMetadata,
   upsertSecretMetadata,
 } from '../../../../src/services/secret-store/metadata';
@@ -91,11 +92,28 @@ describe('updateConnectorModels', () => {
     const to = await insertTestConnector(user.id, { provider: 'openai' });
     expect(await lifecycle.prepareRuntime(user.id, MODEL)).toBe(from.id);
 
-    await updateConnectorModels(user.id, from.id, []);
-    await updateConnectorModels(user.id, to.id, [MODEL]);
+    await updateConnectorModels(user.id, from.id, { modelId: MODEL, enabled: false });
+    await updateConnectorModels(user.id, to.id, { modelId: MODEL, enabled: true });
 
     expect(await lifecycle.prepareRuntime(user.id, MODEL)).toBe(to.id);
     expect(listingsCleared).toBe(0);
+  });
+
+  it('keeps every switch of two clients that change different models', async () => {
+    const user = await insertTestUser();
+    const connector = await insertTestConnector(user.id, {
+      provider: 'openai',
+      enabledModels: ['kept', 'dropped'],
+    });
+
+    // Neither one holds the list the other wrote, and both run at once.
+    await Promise.all([
+      updateConnectorModels(user.id, connector.id, { modelId: 'dropped', enabled: false }),
+      updateConnectorModels(user.id, connector.id, { modelId: 'added', enabled: true }),
+    ]);
+
+    const stored = await getSecretMetadataById(connector.id, user.id);
+    expect(JSON.parse(stored?.enabledModels ?? '[]')).toEqual(['kept', 'added']);
   });
 
   it('reaches every user of a shared connector', async () => {
@@ -105,7 +123,7 @@ describe('updateConnectorModels', () => {
     await insertSharedConnector(sharedId, [MODEL]);
     expect(await lifecycle.prepareRuntime(otherUser.id, MODEL)).toBe(sharedId);
 
-    await updateConnectorModels(editor.id, sharedId, []);
+    await updateConnectorModels(editor.id, sharedId, { modelId: MODEL, enabled: false });
 
     expect(await lifecycle.prepareRuntime(otherUser.id, MODEL)).toBeUndefined();
     await getDb().deleteFrom('secret_metadata').where('id', '=', sharedId).execute();
@@ -118,7 +136,7 @@ describe('updateConnectorModels', () => {
     await insertSharedConnector(sharedId, [MODEL]);
     expect(await offeredTextModels(otherUser.id)).toContain(MODEL);
 
-    await updateConnectorModels(editor.id, sharedId, []);
+    await updateConnectorModels(editor.id, sharedId, { modelId: MODEL, enabled: false });
 
     expect(await offeredTextModels(editor.id)).not.toContain(MODEL);
     expect(await offeredTextModels(otherUser.id)).not.toContain(MODEL);
@@ -183,7 +201,7 @@ describe('updateConnectorModels', () => {
     const own = await insertTestConnector(owner.id, { provider: 'openai', enabledModels: [MODEL] });
     const otherCatalog = await getUnifiedModelCatalog(otherUser.id);
 
-    await updateConnectorModels(owner.id, own.id, []);
+    await updateConnectorModels(owner.id, own.id, { modelId: MODEL, enabled: false });
 
     expect(await getUnifiedModelCatalog(otherUser.id)).toBe(otherCatalog);
   });

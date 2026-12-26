@@ -80,9 +80,9 @@ describe('connector ownership security', () => {
 
     const res = await app.handle(
       new Request('http://localhost/settings/connectors/shared-conn-2/models', {
-        method: 'PUT',
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabledModels: ['gemini-pro'] }),
+        body: JSON.stringify({ modelId: 'gemini-pro', enabled: true }),
       })
     );
 

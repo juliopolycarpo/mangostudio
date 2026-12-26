@@ -160,7 +160,7 @@
   "/api/settings/connectors/chatgpt/oauth/{sessionId}/cancel": ["post"],
   "/api/settings/connectors/chatgpt/oauth/{sessionId}/status": ["get"],
   "/api/settings/connectors/{id}": ["delete"],
-  "/api/settings/connectors/{id}/models": ["put"],
+  "/api/settings/connectors/{id}/models": ["patch"],
   "/api/settings/connectors/{id}/usage/history": ["get"],
   "/api/settings/connectors/{id}/usage/reset": ["post"],
   "/api/settings/connectors/{id}/usage/stats": ["get"],

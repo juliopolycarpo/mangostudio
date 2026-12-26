@@ -284,9 +284,9 @@ describe('chatgpt oauth routes', () => {
 
     const modelsResponse = await app.handle(
       new Request(`http://localhost/settings/connectors/${connectorId}/models`, {
-        method: 'PUT',
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabledModels: ['chatgpt-5'] }),
+        body: JSON.stringify({ modelId: 'chatgpt-5', enabled: true }),
       })
     );
     expect(modelsResponse.status).toBe(200);

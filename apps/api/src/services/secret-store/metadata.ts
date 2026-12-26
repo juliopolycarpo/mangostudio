@@ -5,6 +5,7 @@
 import type { SecretMetadataRow, SecretSource } from '@mangostudio/shared/types';
 
 import { getDb } from '../../db/database';
+import { parseStringArray } from '../../utils/json';
 
 /** Shape used when upserting provider metadata. */
 export interface SecretMetadataInput {
@@ -149,6 +150,36 @@ export async function upsertSecretMetadata(input: SecretMetadataInput): Promise<
     .values({ id: input.id, provider: input.provider, ...mutableColumns })
     .onConflict((oc) => oc.column('id').doUpdateSet(mutableColumns))
     .execute();
+}
+
+/**
+ * Switches one model of a connector on or off. The list is read and written in one
+ * transaction, so two switches made at the same time both stay.
+ */
+// Usage: await switchConnectorModel(id, { modelId: 'gpt-5.2', enabled: true }, Date.now());
+export async function switchConnectorModel(
+  id: string,
+  change: { readonly modelId: string; readonly enabled: boolean },
+  updatedAt: number
+): Promise<void> {
+  await getDb()
+    .transaction()
+    .execute(async (transaction) => {
+      const row = await transaction
+        .selectFrom('secret_metadata')
+        .select('enabledModels')
+        .where('id', '=', id)
+        .executeTakeFirst();
+      if (!row) return;
+      const models = new Set(parseStringArray(row.enabledModels));
+      if (change.enabled) models.add(change.modelId);
+      else models.delete(change.modelId);
+      await transaction
+        .updateTable('secret_metadata')
+        .set({ enabledModels: JSON.stringify([...models]), updatedAt })
+        .where('id', '=', id)
+        .execute();
+    });
 }
 
 /** Outcome of the last credential check of a stored connector. */

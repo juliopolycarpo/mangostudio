@@ -5,10 +5,12 @@ import { describe, expect, it } from 'bun:test';
 import type { ModelCatalogResponse } from '@mangostudio/shared/catalog';
 import type { Connector } from '@mangostudio/shared/connectors';
 import { en } from '@mangostudio/shared/i18n';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 
 import { ConnectorsSettings } from '../../../src/features/settings/connectors';
-import { render, screen, within } from '../../support/harness/render';
+import { connectorKeys } from '../../../src/features/settings/connectors/hooks/use-connectors';
+import { act, render, screen, waitFor, within } from '../../support/harness/render';
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const labels = en.settings.connectors;
@@ -88,6 +90,55 @@ describe('ConnectorsSettings', () => {
     expect(within(chooser).getAllByText('gemini-one')[0]).toBeInTheDocument();
     expect(within(chooser).queryByText('openai-one')).not.toBeInTheDocument();
     expect(screen.getByText(labels.noModelsEnabled)).toBeInTheDocument();
+  });
+
+  it('shows a switch made in another tab and saves only what was switched here', async () => {
+    const model = (modelId: string) => ({
+      modelId,
+      displayName: modelId,
+      resourceName: modelId,
+      supportedActions: [],
+      provider: 'openai' as const,
+    });
+    const listed = (enabledModels: string[]) => ({
+      body: { connectors: [{ ...connector, enabledModels }] },
+    });
+    scenario.respondWithJson('GET', '/api/settings/connectors', listed(['first', 'second']));
+    scenario.respondWithJson('PATCH', '/api/settings/connectors/c1/models', {
+      body: { success: true },
+    });
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ConnectorsSettings
+          modelCatalog={{
+            ...CATALOG,
+            discoveredTextModels: [model('first'), model('second'), model('third')],
+          }}
+          reloadModelCatalog={() => Promise.resolve()}
+        />
+      </QueryClientProvider>
+    );
+    await userEvent.click(await screen.findByRole('button', { name: labels.configureModels }));
+    const dialog = await screen.findByRole('dialog', { name: labels.modelsModalTitle });
+    const toggle = (modelId: string) =>
+      within(dialog).getByRole('checkbox', { name: new RegExp(modelId) });
+    expect(toggle('first')).toBeChecked();
+
+    // Another tab switches `first` off; the `models` signal reads the list again.
+    scenario.respondWithJson('GET', '/api/settings/connectors', listed(['second']));
+    await act(() => queryClient.invalidateQueries({ queryKey: connectorKeys.status }));
+    await waitFor(() => expect(toggle('first')).not.toBeChecked());
+
+    scenario.respondWithJson('GET', '/api/settings/connectors', listed(['second', 'third']));
+    await userEvent.click(toggle('third'));
+    await waitFor(() => expect(toggle('third')).toBeChecked());
+
+    const saved = scenario.fetchMock.mock.calls
+      .filter(([, init]) => init?.method && init.method.toUpperCase() !== 'GET')
+      .map(([, init]) => [init?.method?.toUpperCase(), JSON.parse(init?.body as string)]);
+    expect(saved).toEqual([['PATCH', { modelId: 'third', enabled: true }]]);
+    expect(toggle('first')).not.toBeChecked();
   });
 
   it('says which file kept the key when a delete is refused', async () => {

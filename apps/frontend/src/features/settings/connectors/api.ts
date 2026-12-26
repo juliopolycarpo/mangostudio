@@ -11,6 +11,7 @@ import type {
   RedeemChatGptResetCreditResponse,
   StartChatGptOAuthBody,
   StartChatGptOAuthResponse,
+  UpdateConnectorModelsBody,
 } from '@mangostudio/shared/connectors';
 import type { RemovalResponse } from '@mangostudio/shared/secrets';
 
@@ -30,11 +31,12 @@ export function deleteConnector(id: string): Promise<RemovalResponse> {
   );
 }
 
-export async function updateConnectorModels(id: string, enabledModels: string[]): Promise<void> {
+export async function updateConnectorModels(
+  id: string,
+  change: UpdateConnectorModelsBody
+): Promise<void> {
   await unwrapApi(
-    client.api.settings
-      .connectors({ id })
-      .models.put({ enabledModels }, { headers: tabWriterHeaders() })
+    client.api.settings.connectors({ id }).models.patch(change, { headers: tabWriterHeaders() })
   );
 }
 

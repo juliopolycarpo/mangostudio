@@ -1,65 +1,74 @@
 /**
  * Hook: model enable/disable state, search/filter, and save.
+ *
+ * The dialog reads its connector from the live list, so a switch made elsewhere
+ * shows while it is open, and each save names only the model switched here.
  */
 
 import type { Connector } from '@mangostudio/shared/connectors';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { updateConnectorModels } from '../api';
+import { withModelSwitched } from '../lib/model-switches';
+import type { useConnectors } from './use-connectors';
 
-function withModelToggled(enabledModels: string[], modelId: string, checked: boolean): string[] {
-  return checked
-    ? enabledModels.includes(modelId)
-      ? enabledModels
-      : [...enabledModels, modelId]
-    : enabledModels.filter((id) => id !== modelId);
+/** A switch the hub has not answered yet; the list still has the old value. */
+interface PendingSwitch {
+  readonly connectorId: string;
+  readonly modelId: string;
+  readonly enabled: boolean;
 }
 
 export function useModelSelection(
-  reloadConnectors: () => Promise<unknown>,
+  {
+    connectors,
+    reload: reloadConnectors,
+    recordModelSwitch,
+  }: Pick<ReturnType<typeof useConnectors>, 'connectors' | 'reload' | 'recordModelSwitch'>,
   reloadModelCatalog: () => Promise<void>,
   onToggleError: (err: unknown) => void
 ) {
-  const [selectedConnector, setSelectedConnector] = useState<Connector | null>(null);
-  // Mirrors selectedConnector so overlapping toggles read the latest value instead of a
-  // stale render closure. Every mutation goes through setConnector to keep the two in sync.
-  const selectedConnectorRef = useRef(selectedConnector);
-  const setConnector = (value: Connector | null) => {
-    selectedConnectorRef.current = value;
-    setSelectedConnector(value);
-  };
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [pending, setPending] = useState<readonly PendingSwitch[]>([]);
   const [modelSearchQuery, setModelSearchQuery] = useState('');
 
-  const openModals = (connector: Connector) => {
-    setConnector(connector);
+  const listed = connectors.find((connector) => connector.id === selectedId);
+  const selectedConnector = listed
+    ? {
+        ...listed,
+        enabledModels: pending
+          .filter(({ connectorId }) => connectorId === listed.id)
+          .reduce(
+            (models, { modelId, enabled }) => withModelSwitched(models, modelId, enabled),
+            listed.enabledModels
+          ),
+      }
+    : null;
+
+  const openModals = ({ id }: Pick<Connector, 'id'>) => {
+    setSelectedId(id);
     setModelSearchQuery('');
   };
 
-  const closeModal = () => setConnector(null);
+  const closeModal = () => setSelectedId(null);
 
-  const handleToggleModel = async (modelId: string, checked: boolean) => {
-    const current = selectedConnectorRef.current;
-    if (!current) return;
-    const connectorId = current.id;
-    const next = withModelToggled(current.enabledModels, modelId, checked);
-    setConnector({ ...current, enabledModels: next });
+  const handleToggleModel = async (modelId: string, enabled: boolean) => {
+    if (!selectedId) return;
+    const change: PendingSwitch = { connectorId: selectedId, modelId, enabled };
+    const settle = () => setPending((all) => all.filter((entry) => entry !== change));
+    setPending((all) => [...all, change]);
 
     try {
-      await updateConnectorModels(connectorId, next);
+      await updateConnectorModels(change.connectorId, { modelId, enabled });
     } catch (err) {
-      // Undo only this toggle; concurrent toggles that already landed stay applied.
-      const pending = selectedConnectorRef.current;
-      if (pending?.id === connectorId) {
-        setConnector({
-          ...pending,
-          enabledModels: withModelToggled(pending.enabledModels, modelId, !checked),
-        });
-      }
+      settle();
       onToggleError(err);
       return;
     }
 
-    // The write persisted, so a refresh failure must surface without reverting the toggle.
+    // Stored: the list takes it at once, so a failed reload does not undo it on screen.
+    recordModelSwitch(change.connectorId, modelId, enabled);
+    settle();
     try {
       await reloadConnectors();
       await reloadModelCatalog();
