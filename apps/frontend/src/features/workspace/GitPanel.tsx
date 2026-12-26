@@ -714,7 +714,6 @@ function ChangeGroup({
           <Menu
             open={menuOpen}
             onOpenChange={setMenuOpen}
-            panelClassName="w-max min-w-56 max-w-72"
             trigger={(triggerProps) => (
               <IconButton
                 label={formatMessage(t.git.actions.groupMenu, { group: title })}
@@ -837,7 +836,7 @@ function FileChangeRow({
           type="button"
           onClick={onDiff}
           aria-label={formatMessage(t.git.actions.viewDiff, { path: change.path })}
-          className="flex w-full min-w-0 cursor-pointer text-left"
+          className="flex w-full min-w-0 cursor-pointer items-center text-left"
         >
           <FilePathLabel path={change.path} oldPath={change.oldPath} className="flex-1" />
         </button>

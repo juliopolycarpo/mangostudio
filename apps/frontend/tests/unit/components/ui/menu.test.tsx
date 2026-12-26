@@ -44,6 +44,19 @@ function MenuHarness({
 }
 
 describe('Menu', () => {
+  it('shows the whole text of an entry, whatever its length', async () => {
+    const user = userEvent.setup();
+    render(<MenuHarness />);
+
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+
+    expect(screen.getByRole('menu')).toHaveClass('w-max');
+    const entry = screen.getByRole('menuitem', { name: 'First action' });
+    // A fixed height or an ellipsis would hide the end of a long translation.
+    expect(entry).not.toHaveClass('h-8');
+    expect(entry.querySelector('.truncate')).toBeNull();
+  });
+
   it('exposes menu semantics and opens from its trigger', async () => {
     const user = userEvent.setup();
     render(<MenuHarness />);

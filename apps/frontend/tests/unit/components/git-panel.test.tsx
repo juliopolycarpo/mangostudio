@@ -649,6 +649,10 @@ describe('GitPanel', () => {
       show([OWN]);
 
       expect(screen.getByRole('button', { name: 'View diff for vendor/own' })).toBeVisible();
+      // A coarse pointer makes the button 44px high: the name stays level with its icon.
+      expect(screen.getByRole('button', { name: 'View diff for vendor/own' })).toHaveClass(
+        'items-center'
+      );
       expect(screen.getByText(en.git.submodule.ownChanges)).toBeVisible();
       for (const name of [/^Stage /, /^Discard /, 'More actions in Changes']) {
         expect(screen.queryByRole('button', { name })).toBeNull();
