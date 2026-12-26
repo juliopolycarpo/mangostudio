@@ -32,7 +32,11 @@ const INSTALL_ENV_KEYS: [&str; 14] = [
 /// `irm … | iex`) until the recipe times out. The Windows CI runner showed this under the install
 /// allowlist, and the same allowlist plus `PSModulePath` streamed at once. It names module
 /// directories, not credentials.
-const WIN32_INSTALL_ENV_KEYS: [&str; 12] = [
+///
+/// The vendor scripts ask `OS` whether this is Windows and the two architecture names which build
+/// to fetch: without them Codex's refuses to run, Antigravity's finds no supported processor and
+/// Claude's takes the x64 build on ARM64. `PROCESSOR_ARCHITEW6432` is set in 32-bit processes only.
+const WIN32_INSTALL_ENV_KEYS: [&str; 15] = [
     "SystemRoot",
     "WINDIR",
     "ComSpec",
@@ -45,6 +49,9 @@ const WIN32_INSTALL_ENV_KEYS: [&str; 12] = [
     "ProgramFiles(x86)",
     "ProgramData",
     "PSModulePath",
+    "OS",
+    "PROCESSOR_ARCHITECTURE",
+    "PROCESSOR_ARCHITEW6432",
 ];
 
 /// The only keys a recipe's own `env` may set; anything else it sends is dropped.
@@ -213,6 +220,9 @@ mod tests {
                 "PSModulePath",
                 "C:\\Windows\\system32\\WindowsPowerShell\\v1.0\\Modules",
             ),
+            ("OS", "Windows_NT"),
+            ("PROCESSOR_ARCHITECTURE", "x86"),
+            ("PROCESSOR_ARCHITEW6432", "AMD64"),
         ]);
 
         assert_eq!(
@@ -290,6 +300,35 @@ mod tests {
             1,
             "expected a Windows host to define windir once | received host keys {:?}",
             source.keys().collect::<Vec<_>>()
+        );
+    }
+
+    /// What Codex's and Antigravity's scripts test before they install anything.
+    #[cfg(windows)]
+    #[test]
+    fn a_real_installer_can_tell_that_it_runs_on_windows() {
+        use crate::commands::toolchain::{NativeToolchainFs, build};
+
+        let host = crate::probing::host::build_runtime_path_env(None);
+        let source = build(&host, None, &NativeToolchainFs);
+        let env = install_environment(&source, &BTreeMap::new(), &host.platform);
+        let output = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Write-Output \"$env:OS $env:PROCESSOR_ARCHITECTURE\"",
+            ])
+            .env_clear()
+            .envs(&env)
+            .output()
+            .expect("PowerShell starts under the install environment");
+
+        let shown = String::from_utf8_lossy(&output.stdout);
+        let words: Vec<_> = shown.split_whitespace().collect();
+        assert!(
+            matches!(words[..], ["Windows_NT", "AMD64" | "ARM64"]),
+            "expected `Windows_NT` and a 64-bit processor | received {shown:?}"
         );
     }
 

@@ -226,6 +226,8 @@ export const WINDOWS_SYSTEM_ENV_KEYS: readonly string[] = [
   'ProgramW6432',
   // Without it Windows PowerShell can hang while it loads a module.
   'PSModulePath',
+  // Vendor install scripts ask it whether this is Windows.
+  'OS',
   'NUMBER_OF_PROCESSORS',
   'PROCESSOR_ARCHITECTURE',
   'PROCESSOR_ARCHITEW6432',
