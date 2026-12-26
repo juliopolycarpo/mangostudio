@@ -613,6 +613,103 @@ fn applies_and_undoes_at_the_physical_parent_of_a_symlinked_location() {
     );
 }
 
+/// A skill that a copy replaced, and the undo set of that copy.
+fn replaced_skill(home: &Home) -> (std::path::PathBuf, String) {
+    let destination = home.skill(&skills(home, "gh"), "old");
+    let source = home.skill(&home.scratch.join("source"), "new");
+    let hash = home.hash(&source, ResourceKind::Directory);
+    let operation = skill_op(
+        home,
+        "claude-skills",
+        &[".claude", "skills"],
+        &source,
+        &hash,
+    );
+    let backup_id = run(home, &[operation]).backup_id.expect("an undo set");
+    (destination, backup_id)
+}
+
+/// The skill's text, once nothing but the skill is in its folder.
+fn only_skill_text(destination: &std::path::Path) -> String {
+    let names: Vec<_> = std::fs::read_dir(destination.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["gh"], "expected nothing beside the skill");
+    std::fs::read_to_string(destination.join("SKILL.md")).unwrap()
+}
+
+#[test]
+fn an_undo_never_deletes_from_the_live_skill() {
+    let home = Home::new("undo-live-skill");
+    let (destination, backup_id) = replaced_skill(&home);
+    let live = destination.to_string_lossy().into_owned();
+    home.fs.before(FsOp::Remove, &live, |path| {
+        std::fs::remove_file(path.join("SKILL.md")).unwrap();
+    });
+    home.fs.fail(FsOp::Remove, &live, 0);
+
+    let undone = undo(&home, &backup_id);
+
+    assert_eq!(undone.restored.len(), 1, "received {undone:?}");
+    let text = only_skill_text(&destination);
+    assert!(text.contains("old"), "received {text}");
+}
+
+/// Windows refuses to rename a folder while a program holds a file in it.
+#[test]
+fn an_undo_that_is_refused_can_be_repeated() {
+    let home = Home::new("undo-refused-then-repeated");
+    let (destination, backup_id) = replaced_skill(&home);
+
+    home.fs.fail_once(FsOp::Rename, ".previous");
+    let refused = undo(&home, &backup_id);
+    assert!(refused.restored.is_empty(), "received {refused:?}");
+    let text = only_skill_text(&destination);
+    assert!(text.contains("new"), "received {text}");
+
+    let undone = undo(&home, &backup_id);
+    assert_eq!(undone.restored.len(), 1, "received {undone:?}");
+    let text = only_skill_text(&destination);
+    assert!(text.contains("old"), "received {text}");
+}
+
+#[test]
+fn a_copy_that_is_rolled_back_keeps_the_older_undo_set() {
+    let mut home = Home::new("apply-failed-keeps-undo");
+    home.store.retention_count = 1.0;
+    let destination = home.skill(&skills(&home, "gh"), "first");
+    let copy = |name: &str, body: &str, hash: Option<&str>| {
+        let source = home.skill(&home.scratch.join(name), body);
+        let real = home.hash(&source, ResourceKind::Directory);
+        let operation = skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            hash.unwrap_or(&real),
+        );
+        run(&home, &[operation])
+    };
+    let older = copy("second", "second", None)
+        .backup_id
+        .expect("an undo set");
+
+    let failed = copy("third", "third", Some("not-the-hash"));
+
+    assert!(failed.applied.is_empty(), "received {failed:?}");
+    assert!(
+        home.set(&older).exists(),
+        "expected the undo of the copy that worked to survive one that changed nothing"
+    );
+    assert_eq!(undo(&home, &older).restored.len(), 1);
+    assert!(
+        std::fs::read_to_string(destination.join("SKILL.md"))
+            .unwrap()
+            .contains("first")
+    );
+}
+
 #[test]
 fn prunes_backup_sets_beyond_the_configured_retention_count() {
     let mut home = Home::new("apply-prune");
