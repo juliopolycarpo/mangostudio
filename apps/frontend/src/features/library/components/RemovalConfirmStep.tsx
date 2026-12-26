@@ -16,6 +16,7 @@ import { Callout } from '@/components/ui/Callout';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
 
@@ -43,6 +44,7 @@ export function RemovalConfirmStep({
 }: RemovalConfirmStepProps) {
   const { t } = useI18n(libraryMessages);
   const l = t.library;
+  const plural = usePlural();
 
   const planned = useMemo(() => plannedRemovals(preview, draft), [preview, draft]);
   const lastCopies = useMemo(() => lastCopyEntries(preview, draft), [preview, draft]);
@@ -77,14 +79,34 @@ export function RemovalConfirmStep({
 
       {eliminated.length > 0 && (
         <Callout tone="info" title={l.removal.eliminatesGroupHeading}>
-          <ul className="space-y-0.5 text-xs">
-            {eliminated.map(({ entry, location }) => (
-              <li key={removalKey(entry.resourceKey, location.environmentId, location.locationId)}>
-                {formatMessage(l.removal.eliminatesGroupRow, {
-                  resource: resourceKeyLabel(entry.resourceKey, l.kinds),
-                  location: placeOf(location),
-                  hash: `${hashPrefix(location.contentHash ?? '')}…`,
-                })}
+          <ul className="space-y-2 text-xs">
+            {eliminated.map(({ entry, contentHash, locations }) => (
+              <li key={`${entry.resourceKey}:${contentHash}`}>
+                {plural(
+                  {
+                    one: l.removal.eliminatesGroupRowOne,
+                    other: l.removal.eliminatesGroupRowOther,
+                  },
+                  locations.length,
+                  {
+                    resource: resourceKeyLabel(entry.resourceKey, l.kinds),
+                    hash: `${hashPrefix(contentHash)}…`,
+                  }
+                )}
+                <ul className="mt-0.5 space-y-0.5">
+                  {locations.map((location) => (
+                    <li
+                      key={removalKey(
+                        entry.resourceKey,
+                        location.environmentId,
+                        location.locationId
+                      )}
+                      className="break-all font-mono text-fg-muted text-micro"
+                    >
+                      {placeOf(location)}
+                    </li>
+                  ))}
+                </ul>
               </li>
             ))}
           </ul>

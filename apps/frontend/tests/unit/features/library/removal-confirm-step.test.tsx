@@ -43,7 +43,51 @@ const preview: RemovalPreview = {
   staleStagedRemovals: [],
 };
 
+function renderConfirm(removing: readonly string[], shown: RemovalPreview = preview) {
+  render(
+    <RemovalConfirmStep
+      preview={shown}
+      draft={{
+        removing: new Set(
+          removing.map((environmentId) => removalKey('skill:gh', environmentId, 'claude-skills'))
+        ),
+        acknowledged: new Set(),
+      }}
+      environmentName={(id) => `machine ${id}`}
+      onToggleAcknowledgement={() => undefined}
+    />
+  );
+}
+
+/** The warning's rows that name the version, one per `<li>`. */
+const versionRows = () =>
+  screen.getAllByRole('listitem').filter((item) => item.textContent?.includes('a3f9c1'));
+
 describe('RemovalConfirmStep', () => {
+  it('lists a version once, with its places, when all its identical copies go', () => {
+    renderConfirm(['local', 'wsl-ubuntu']);
+
+    const [row, ...rest] = versionRows();
+    expect(rest).toHaveLength(0);
+    expect(row).toHaveTextContent(
+      'Skill gh, version a3f9c1…: all 2 copies are removed, so this content will exist nowhere else.'
+    );
+    expect(row).not.toHaveTextContent('only copy');
+    expect(row).toHaveTextContent('machine local · /home/dev/.claude/skills/gh');
+    expect(row).toHaveTextContent('machine wsl-ubuntu · /home/dev/.claude/skills/gh');
+  });
+
+  it('calls a copy the only one when its version has no other', () => {
+    renderConfirm(['local'], {
+      ...preview,
+      entries: [{ ...preview.entries[0], locations: [copyOn('local')] }],
+    });
+
+    expect(versionRows()[0]).toHaveTextContent(
+      'Skill gh, version a3f9c1…: its only copy is removed, so this content will exist nowhere else.'
+    );
+  });
+
   it('names the machine of each copy when one location is removed on two', () => {
     const consoleError = spyOn(console, 'error').mockImplementation(() => undefined);
     try {

@@ -3046,9 +3046,14 @@ export const messages = {
         'Uma cópia selecionada divide o arquivo com outra que não está selecionada.',
       // Apagar a versão que você não quer é uma forma legítima de resolver uma
       // divergência — só é preciso saber que é isso que está acontecendo.
-      eliminatesGroup: 'Esta é a única cópia da versão {hash}.',
+      eliminatesGroupOne: 'Esta é a única cópia da versão {hash}.',
+      eliminatesGroupOther:
+        'As {count} cópias da versão {hash} estão selecionadas. Nenhuma vai restar.',
       eliminatesGroupHeading: 'Estas remoções levam junto a última cópia de uma versão',
-      eliminatesGroupRow: '{resource} — {location} tem a única cópia da versão {hash}',
+      eliminatesGroupRowOne:
+        '{resource}, versão {hash}: a única cópia é removida, e este conteúdo não existirá em nenhum outro lugar.',
+      eliminatesGroupRowOther:
+        '{resource}, versão {hash}: as {count} cópias são removidas, e este conteúdo não existirá em nenhum outro lugar.',
       confirmDescription: '{count} cópias serão removidas.',
       lastCopyWarning:
         'Isto deixaria o recurso sem nenhuma cópia. O backup abaixo é o único caminho de volta, e só enquanto ele existir.',

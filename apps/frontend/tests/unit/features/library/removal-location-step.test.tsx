@@ -11,7 +11,7 @@ import { en } from '@mangostudio/shared/i18n';
 import type { RemovalBlockedReason, RemovalPreview } from '@mangostudio/shared/library';
 
 import { RemovalLocationStep } from '../../../../src/features/library/components/RemovalLocationStep';
-import { initialRemovalDraft } from '../../../../src/features/library/removal';
+import { initialRemovalDraft, removalKey } from '../../../../src/features/library/removal';
 import { screen, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 
@@ -54,6 +54,38 @@ function removalPreview(blockedReason: RemovalBlockedReason): RemovalPreview {
 }
 
 describe('RemovalLocationStep', () => {
+  it('counts the marked copies of a version instead of calling each the only one', async () => {
+    const taken = removalPreview('location-disabled');
+    const rows = taken.entries[0].locations.map((row) => ({
+      ...row,
+      operation: 'remove' as const,
+      blockedReason: undefined,
+      contentHash: 'a3f9c1',
+      eliminatesContentGroup: true,
+    }));
+    taken.entries[0].locations = rows;
+
+    await renderWithRouter(
+      <RemovalLocationStep
+        preview={taken}
+        draft={{
+          removing: new Set(
+            rows.map((row) => removalKey('skill:gh', row.environmentId, row.locationId))
+          ),
+          acknowledged: new Set(),
+        }}
+        environmentName={(id: string) => id}
+        onToggle={() => undefined}
+      />
+    );
+
+    for (const note of screen.getAllByTestId('eliminates-group')) {
+      expect(note).toHaveTextContent(
+        'All 2 copies of version a3f9c1… are selected. None will be left.'
+      );
+    }
+  });
+
   it.each(['location-disabled', 'location-scan-failed'] as const)(
     'disables a location blocked by %s and says why, leaving the other row removable',
     async (blockedReason) => {
