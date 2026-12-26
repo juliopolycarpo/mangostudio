@@ -4862,7 +4862,7 @@ export const messages = {
       cancelled: 'Permissão cancelada',
       expiredHint: 'O turno terminou antes de alguém responder, então este pedido morreu.',
       cancelledHint: 'O turno foi cancelado antes de alguém responder.',
-      autoReviewedHint: 'Respondido pelo revisor automático do agente, sem você.',
+      autoReviewedHint: 'Respondido automaticamente, sem você, conforme o modo deste chat.',
       truncatedHint: 'O agente enviou mais texto do que cabe aqui; foi cortado.',
       submitError: 'Não foi possível enviar sua resposta.',
       option: {

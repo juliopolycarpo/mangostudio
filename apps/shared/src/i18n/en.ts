@@ -1334,7 +1334,7 @@ export const messages: CoreMessages = {
       cancelled: 'Permission cancelled',
       expiredHint: 'The turn ended before anyone answered, so this request is dead.',
       cancelledHint: 'The turn was cancelled before anyone answered.',
-      autoReviewedHint: "Answered by the agent's own auto-reviewer, without you.",
+      autoReviewedHint: "Answered automatically, without you, under this chat's mode.",
       truncatedHint: 'The agent sent more text than fits here; it was cut.',
       submitError: 'Your answer could not be sent.',
       option: {

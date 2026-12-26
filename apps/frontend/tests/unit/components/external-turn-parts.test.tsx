@@ -6,7 +6,7 @@
 
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
-import { en } from '@mangostudio/shared/i18n';
+import { en, ptBR } from '@mangostudio/shared/i18n';
 import type {
   ExternalActivityPart,
   ExternalApprovalPart,
@@ -322,6 +322,20 @@ describe('external approval card', () => {
 
     expect(screen.getByText('Approve for this session')).toBeInTheDocument();
     expect(screen.queryByText(en.externalAgents.approval.expiredHint)).toBeNull();
+  });
+
+  // The hub reports `auto-review` for the agent's own reviewer and for a mode that refuses by
+  // itself, such as Careful over ACP, so the sentence must name neither.
+  it.each([
+    ['en', en],
+    ['pt-BR', ptBR],
+  ])('says a %s answer was automatic without crediting a reviewer', (locale, messages) => {
+    const sentence = messages.externalAgents.approval.autoReviewedHint;
+
+    expect(
+      /reviewer|revisor/i.test(sentence),
+      `(${locale} autoReviewedHint): expected no reviewer named | received: ${sentence}`
+    ).toBe(false);
   });
 
   it('renders an abandoned approval as expired rather than as a live control', () => {
