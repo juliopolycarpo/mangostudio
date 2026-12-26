@@ -8,6 +8,7 @@ import type {
   DeleteBranchBody,
   DiscardPathsBody,
   GitBranchesResponse,
+  GitOperation,
   GitPushBody,
   GitPushResponse,
   GitRepoState,
@@ -44,9 +45,15 @@ import {
   type RunGitOptions,
 } from '../infrastructure/git-cli';
 import { withMutationLock, withRepoMutationLock } from './git-mutation-lock';
+import { readGitOperation } from './git-operation';
 import { planPush, type PushPlan } from './git-push-target';
 import { type GitInvalidationTarget, publishGitWriteInvalidation } from './git-realtime-service';
-import { getRepoRoot, getWorktreeStatus } from './git-status-service';
+import {
+  getRepoLocation,
+  getRepoStatus,
+  getWorktreeStatus,
+  type RepoLocation,
+} from './git-status-service';
 
 type PathSelection = Pick<StagePathsBody | UnstagePathsBody, 'all' | 'paths'>;
 
@@ -65,12 +72,6 @@ const STASH_DROP_ATTEMPTS = 3;
  * run underlines a heading in Markdown.
  */
 const CONFLICT_MARKER_LINE = '^(<{7,}|>{7,}|[|]{7,})( |$)|^=======[[:space:]]*$';
-/** What waits for a commit, by the ref Git keeps until then; `git reset` deletes them all. */
-const UNFINISHED_OPERATIONS = {
-  merge: 'MERGE_HEAD',
-  'cherry-pick': 'CHERRY_PICK_HEAD',
-  revert: 'REVERT_HEAD',
-} as const;
 const SIGNING_FAILURE_PATTERN =
   /gpg failed|failed to sign|signing failed|couldn't load public key|no private key|ssh-keygen/i;
 const SIGNING_KEY_PROBLEM_PATTERN = /passphrase|\bagent\b|load key|signing ?key/i;
@@ -102,11 +103,19 @@ export async function requireRepoRoot(
   signal: AbortSignal | undefined,
   selection: GitRuntimeSelection
 ): Promise<string> {
+  return (await requireRepoLocation(workdir, signal, selection)).root;
+}
+
+async function requireRepoLocation(
+  workdir: string,
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
+): Promise<RepoLocation> {
   if (!(await isGitAvailable(selection))) {
     throw new GitWriteError('Git is not available on this system.', 409, ERROR_CODES.CONFLICT);
   }
-  const root = await getRepoRoot(workdir, signal, selection);
-  if (root) return root;
+  const location = await getRepoLocation(workdir, signal, selection);
+  if (location) return location;
   throw new GitWriteError('Working directory is not a Git repository.', 409, ERROR_CODES.CONFLICT);
 }
 
@@ -189,11 +198,17 @@ export async function refuseToLoseCommit(
   );
 }
 
-/** {@link refuseToLoseCommit} for the commit a detached HEAD is about to move away from. */
-async function refuseToLoseHead(
+/**
+ * The checks every move of HEAD to another branch runs. An operation in progress
+ * comes first: `git switch` refuses then, so asking about lost commits would lead
+ * nowhere. Then {@link refuseToLoseCommit} for the commit a detached HEAD leaves.
+ */
+async function refuseUnsafeSwitch(
   git: LockedRepo['git'],
+  operation: GitOperation | undefined,
   abandonCommit: string | undefined
 ): Promise<void> {
+  refuseSwitchDuringOperation(operation);
   const onBranch = await git(['symbolic-ref', '--quiet', 'HEAD'], { acceptedExitCodes: [1] });
   if (onBranch.exitCode === 0) return;
   const head = await git(['rev-parse', '--verify', 'HEAD']);
@@ -212,7 +227,20 @@ export async function refuseToLoseDetachedHead(
   selection: GitRuntimeSelection,
   abandonCommit: string | undefined
 ): Promise<void> {
-  await refuseToLoseHead(bindRepo(root, root, selection).git, abandonCommit);
+  const location = await requireRepoLocation(root, undefined, selection);
+  const repo = bindRepo(root, location, selection);
+  await refuseUnsafeSwitch(repo.git, await repo.operation(), abandonCommit);
+}
+
+function refuseSwitchDuringOperation(operation: GitOperation | undefined): void {
+  if (!operation) return;
+  const { kind } = operation;
+  throw new GitWriteError(
+    `Branches cannot be switched while a ${kind} is in progress. Run "git ${kind} --continue" or "git ${kind} --abort" first.`,
+    409,
+    ERROR_CODES.GIT_OPERATION_UNFINISHED,
+    { operation: kind }
+  );
 }
 
 function isSigningFailure(output: string): boolean {
@@ -268,6 +296,7 @@ interface LockedRepo {
     options?: Pick<RunGitOptions, 'timeoutMs' | 'acceptedExitCodes'>
   ) => Promise<GitCommandResult>;
   readonly status: () => Promise<GitStatus>;
+  readonly operation: () => Promise<GitOperation | undefined>;
   readonly state: () => Promise<Extract<GitRepoState, { state: 'repo' }>>;
   readonly branches: () => Promise<GitBranchesResponse>;
   readonly stashes: () => Promise<StashListResponse>;
@@ -281,10 +310,16 @@ interface RepoMutation {
   readonly mapFailure?: (error: unknown, operation: string) => never;
 }
 
-function bindRepo(workdir: string, root: string, selection: GitRuntimeSelection): LockedRepo {
-  const status = () => getWorktreeStatus(root, undefined, selection);
+function bindRepo(
+  workdir: string,
+  location: RepoLocation,
+  selection: GitRuntimeSelection
+): LockedRepo {
+  const { root, gitDir } = location;
+  const status = () => getWorktreeStatus(location, undefined, selection);
   return {
     root,
+    operation: () => readGitOperation(gitDir, selection),
     git: (args, options) =>
       runGit(args, { timeoutMs: GIT_MUTATION_TIMEOUT_MS, ...options, cwd: root, ...selection }),
     status,
@@ -329,11 +364,11 @@ async function runRepoMutation<T>(
   let result: T;
   try {
     const selection = runtimeSelection(target);
-    const root = await requireRepoRoot(workdir, signal, selection);
+    const location = await requireRepoLocation(workdir, signal, selection);
     result = await withRepoMutationLock(
       selection,
-      root,
-      () => mutation(bindRepo(workdir, root, selection)),
+      location.root,
+      () => mutation(bindRepo(workdir, location, selection)),
       signal
     );
   } catch (error) {
@@ -557,6 +592,17 @@ export function commitChanges(
     signal,
     { label: 'Commit', publishes: 'commit', mapFailure: mapCommitFailure },
     async (repo) => {
+      const operation = await repo.operation();
+      // A plain commit here would be the replayed commit under this person's name.
+      if (operation?.replaying) {
+        const { kind } = operation;
+        throw new GitWriteError(
+          `Nothing was committed: a ${kind} is replaying a commit. Stage the resolved files, then run "git ${kind} --continue", which keeps its author and message.`,
+          409,
+          ERROR_CODES.GIT_OPERATION_UNFINISHED,
+          { operation: kind }
+        );
+      }
       if (input.amend !== undefined) await requireHead(repo, input.amend);
 
       const title = input.title.trim();
@@ -592,21 +638,31 @@ export function commitChanges(
 }
 
 /**
- * Refuses while a merge, cherry-pick or revert waits for its commit: a stash
- * resets the tree, and with it Git forgets the operation without a word. The
- * restored files would then go into an ordinary commit.
+ * Refuses a stash that would lose work without a word. A stash resets the tree:
+ * Git then forgets a merge, cherry-pick or revert that waits for its commit, and
+ * the restored files would go into an ordinary one. Stashing the resolution of a
+ * replayed commit makes `--continue` leave that commit out. Conflicted files
+ * cannot be stashed at all, and Git only says "could not write index".
  */
-async function refuseToDropOperation(repo: LockedRepo): Promise<void> {
-  const operations = Object.entries(UNFINISHED_OPERATIONS);
-  const heads = await Promise.all(operations.map(([, ref]) => readRefHash(repo, ref)));
-  const unfinished = operations.find((_, index) => heads[index]);
-  if (!unfinished) return;
-  const [operation] = unfinished;
+async function refuseUnsafeStash(repo: LockedRepo, selection: GitRuntimeSelection): Promise<void> {
+  const operation = await repo.operation();
+  if (operation && (operation.replaying || !['rebase', 'am'].includes(operation.kind))) {
+    const { kind, replaying } = operation;
+    throw new GitWriteError(
+      replaying
+        ? `Nothing was stashed: a ${kind} is replaying a commit, and would leave it out. Run "git ${kind} --continue" or "git ${kind} --abort" first.`
+        : `Nothing was stashed: the ${kind} in progress would be lost. Commit it or abort it first.`,
+      409,
+      ERROR_CODES.GIT_OPERATION_UNFINISHED,
+      { operation: kind }
+    );
+  }
+  const { conflicted } = await getRepoStatus(repo.root, undefined, selection);
+  if (conflicted.length === 0) return;
   throw new GitWriteError(
-    `Nothing was stashed: the ${operation} in progress would be lost. Commit it or abort it first.`,
+    `Nothing was stashed: files are still in conflict: ${conflicted.map(({ path }) => path).join(', ')}`,
     409,
-    ERROR_CODES.GIT_OPERATION_UNFINISHED,
-    { operation }
+    ERROR_CODES.GIT_CONFLICTS_UNRESOLVED
   );
 }
 
@@ -622,7 +678,7 @@ export function stashSave(
     signal,
     { label: 'Saving stash', publishes: 'stashSave' },
     async (repo) => {
-      await refuseToDropOperation(repo);
+      await refuseUnsafeStash(repo, runtimeSelection(invalidationTarget));
       const message = input.message?.trim();
       const stashBefore = await readRefHash(repo, 'refs/stash');
       await repo.git([
@@ -880,7 +936,7 @@ export function switchBranch(
     signal,
     { label: 'Switching branches', publishes: 'switchBranch' },
     async (repo) => {
-      await refuseToLoseHead(repo.git, input.abandonCommit);
+      await refuseUnsafeSwitch(repo.git, await repo.operation(), input.abandonCommit);
       try {
         await repo.git(['switch', '--', input.name]);
       } catch (error) {
@@ -928,7 +984,7 @@ export function checkoutRemoteBranch(
         );
       }
 
-      await refuseToLoseHead(repo.git, abandonCommit);
+      await refuseUnsafeSwitch(repo.git, await repo.operation(), abandonCommit);
       try {
         if (await hasLocalBranch(repo, localName)) {
           await repo.git(['switch', '--', localName]);
@@ -964,6 +1020,8 @@ export function createBranch(
     { label: 'Creating branch', publishes: 'createBranch' },
     async (repo) => {
       await repo.git(['check-ref-format', '--branch', name]);
+      // With `at` HEAD stays where it is, which Git allows at any time.
+      if (!at) refuseSwitchDuringOperation(await repo.operation());
       await repo.git(at ? ['branch', '--', name, at] : ['switch', '-c', name]);
       return await repo.state();
     }

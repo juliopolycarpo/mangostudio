@@ -20,6 +20,7 @@ import { ApiError, cn, resolveApiErrorMessage } from '@/lib/utils';
 
 import { DialogCodeBlock, DialogPathList } from './components/DialogBlocks';
 import { IconButton } from './components/IconButton';
+import { operationRefusal } from './git-refusal-message';
 import {
   useCheckoutRemoteBranch,
   useCreateBranch,
@@ -90,6 +91,10 @@ export function BranchControl({
     commit: string;
   } | null>(null);
   const branchName = branch.name ?? detachedLabel;
+  /** Why a switch or a new branch failed, naming the operation that stands in the way. */
+  const switchFailure = (error: unknown) =>
+    operationRefusal(error, t.git.operation.switchRefused) ??
+    resolveApiErrorMessage(error, labels.actionError);
   const pending =
     switchMutation.isPending ||
     createMutation.isPending ||
@@ -124,7 +129,7 @@ export function BranchControl({
         });
         return;
       }
-      toast(resolveApiErrorMessage(error, labels.actionError), 'error');
+      toast(switchFailure(error), 'error');
     }
   };
 
@@ -138,7 +143,7 @@ export function BranchControl({
       menuRef.current?.removeAttribute('open');
       toast(formatMessage(labels.created, { branch: name }), 'success');
     } catch (error) {
-      toast(resolveApiErrorMessage(error, labels.actionError), 'error');
+      toast(switchFailure(error), 'error');
     }
   };
 
@@ -159,7 +164,7 @@ export function BranchControl({
       await attemptSwitch(blockedSwitch.target);
       setBlockedSwitch(null);
     } catch (error) {
-      toast(resolveApiErrorMessage(error, labels.actionError), 'error');
+      toast(switchFailure(error), 'error');
     }
   };
 

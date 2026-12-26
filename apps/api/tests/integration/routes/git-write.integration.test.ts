@@ -1421,7 +1421,7 @@ describe('Git write routes', () => {
       staged: [],
       untracked: [{ path: 'notes.txt' }],
       clean: false,
-      mergePending: true,
+      operation: { kind: 'merge' },
     });
 
     const committed = await postJson(app, '/git/commit', { chatId, title: 'Merge topic' });
@@ -1508,17 +1508,17 @@ describe('Git write routes', () => {
 
     // The panel's own "stage" answers with the status it shows next.
     const staged = await postJson(app, '/git/stage', { chatId, paths: ['a.txt'] });
-    expect(await staged.json()).toMatchObject({ clean: true, mergePending: true });
+    expect(await staged.json()).toMatchObject({ clean: true, operation: { kind: 'merge' } });
     const readState = async () =>
       (await (
         await app.handle(new Request(`http://localhost/git/state?chatId=${chatId}`))
       ).json()) as { status: GitStatus };
-    expect((await readState()).status).toMatchObject({ clean: true, mergePending: true });
+    expect((await readState()).status).toMatchObject({ clean: true, operation: { kind: 'merge' } });
 
     const committed = await postJson(app, '/git/commit', { chatId, title: 'Merge topic' });
     expect(committed.status).toBe(200);
     expect(await runFixtureGit(workdir, ['log', '-1', '--format=%P'])).toMatch(/^\w{40} \w{40}$/);
-    expect((await readState()).status).not.toHaveProperty('mergePending');
+    expect((await readState()).status).not.toHaveProperty('operation');
   });
 
   it.skipIf(!hasGit)('lists remote branches and creates a local tracking branch', async () => {

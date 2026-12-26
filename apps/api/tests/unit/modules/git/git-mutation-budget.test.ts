@@ -92,8 +92,7 @@ describe('Git commands that rewrite a working tree', () => {
       // The top of the stash moves between two reads, as after a real push.
       'rev-parse': (args) => {
         if (args.includes('refs/stash')) return `${String(++stashReads).repeat(40)}\n`;
-        // No merge, cherry-pick or revert is in progress.
-        return args.at(-1)?.endsWith('_HEAD') ? '' : '/repo\n';
+        return '/repo\n/repo/.git\n';
       },
       worktree: WORKTREES,
       stash: `${STASH}\0stash@{0}\0On main: work\n`,

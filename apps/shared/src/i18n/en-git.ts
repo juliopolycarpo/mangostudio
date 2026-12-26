@@ -44,6 +44,30 @@ export const messages: FeatureMessages<'git'> = {
       'The merged files are the same as on this branch, so none is listed. Write a summary and commit to finish the merge.',
     mergePendingChangesHint:
       'Nothing is staged for the merge. If you commit now, it finishes with the files as they are on this branch. If a change below belongs to the merge, stage it first.',
+    operation: {
+      titles: {
+        merge: 'Merge not finished',
+        'cherry-pick': 'Cherry-pick not finished',
+        revert: 'Revert not finished',
+        rebase: 'Rebase not finished',
+        am: 'Patches not fully applied',
+      },
+      merge: 'Commit to finish the merge, or give it up with "git merge --abort" in a terminal.',
+      cherryPick:
+        'Until it is finished, a commit made here can take the picked commit’s author, even for other work. Run "git cherry-pick --continue" in a terminal to finish it, or "git cherry-pick --abort" to give it up.',
+      cherryPickNothingStaged:
+        'Nothing is staged for it, and a commit made here can take the picked commit’s author, even for other work. If nothing of it is left to commit, run "git cherry-pick --skip" in a terminal, or "git cherry-pick --abort" to give it up.',
+      revert:
+        'Commit or run "git revert --continue" to finish it, or "git revert --abort" to give it up.',
+      revertNothingStaged:
+        'Nothing is staged for it. If nothing of it is left to commit, run "git revert --skip" in a terminal, or "git revert --abort" to give it up.',
+      replaying:
+        'Resolve and stage any conflicts, then run "git {operation} --continue" in a terminal. It keeps the author and message of the commit being applied, so there is no commit box here. "git {operation} --abort" gives it up.',
+      paused:
+        'Git stopped here so you can change things. Commit what you need, then run "git rebase --continue" in a terminal. "git rebase --abort" goes back to where it started.',
+      switchRefused:
+        'Branches cannot be switched during a {operation}. Run "git {operation} --continue" or "git {operation} --abort" in a terminal first.',
+    },
     detachedAt: 'Detached at {commit}',
     navigation: {
       changes: 'Changes',
@@ -195,6 +219,8 @@ export const messages: FeatureMessages<'git'> = {
       amendLabel: 'Amend latest commit',
       amendHint: 'Replaces the latest local commit.',
       amendExit: 'Leave amend mode',
+      replaying:
+        'Nothing was committed: a {operation} is applying a commit. Stage the resolved files, then run "git {operation} --continue" in a terminal.',
       amendTargetChanged:
         'Nothing was amended: the latest commit changed since you started. Start again to see it.',
       submit: 'Commit changes',
@@ -275,6 +301,10 @@ export const messages: FeatureMessages<'git'> = {
         'Nothing was stashed: tracked files have no changes. To stash new files, turn on "{option}".',
       operationUnfinished:
         'Nothing was stashed: a {operation} is not finished, and a stash would drop it. Commit to finish it, or give it up with "git {operation} --abort" in a terminal.',
+      operationReplaying:
+        'Nothing was stashed: a {operation} is applying a commit, and a stash would leave it out. Run "git {operation} --continue" or "git {operation} --abort" in a terminal first.',
+      conflictsUnresolved:
+        'Nothing was stashed: files are still in conflict. Resolve and stage them first.',
       popSuccess: 'Stash restored and removed.',
       applySuccess: 'Stash applied. The entry is still saved.',
       dropSuccess: 'Stash dropped.',

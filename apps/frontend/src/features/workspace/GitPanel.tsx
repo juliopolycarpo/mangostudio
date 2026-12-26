@@ -65,6 +65,7 @@ import {
 } from './hooks/use-git-state';
 import { useGithubContext } from './hooks/use-github-context';
 import { LazyDiffViewer } from './LazyDiffViewer';
+import { mergeNeedsCommit, OperationNotice } from './OperationNotice';
 import { RailPanelActions } from './rail/RailPanel';
 import { RemoteActions } from './RemoteActions';
 import { RepositoryHistory } from './RepositoryHistory';
@@ -106,6 +107,9 @@ export function GitPanel({ chatId }: GitPanelProps) {
   const [prefs, setPrefs] = useState(readGitPanelPrefs);
   const amend = useAmendMode(chatId);
   const isRepo = stateQuery.data?.state === 'repo';
+  // An amend would replace the commit before the one being applied.
+  const replaying =
+    stateQuery.data?.state === 'repo' && stateQuery.data.status.operation?.replaying === true;
   // After the queries above, so their first read is under way and is joined.
   useReadGitAgainOnOpen(chatId);
   const queryClient = useQueryClient();
@@ -172,7 +176,7 @@ export function GitPanel({ chatId }: GitPanelProps) {
           </MenuItem>
           <MenuItem
             icon={<History size={ICON_MD} />}
-            disabled={!isRepo || amend.active}
+            disabled={!isRepo || amend.active || replaying}
             onSelect={() => {
               setMenuOpen(false);
               amend.request();
@@ -419,6 +423,9 @@ function RepositoryStatus({
   };
 
   const changes = [...status.unstaged, ...status.untracked];
+  const awaitsMergeCommit = mergeNeedsCommit(status);
+  // While a rebase or `git am` applies a commit, only `--continue` may make it.
+  const commitsElsewhere = status.operation?.replaying === true;
   // Staging a conflicted file marks it as resolved: a step of its own, not part of a commit.
   const canStageAll = changes.some(canStage) && status.conflicted.length === 0;
   const anyPending =
@@ -466,6 +473,9 @@ function RepositoryStatus({
         ) : null}
       </section>
 
+      {/* Above both views, and before the commit form it changes the meaning of. */}
+      <OperationNotice status={status} />
+
       <Tabs
         tabs={viewTabs}
         active={view}
@@ -499,13 +509,13 @@ function RepositoryStatus({
             "Auto-review" option means something else entirely.
           */}
           <ExternalReviewAction chatId={chatId} hasChanges={!status.clean} />
-          {status.clean && !amend.active && !status.mergePending ? null : (
+          {commitsElsewhere || (status.clean && !amend.active && !awaitsMergeCommit) ? null : (
             <CommitForm
               chatId={chatId}
               repositoryRoot={repositoryRoot}
               branch={status.branch}
               hasChanges={!status.clean}
-              hasStagedChanges={status.staged.length > 0 || status.mergePending === true}
+              hasStagedChanges={status.staged.length > 0 || awaitsMergeCommit}
               canStageAll={canStageAll}
               amend={amend.active}
               onEnterAmend={amend.request}
@@ -519,7 +529,7 @@ function RepositoryStatus({
               selection={diffSelection}
               onClose={() => setDiffSelection(null)}
             />
-          ) : status.mergePending && status.clean ? (
+          ) : awaitsMergeCommit && status.clean ? (
             <EmptyState
               icon={<GitMerge size={ICON_LG} />}
               title={labels.mergePendingTitle}
@@ -541,7 +551,7 @@ function RepositoryStatus({
               {status.conflicted.length > 0 ? (
                 <Callout tone="danger">{labels.conflicts.hint}</Callout>
               ) : null}
-              {status.mergePending ? (
+              {awaitsMergeCommit ? (
                 <Callout tone="warning" title={labels.mergePendingTitle}>
                   {labels.mergePendingChangesHint}
                 </Callout>

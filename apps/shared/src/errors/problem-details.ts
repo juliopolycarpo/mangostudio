@@ -82,6 +82,7 @@ const PROBLEM_TITLES: Record<ErrorCode, string> = {
   NOTHING_TO_STASH: 'Nothing to stash',
   STASH_CONFLICT: 'Stash conflict',
   GIT_OPERATION_UNFINISHED: 'Git operation not finished',
+  GIT_CONFLICTS_UNRESOLVED: 'Files in conflict',
   CONFLICT_MARKERS: 'Conflict markers left',
   STASH_CHANGED: 'Stash list changed',
   CHECKOUT_BLOCKED: 'Checkout blocked',

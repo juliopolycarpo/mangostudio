@@ -2001,6 +2001,31 @@ export const messages = {
       'Os arquivos do merge são iguais aos deste branch, por isso nenhum aparece na lista. Escreva um resumo e faça o commit para concluir o merge.',
     mergePendingChangesHint:
       'Nada está preparado para o merge. Se você fizer o commit agora, ele termina com os arquivos como estão neste branch. Se uma alteração abaixo faz parte do merge, prepare-a antes.',
+    operation: {
+      titles: {
+        merge: 'Merge não concluído',
+        'cherry-pick': 'Cherry-pick não concluído',
+        revert: 'Revert não concluído',
+        rebase: 'Rebase não concluído',
+        am: 'Patches não aplicados por completo',
+      },
+      merge:
+        'Faça o commit para concluir o merge ou desista dele com "git merge --abort" no terminal.',
+      cherryPick:
+        'Enquanto não for concluído, um commit feito aqui pode levar o autor do commit escolhido, mesmo que seja outro trabalho. Execute "git cherry-pick --continue" no terminal para concluir ou "git cherry-pick --abort" para desistir.',
+      cherryPickNothingStaged:
+        'Não há nada preparado para ele, e um commit feito aqui pode levar o autor do commit escolhido, mesmo que seja outro trabalho. Se não sobrou nada dele para o commit, execute "git cherry-pick --skip" no terminal ou "git cherry-pick --abort" para desistir.',
+      revert:
+        'Faça o commit ou execute "git revert --continue" para concluir, ou "git revert --abort" para desistir.',
+      revertNothingStaged:
+        'Não há nada preparado para ele. Se não sobrou nada dele para o commit, execute "git revert --skip" no terminal ou "git revert --abort" para desistir.',
+      replaying:
+        'Resolva e prepare os conflitos, se houver, e execute "git {operation} --continue" no terminal. Ele mantém o autor e a mensagem do commit que está sendo aplicado, por isso não há caixa de commit aqui. "git {operation} --abort" desiste.',
+      paused:
+        'O Git parou aqui para você fazer mudanças. Faça os commits necessários e execute "git rebase --continue" no terminal. "git rebase --abort" volta ao ponto de partida.',
+      switchRefused:
+        'Não é possível mudar de branch durante um {operation}. Antes, execute "git {operation} --continue" ou "git {operation} --abort" no terminal.',
+    },
     detachedAt: 'HEAD destacado em {commit}',
     navigation: {
       changes: 'Alterações',
@@ -2188,6 +2213,8 @@ export const messages = {
       amendLabel: 'Alterar o commit mais recente',
       amendHint: 'Substitui o commit local mais recente.',
       amendExit: 'Sair do modo de alteração',
+      replaying:
+        'Nada foi commitado: um {operation} está aplicando um commit. Prepare os arquivos resolvidos e execute "git {operation} --continue" no terminal.',
       amendTargetChanged:
         'Nada foi alterado: o commit mais recente mudou desde que você começou. Comece de novo para vê-lo.',
       submit: 'Criar commit',
@@ -2270,6 +2297,10 @@ export const messages = {
         'Nada foi salvo no stash: os arquivos rastreados não têm alterações. Para salvar arquivos novos, ative "{option}".',
       operationUnfinished:
         'Nada foi salvo no stash: há um {operation} não concluído, e o stash o descartaria. Faça o commit para concluí-lo ou desista dele com "git {operation} --abort" no terminal.',
+      operationReplaying:
+        'Nada foi salvo no stash: um {operation} está aplicando um commit, e o stash o deixaria de fora. Antes, execute "git {operation} --continue" ou "git {operation} --abort" no terminal.',
+      conflictsUnresolved:
+        'Nada foi salvo no stash: ainda há arquivos em conflito. Resolva e prepare-os antes.',
       popSuccess: 'Stash restaurado e removido.',
       applySuccess: 'Stash aplicado. A entrada continua salva.',
       dropSuccess: 'Stash descartado.',

@@ -21,6 +21,7 @@ import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 import { DialogCodeBlock } from './components/DialogBlocks';
 import { IconButton } from './components/IconButton';
 import { RowList } from './components/RowList';
+import { unfinishedOperationOf } from './git-refusal-message';
 import {
   useGitStashes,
   useStashApply,
@@ -70,7 +71,14 @@ export function StashSheet({
       }
       const unfinished = unfinishedOperationOf(error);
       if (unfinished) {
-        toast(formatMessage(labels.operationUnfinished, { operation: unfinished }), 'error');
+        // A rebase or `git am` is refused only while it applies a commit.
+        const replaying = unfinished === 'rebase' || unfinished === 'am';
+        const template = replaying ? labels.operationReplaying : labels.operationUnfinished;
+        toast(formatMessage(template, { operation: unfinished }), 'error');
+        return;
+      }
+      if (error instanceof ApiError && error.code === ERROR_CODES.GIT_CONFLICTS_UNRESOLVED) {
+        toast(labels.conflictsUnresolved, 'error');
         return;
       }
       toast(resolveApiErrorMessage(error, labels.actionError), 'error');
@@ -205,13 +213,6 @@ export function StashSheet({
       ) : null}
     </>
   );
-}
-
-/** The Git command whose unfinished work a stash would have dropped. */
-function unfinishedOperationOf(error: unknown): string | undefined {
-  if (!(error instanceof ApiError)) return undefined;
-  if (error.code !== ERROR_CODES.GIT_OPERATION_UNFINISHED) return undefined;
-  return error.details?.operation;
 }
 
 function isStashChanged(error: unknown): boolean {

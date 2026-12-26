@@ -53,10 +53,13 @@ export const ERROR_CODES = {
   NOTHING_TO_STASH: 'NOTHING_TO_STASH',
   STASH_CONFLICT: 'STASH_CONFLICT',
   /**
-   * The step would drop, or cannot run during, a merge, cherry-pick or revert
-   * that waits for its commit. `details.operation` is that Git command.
+   * The step would lose work of, or cannot run during, a merge, cherry-pick,
+   * revert, rebase or `git am` in progress. `details.operation` is that Git
+   * command.
    */
   GIT_OPERATION_UNFINISHED: 'GIT_OPERATION_UNFINISHED',
+  /** Files are still in conflict, so nothing can be stashed. */
+  GIT_CONFLICTS_UNRESOLVED: 'GIT_CONFLICTS_UNRESOLVED',
   /** Conflicted files to stage still have conflict markers; `details.paths` lists them, one per line. */
   CONFLICT_MARKERS: 'CONFLICT_MARKERS',
   /** The stash a request names is gone from the list, or the list has it more than once. */

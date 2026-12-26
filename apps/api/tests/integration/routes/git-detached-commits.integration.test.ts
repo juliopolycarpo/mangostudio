@@ -144,6 +144,23 @@ describe.skipIf(!hasGit)('commits on a detached HEAD', () => {
     expect(await runFixtureGit(workdir, ['rev-parse', 'refs/heads/kept'])).toBe(tip);
   });
 
+  it.each(SWITCHES)('stops $name during a rebase, before asking', async ({ path, body }) => {
+    const workdir = await createRepo();
+    // Stops with HEAD detached on a commit that no branch has.
+    await expect(
+      runFixtureGit(workdir, ['rebase', '--root', '--force-rebase', '--exec', 'false'])
+    ).rejects.toThrow('expected exit 0');
+    const { send } = await createFixture(workdir);
+
+    const refused = await send('POST', path, body);
+
+    expect(await refused.json()).toMatchObject({
+      code: 'GIT_OPERATION_UNFINISHED',
+      details: { operation: 'rebase' },
+    });
+    expect(refused.status).toBe(409);
+  });
+
   it.each(['refs/tags/kept', 'refs/remotes/origin/kept'])(
     'does not ask when %s has them',
     async (ref) => {
