@@ -14,7 +14,6 @@ import type { Kysely } from 'kysely';
 import type { Database } from '../../../db/types';
 import { publishSettingsInvalidation } from '../../../services/realtime/settings-invalidation';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';
-import { listToolSettingsDescriptors } from '../../tool-settings/application/tool-settings-service';
 import {
   AgentSettingsError,
   assertAgentId,
@@ -170,15 +169,10 @@ async function getEffectiveBuiltInProfiles(
   db: Kysely<Database>,
   userId: string
 ): Promise<ReadonlyArray<StoredAgentProfile>> {
-  const [savedProfiles, defaultProfile, exploreProfile] = await Promise.all([
-    listSavedBuiltInAgentSettings(db, userId),
-    synthesizeBuiltInProfile(db, userId, 'default'),
-    synthesizeBuiltInProfile(db, userId, 'explore'),
-  ]);
-
+  const savedProfiles = await listSavedBuiltInAgentSettings(db, userId);
   return [
-    toStoredBuiltIn(savedProfiles.get('default'), defaultProfile),
-    toStoredBuiltIn(savedProfiles.get('explore'), exploreProfile),
+    toStoredBuiltIn(savedProfiles.get('default'), BUILT_IN_DEFAULT_AGENT),
+    toStoredBuiltIn(savedProfiles.get('explore'), BUILT_IN_EXPLORE_AGENT),
   ];
 }
 
@@ -190,42 +184,22 @@ async function getEffectiveBuiltInProfile(
   const saved = await getSavedBuiltInAgentSettings(db, userId, agentId);
   return toStoredBuiltIn(
     saved,
-    saved?.profile ?? (await synthesizeBuiltInProfile(db, userId, agentId))
+    agentId === 'explore' ? BUILT_IN_EXPLORE_AGENT : BUILT_IN_DEFAULT_AGENT
   );
 }
 
-/** A row that no longer parses shows the synthesized agent, but a save still has to name it. */
+/**
+ * The stored agent, or the built-in one nobody saved. That one carries no
+ * thinking, effort or iteration value: a value here would outrank the request and
+ * the provider's setting. A row that no longer parses also shows the built-in
+ * agent, but a save still has to name its revision.
+ */
 function toStoredBuiltIn(
   saved: SavedBuiltInAgent | undefined,
-  synthesized: AgentProfile
+  builtIn: AgentProfile
 ): StoredAgentProfile {
   return {
-    ...(saved?.profile ?? synthesized),
+    ...(saved?.profile ?? builtIn),
     revision: saved?.revision ?? UNSAVED_AGENT_REVISION,
   };
-}
-
-/**
- * A built-in agent nobody saved. It carries no thinking, effort or iteration
- * value: a value here would outrank the request and the provider's setting.
- */
-async function synthesizeBuiltInProfile(
-  db: Kysely<Database>,
-  userId: string,
-  agentId: BuiltInAgentId
-): Promise<AgentProfile> {
-  const toolSettings = await listToolSettingsDescriptors(db, userId);
-  const baseProfile = getBuiltInBaseProfile(agentId);
-  const toolNames = toolSettings.tools.filter((tool) => tool.enabled).map((tool) => tool.name);
-
-  return {
-    ...baseProfile,
-    toolNames,
-    toolsEnabled: toolNames.length > 0,
-  };
-}
-
-function getBuiltInBaseProfile(agentId: BuiltInAgentId): AgentProfile {
-  if (agentId === 'explore') return BUILT_IN_EXPLORE_AGENT;
-  return BUILT_IN_DEFAULT_AGENT;
 }

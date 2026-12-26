@@ -1,4 +1,5 @@
 import type { AgentProfile } from '@mangostudio/shared/agents';
+import { isMcpToolName } from '@mangostudio/shared/mcp/tool-naming';
 import type { SubagentTracePart } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
@@ -6,7 +7,6 @@ import type { Database } from '../../../db/types';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { safeJsonParse } from '../../../lib/safe-parse';
 import { executeMcpTool } from '../../../services/mcp/tool-bridge';
-import { isMcpToolName } from '../../../services/mcp/tool-naming';
 import { ProviderCredentialRejectedError } from '../../../services/providers/core/provider-credential-rejected';
 import { resolveProviderTypeForModel } from '../../../services/providers/core/provider-registry';
 import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';

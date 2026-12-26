@@ -634,7 +634,7 @@ Open these first:
 - `apps/api/src/services/mcp/connection-manager.ts` (per-user sessions, reconnect)
 - `apps/api/src/services/mcp/tool-bridge.ts` (namespacing + per-turn resolution,
   scoped to the chat's environment)
-- `apps/api/src/services/mcp/tool-naming.ts`, `mcp-secret-bundle.ts`,
+- `apps/shared/src/mcp/tool-naming.ts`, `apps/api/src/services/mcp/mcp-secret-bundle.ts`,
   `secret-transport-guard.ts`
 - `apps/api/src/modules/mcp-servers/http/mcp-server-routes.ts`
 - `apps/shared/src/mcp/`

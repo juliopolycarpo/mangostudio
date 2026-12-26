@@ -46,6 +46,10 @@ export interface ParseAgentMarkdownOptions {
   readonly path?: string;
 }
 
+/**
+ * The built-in agents may use every tool, including those of MCP servers added
+ * later. A saved agent keeps naming `*` until the person unticks a tool.
+ */
 export const BUILT_IN_DEFAULT_AGENT: AgentProfile = Object.freeze({
   id: 'default',
   name: 'Default',
@@ -54,7 +58,7 @@ export const BUILT_IN_DEFAULT_AGENT: AgentProfile = Object.freeze({
   role: 'both',
   source: { type: 'builtin' as const },
   systemPrompt: '',
-  toolNames: [],
+  toolNames: ['*'],
   toolsEnabled: true,
   subagentIds: ['explore'] as const,
   metadata: {},
@@ -69,7 +73,7 @@ export const BUILT_IN_EXPLORE_AGENT: AgentProfile = Object.freeze({
   source: { type: 'builtin' as const },
   systemPrompt:
     'Explore the requested problem space carefully. Gather relevant context, inspect available files or tools when useful, and return a concise, concrete final report.\n\nFinal report requirements:\n- Always end with a "Final Report" section.\n- Include: key findings, relevant file paths, tools/commands used, risks or unknowns, and recommended next steps.\n- Do not make changes unless explicitly asked.',
-  toolNames: [],
+  toolNames: ['*'],
   toolsEnabled: true,
   subagentIds: [],
   metadata: {},

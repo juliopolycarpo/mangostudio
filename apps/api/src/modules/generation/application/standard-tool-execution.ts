@@ -2,6 +2,7 @@ import type { AgentProfile } from '@mangostudio/shared/agents';
 import { isAgentId } from '@mangostudio/shared/agents';
 import type { MultiAgentSettings } from '@mangostudio/shared/app-settings';
 import type { McpElicitationPart } from '@mangostudio/shared/mcp';
+import { isMcpToolName } from '@mangostudio/shared/mcp/tool-naming';
 import type { ToolExecutionSnapshot } from '@mangostudio/shared/tool-executions';
 import type { McpMediaPart, MessagePart, QuestionPart, TodoPart } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
@@ -22,7 +23,6 @@ import {
   resolveMcpCallTimeoutMs,
   resolveMcpToolExecution,
 } from '../../../services/mcp/tool-bridge';
-import { isMcpToolName } from '../../../services/mcp/tool-naming';
 import { isAbortError } from '../../../services/runtime-client/remote-error-details';
 import { executeTool, getSafeEffectiveToolSettings, getTool } from '../../../services/tools';
 import { getRequiredString } from '../../../services/tools/arg-parsing';

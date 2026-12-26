@@ -1,4 +1,5 @@
 import { ERROR_CODES } from '@mangostudio/shared/errors';
+import { isMcpToolName, parseMcpToolName } from '@mangostudio/shared/mcp/tool-naming';
 import type {
   ToolSettingsDescriptor,
   ToolSettingsListResponse,
@@ -12,7 +13,6 @@ import {
   listMcpBridgeTools,
   type McpBridgeTool,
 } from '../../../services/mcp/tool-bridge';
-import { isMcpToolName, parseMcpToolName } from '../../../services/mcp/tool-naming';
 import { publishSettingsInvalidation } from '../../../services/realtime/settings-invalidation';
 import {
   getAllTools,

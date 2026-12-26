@@ -4,6 +4,7 @@
  * onto the shared transition table, so no adapter can invent its own edges.
  */
 
+import { isMcpToolName } from '@mangostudio/shared/mcp/tool-naming';
 import {
   applyToolExecutionTransition,
   createToolExecutionSnapshot,
@@ -16,7 +17,6 @@ import {
 } from '@mangostudio/shared/tool-executions';
 
 import { classifyMcpCallFailure } from '../../../services/mcp/call-failure';
-import { isMcpToolName } from '../../../services/mcp/tool-naming';
 import { isAbortError } from '../../../services/runtime-client/remote-error-details';
 import { ToolArgumentError } from '../../../services/tools/arg-parsing';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';

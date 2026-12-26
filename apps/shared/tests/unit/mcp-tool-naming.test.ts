@@ -6,7 +6,7 @@ import {
   isMcpToolName,
   parseMcpToolName,
   toolNameMatches,
-} from '../../../../src/services/mcp/tool-naming';
+} from '../../src/mcp/tool-naming';
 
 describe('mcp tool naming', () => {
   it('round-trips build and parse', () => {

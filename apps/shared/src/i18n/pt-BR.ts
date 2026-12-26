@@ -797,6 +797,7 @@ export const messages = {
       maxToolIterations: 'Máx. iterações de ferramentas',
       toolsEnabled: 'Ferramentas ativadas',
       toolAllowlist: 'Ferramentas permitidas',
+      allTools: 'Todas as ferramentas, incluindo as adicionadas depois',
       noTools: 'Nenhuma ferramenta disponível.',
       subagents: 'Subagentes permitidos',
       noSubagents: 'Nenhum subagente elegível existe ainda.',

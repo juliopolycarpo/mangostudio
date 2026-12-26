@@ -182,6 +182,7 @@ export const messages: FeatureMessages<'settings'> = {
       maxToolIterations: 'Max tool iterations',
       toolsEnabled: 'Tools enabled',
       toolAllowlist: 'Allowed tools',
+      allTools: 'All tools, including ones added later',
       noTools: 'No tools available.',
       subagents: 'Allowed subagents',
       noSubagents: 'No eligible subagents exist yet.',

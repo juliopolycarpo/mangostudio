@@ -166,7 +166,7 @@ a socket a reverse proxy may already have terminated — so those are not judged
 ## Tool namespacing and per-agent allowlists
 
 Each server tool is exposed as `mcp__<slug>__<tool>`
-(`apps/api/src/services/mcp/tool-naming.ts`). The slug charset forbids underscores, so the
+(`apps/shared/src/mcp/tool-naming.ts`). The slug charset forbids underscores, so the
 first `__` after the `mcp__` prefix unambiguously terminates the slug. Tool descriptions are
 prefixed with `[<server name>]` so the model can tell servers apart.
 
@@ -186,6 +186,21 @@ An agent's tool allowlist (`toolNames`) admits MCP tools three ways:
 A tool must also be enabled in the user's tool settings; a disabled MCP tool never reaches the
 provider. The set of resolved MCP tools is folded into the agent runtime hash, so enabling,
 disabling, or reconfiguring a server invalidates any cached continuation for the next turn.
+
+The built-in agents (Default and Explore) start with `*`, so they can also use servers added or
+switched on later. A turn decides that by name: it connects only to the enabled servers of the
+chat's environment, once. The settings pages list the tools of every server, on every environment,
+so the person can see and switch each one.
+
+In **Settings → Agents**, _All tools, including ones added later_ is `*`. Unticking a tool saves the
+names of the ticked tools instead, taken from the servers listed then. A server that is off or does
+not answer is not listed, so its tools are left out too. Ticking the box again before saving returns
+to `*`.
+
+An agent saved with a list of names keeps it, including the lists that older versions stored when
+a built-in agent was saved for any reason: the hub cannot tell those from a deliberate choice. If a
+server shows as connected but the agent refuses its tools, tick _All tools, including ones added
+later_ on that agent and save.
 
 ## Timeouts and connection lifecycle
 
