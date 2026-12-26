@@ -28,6 +28,7 @@ import {
 import { environmentRepository } from '../../modules/environments/infrastructure/environment-repository';
 import type { RuntimeClient } from '../runtime-client/runtime-client';
 import { getRuntimeClient } from '../runtime-client/runtime-connection-manager';
+import { type McpCallDeadline, startMcpCallDeadline } from './call-deadline';
 import { classifyMcpCallFailure } from './call-failure';
 import { createPendingElicitation } from './elicitation-registry';
 import { mcpEnvSecrets, mcpHeaderSecrets } from './mcp-secret-bundle';
@@ -50,6 +51,13 @@ import {
  * always be the slower of the pair.
  */
 export const RUNTIME_MCP_CALL_GRACE_MS = 5_000;
+
+/**
+ * The longest one tool call waits on its server's forms, all of them together.
+ * The runtime owns the limit (`FORM_WAIT_LIMIT` in its MCP client); the hub adds
+ * the same head start as above, for a runtime that stopped answering.
+ */
+export const RUNTIME_MCP_FORM_WAIT_LIMIT_MS = 30 * 60_000;
 
 /** Cap on delivering one elicitation answer back down; not a user-facing wait. */
 const ELICIT_RESPONSE_TIMEOUT_MS = 10_000;
@@ -181,11 +189,11 @@ function createRuntimeMcpHandle(input: RuntimeMcpHandleInput): McpClientHandle {
   const { runtime, config, options } = input;
   const serverId = config.id;
   /**
-   * Signals of the tool calls currently in flight, by the id the runtime
-   * echoes back. A cancelled call has to cancel the question it raised, and
-   * the answer arrives on a different path than the call that asked it.
+   * The tool calls currently in flight, by the id the runtime echoes back. A
+   * cancelled call has to cancel the question it raised, and the question has to
+   * stop the call's deadline; it arrives on a different path than the call.
    */
-  const activeCalls = new Map<string, AbortSignal | undefined>();
+  const activeCalls = new Map<string, { signal?: AbortSignal; deadline: McpCallDeadline }>();
   let closedByUs = false;
   let forgotten = false;
   let detachEvent: () => void = () => undefined;
@@ -223,7 +231,9 @@ function createRuntimeMcpHandle(input: RuntimeMcpHandleInput): McpClientHandle {
   });
 
   async function answerElicitation(event: RuntimeMcpElicitationEvent): Promise<void> {
-    const signal = activeCalls.get(event.toolCallId);
+    const call = activeCalls.get(event.toolCallId);
+    const signal = call?.signal;
+    call?.deadline.formOpened();
     try {
       const result = await createPendingElicitation({
         userId: options.userId,
@@ -247,6 +257,8 @@ function createRuntimeMcpHandle(input: RuntimeMcpHandleInput): McpClientHandle {
       // tool call's own failure reports this to the turn. Swallow so the
       // fire-and-forget `void answerElicitation` never becomes an unhandled
       // rejection (abort of createPendingElicitation used to).
+    } finally {
+      call?.deadline.formClosed();
     }
   }
 
@@ -311,25 +323,33 @@ function createRuntimeMcpHandle(input: RuntimeMcpHandleInput): McpClientHandle {
         .then(async () => {
           detachAbort();
           signal?.throwIfAborted();
-          if (toolCallId) activeCalls.set(toolCallId, signal);
+          const limit = startMcpCallDeadline({
+            callMs: deadline(callOptions),
+            formMs: RUNTIME_MCP_FORM_WAIT_LIMIT_MS + RUNTIME_MCP_CALL_GRACE_MS,
+            label: `${config.slug}/${name}`,
+          });
+          if (toolCallId) {
+            activeCalls.set(toolCallId, { ...(signal ? { signal } : {}), deadline: limit });
+          }
           try {
-            return await runtime.mcp
-              .callTool(
-                {
-                  serverId,
-                  toolName: name,
-                  args,
-                  ...(toolCallId ? { toolCallId } : {}),
-                  ...(callOptions?.timeoutMs !== undefined
-                    ? { timeoutMs: callOptions.timeoutMs }
-                    : config.timeoutMs !== null
-                      ? { timeoutMs: config.timeoutMs }
-                      : {}),
-                },
-                requestOptions(callOptions, deadline(callOptions))
-              )
-              .catch(noteFailure);
+            const reply = runtime.mcp.callTool(
+              {
+                serverId,
+                toolName: name,
+                args,
+                ...(toolCallId ? { toolCallId } : {}),
+                ...(callOptions?.timeoutMs !== undefined
+                  ? { timeoutMs: callOptions.timeoutMs }
+                  : config.timeoutMs !== null
+                    ? { timeoutMs: config.timeoutMs }
+                    : {}),
+              },
+              // No protocol `timeoutMs`: it could not stop for a form.
+              { signal: signal ? AbortSignal.any([signal, limit.signal]) : limit.signal }
+            );
+            return await limit.bound(reply).catch(noteFailure);
           } finally {
+            limit.dispose();
             if (toolCallId) activeCalls.delete(toolCallId);
           }
         });

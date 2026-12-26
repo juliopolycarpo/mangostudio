@@ -279,6 +279,24 @@ describe('a running tool card’s time limit', () => {
     expect(screen.getByRole('button')).toHaveTextContent(/\d+s of 60s/);
   });
 
+  it('names no limit for a call that waited on a form, which the limit does not count', () => {
+    render(
+      <ToolCallBlock
+        name="mcp__files__scan"
+        args={{}}
+        status="running"
+        execution={snapshot({
+          status: 'running',
+          source: 'mcp',
+          startedAt: Date.now() - 300_000,
+          awaitingUserAt: Date.now() - 290_000,
+          timeoutMs: 60_000,
+        })}
+      />
+    );
+    expect(screen.getByRole('button')).not.toHaveTextContent('60s');
+  });
+
   it('shows the bare clock when the snapshot carries no limit', () => {
     render(
       <ToolCallBlock

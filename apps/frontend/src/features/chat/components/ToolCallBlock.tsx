@@ -133,9 +133,12 @@ export function ToolCallBlock({
   // The limit a timed-out call hit, read from the snapshot the call started
   // under: the tool setting may have changed since, and an MCP call's limit is
   // its server's, which no tool setting records.
+  // A call that waited on a form ran longer than its limit allows for, because
+  // the limit does not run while it waits, so naming the limit would mislead.
+  const limitMs = execution?.awaitingUserAt === undefined ? execution?.timeoutMs : undefined;
   const limitLabel =
-    status === 'timed_out' && execution?.timeoutMs !== undefined
-      ? formatMessage(t.tools.timeLimit, { limit: formatToolLimit(execution.timeoutMs) })
+    status === 'timed_out' && limitMs !== undefined
+      ? formatMessage(t.tools.timeLimit, { limit: formatToolLimit(limitMs) })
       : null;
   const statusDetail = [reasonLabel, limitLabel].filter(Boolean).join(' · ');
   const resultLabels: Record<ResultKind, string> = {
@@ -158,10 +161,10 @@ export function ToolCallBlock({
     ? formatToolElapsed(now - (execution?.startedAt ?? firstSeenRunningAt))
     : null;
   const liveClock =
-    liveElapsed !== null && execution?.timeoutMs !== undefined
+    liveElapsed !== null && limitMs !== undefined
       ? formatMessage(t.tools.elapsedOfLimit, {
           elapsed: liveElapsed,
-          limit: formatToolLimit(execution.timeoutMs),
+          limit: formatToolLimit(limitMs),
         })
       : liveElapsed;
   // Parsed once and shared: the outcome on the row and the raw body below it

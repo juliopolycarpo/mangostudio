@@ -232,6 +232,12 @@ applies a slightly later deadline to the protocol request carrying it. The runti
 fires first, so the error a user sees is the one that can name the server that stopped
 answering.
 
+Neither deadline runs while a [form](#form-elicitation) waits for the person. The tool gets its
+full `timeoutMs` again once no form is open and one was accepted or declined. All the forms of one
+call may wait 30 minutes together; after that the call fails with `the server's form had no answer
+within 30 minutes`. A runtime that does not pause its own limit still ends the call at `timeoutMs`,
+and so does an older hub, 5 seconds later.
+
 ### Capability inspection and lazy connections
 
 Enabled MCP servers are also connected lazily when the chat capability inspector opens. The
@@ -252,7 +258,9 @@ an in-flight tool call, the API parks the request
 (`apps/api/src/services/mcp/elicitation-registry.ts`), streams an `mcp_elicitation_request` SSE
 chunk into the open chat turn, and renders a form card. The user accepts (with field values),
 declines, or cancels via `POST /mcp/elicitations/:id/respond`; that unblocks the awaited MCP
-tool call so it can finish normally.
+tool call so it can finish normally. The tool's time limit [does not run](#timeouts-and-connection-lifecycle) while
+the form waits. Stop, disabling the server, the server exiting and the end of the turn still end
+the wait. Later calls to the same server, from any chat, queue behind the waiting one.
 
 URL-mode elicitation is not declared; the SDK answers an unexpected URL request with a JSON-RPC
 `-32602` error, as the MCP specification requires. If the tool call ends while a form is still
