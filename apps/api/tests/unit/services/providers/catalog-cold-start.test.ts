@@ -292,6 +292,20 @@ describe('an enabled model its provider no longer lists', () => {
     expect(service.getCachedModelMetadata(USER, 'gpt-5.5')?.providerType).toBe('chatgpt');
   });
 
+  it('is offered only by the provider it is enabled for when two list it', async () => {
+    const service = createCatalog({
+      chatgpt: { listed: ['gpt-6.2-sol', 'gpt-6.2-luna'], enabled: ['gpt-6.2-luna'] },
+      openai: { listed: ['gpt-6.2-sol'], enabled: ['gpt-6.2-sol'] },
+    });
+
+    const catalog = await service.getUnifiedModelCatalog(USER);
+
+    expect(catalog.textModels.map((m) => `${m.provider}: ${m.modelId}`)).toEqual([
+      'chatgpt: gpt-6.2-luna',
+      'openai: gpt-6.2-sol',
+    ]);
+  });
+
   it('is not offered when its provider lists nothing, as after a rejected sign-in', async () => {
     const service = createCatalog({
       chatgpt: { listed: [], enabled: ['gpt-6.2-sol'] },

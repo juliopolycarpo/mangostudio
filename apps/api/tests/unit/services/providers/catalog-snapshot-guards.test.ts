@@ -23,7 +23,9 @@ function expectCount(label: string, expected: number, received: number): void {
 }
 
 function metadataRows(enabledModels: string[]): SecretMetadataRow[] {
-  return [{ enabledModels: JSON.stringify(enabledModels) }] as unknown as SecretMetadataRow[];
+  return [
+    { provider: 'gemini', enabledModels: JSON.stringify(enabledModels) },
+  ] as unknown as SecretMetadataRow[];
 }
 
 function textProvider(models = [TEXT_MODEL]): AIProvider {
