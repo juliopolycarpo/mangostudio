@@ -194,8 +194,21 @@ export const messages: FeatureMessages<'library'> = {
       edit: {
         title: 'Edit before adopting',
         description:
-          'Write the final text; it becomes the adopted version, a copy that exists nowhere yet.',
+          'Start from a version or write the final text; it becomes the adopted version, a copy that exists nowhere yet.',
         placeholder: 'Final content',
+        startFrom: 'Start from a version',
+        startFromNone: 'Choose a version',
+        loading: 'Reading that version…',
+        loadError: 'That version could not be read.',
+        retry: 'Try again',
+        tooLarge:
+          'That version is over 512 KB, too large to edit here. It can be adopted as it is.',
+        notText:
+          'That version is not valid UTF-8 text, so editing it here would damage it. It can be adopted as it is.',
+        replaceTitle: 'Replace your text with version {version}?',
+        replaceHint: 'What you wrote will be lost.',
+        replace: 'Replace my text',
+        keep: 'Keep my text',
         unavailable: 'A skill is a directory and cannot be adopted from edited text.',
         empty: 'Write the content before continuing.',
       },

@@ -2872,8 +2872,21 @@ export const messages = {
       edit: {
         title: 'Editar antes de adotar',
         description:
-          'Escreva o texto final; ele vira a versão adotada, sem existir em lugar nenhum ainda.',
+          'Parta de uma versão ou escreva o texto final; ele vira a versão adotada, sem existir em lugar nenhum ainda.',
         placeholder: 'Conteúdo final',
+        startFrom: 'Partir de uma versão',
+        startFromNone: 'Escolha uma versão',
+        loading: 'Lendo essa versão…',
+        loadError: 'Não foi possível ler essa versão.',
+        retry: 'Tentar de novo',
+        tooLarge:
+          'Essa versão passa de 512 KB, grande demais para editar aqui. Ela pode ser adotada como está.',
+        notText:
+          'Essa versão não é um texto UTF-8 válido, então editá-la aqui a danificaria. Ela pode ser adotada como está.',
+        replaceTitle: 'Substituir seu texto pela versão {version}?',
+        replaceHint: 'O que você escreveu será perdido.',
+        replace: 'Substituir meu texto',
+        keep: 'Manter meu texto',
         unavailable: 'Uma skill é um diretório e não pode ser adotada a partir de texto editado.',
         empty: 'Escreva o conteúdo antes de continuar.',
       },

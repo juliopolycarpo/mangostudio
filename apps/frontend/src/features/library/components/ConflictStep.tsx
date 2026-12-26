@@ -16,14 +16,14 @@
 import type { PropagationPreview, PropagationPreviewEntry } from '@mangostudio/shared/library';
 
 import { Badge } from '@/components/ui/Badge';
-import { Textarea } from '@/components/ui/Textarea';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
-import { resolutionFor, type WizardDraft } from '../propagation';
+import { type ResolutionDetail, resolutionFor, type WizardDraft } from '../propagation';
 import { ChoiceRow } from './ChoiceRow';
 import { ContentGroupList } from './ContentGroupList';
+import { EditBox } from './EditBox';
 import { InlineNote } from './InlineNote';
 
 interface ConflictStepProps {
@@ -33,7 +33,7 @@ interface ConflictStepProps {
   readonly onResolve: (
     resourceKey: string,
     resolution: 'adopt-group' | 'keep-per-location' | 'edit-then-adopt',
-    detail?: { winnerContentHash?: string; editedContent?: string }
+    detail?: ResolutionDetail
   ) => void;
 }
 
@@ -177,23 +177,12 @@ function EditOption({
         <span className="block text-fg-muted text-xs">{l.conflict.edit.description}</span>
       </ChoiceRow>
       {editing && (
-        <div className="space-y-2 px-3 pt-1 pb-2">
-          <Textarea
-            value={choice.editedContent ?? ''}
-            onChange={(event) =>
-              onResolve(entry.resourceKey, 'edit-then-adopt', {
-                editedContent: event.target.value,
-              })
-            }
-            placeholder={l.conflict.edit.placeholder}
-            aria-label={l.conflict.edit.placeholder}
-            rows={8}
-            className="app-scrollbar font-mono text-xs"
-          />
-          {(choice.editedContent ?? '').trim().length === 0 && (
-            <InlineNote tone="warning">{l.conflict.edit.empty}</InlineNote>
-          )}
-        </div>
+        <EditBox
+          entry={entry}
+          text={choice.editedContent ?? ''}
+          base={choice.editBase}
+          onEdit={(detail) => onResolve(entry.resourceKey, 'edit-then-adopt', detail)}
+        />
       )}
     </>
   );

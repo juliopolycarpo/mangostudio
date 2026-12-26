@@ -30,6 +30,23 @@ export interface ResourceResolution {
   readonly winnerContentHash?: string;
   /** Stays while another version is chosen, so looking around does not lose it. */
   readonly editedContent?: string;
+  /**
+   * The version the edit box was last filled from. Text equal to it holds no work
+   * of the person's, so another version may take its place without asking.
+   */
+  readonly editBase?: EditBase;
+}
+
+/** What comes with a choice of resolution. */
+export interface ResolutionDetail {
+  readonly winnerContentHash?: string;
+  readonly editedContent?: string;
+  readonly editBase?: EditBase;
+}
+
+export interface EditBase {
+  readonly contentHash: string;
+  readonly content: string;
 }
 
 export interface WizardDraft {

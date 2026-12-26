@@ -25,6 +25,7 @@ import {
   destinationKey,
   initialDraft,
   operationKey,
+  type ResolutionDetail,
   type WizardDraft,
   type WizardStep,
 } from '../propagation';
@@ -52,7 +53,7 @@ export interface PropagationController {
   readonly setResolution: (
     resourceKey: string,
     resolution: PropagationResolution,
-    detail?: { winnerContentHash?: string; editedContent?: string }
+    detail?: ResolutionDetail
   ) => void;
   readonly toggleDestination: (environmentId: string, locationId: LibraryLocationId) => void;
   readonly setStrategy: (
@@ -164,16 +165,12 @@ export function usePropagation(request: PropagationPreviewRequest): PropagationC
   const backupUndo = useBackupUndo();
 
   const setResolution = useCallback(
-    (
-      resourceKey: string,
-      resolution: PropagationResolution,
-      detail?: { winnerContentHash?: string; editedContent?: string }
-    ) => {
+    (resourceKey: string, resolution: PropagationResolution, detail?: ResolutionDetail) => {
       setDraft((current) => {
         if (!current) return current;
         // The typed text outlives a look at another version. The winner does not: the
         // review would show it as the content of an edit.
-        const typed = current.resolutions[resourceKey]?.editedContent;
+        const { editedContent: typed, editBase } = current.resolutions[resourceKey] ?? {};
         return {
           ...current,
           resolutions: {
@@ -181,10 +178,12 @@ export function usePropagation(request: PropagationPreviewRequest): PropagationC
             [resourceKey]: {
               resolution,
               ...(typed !== undefined && { editedContent: typed }),
+              ...(editBase && { editBase }),
               ...(detail?.winnerContentHash !== undefined && {
                 winnerContentHash: detail.winnerContentHash,
               }),
               ...(detail?.editedContent !== undefined && { editedContent: detail.editedContent }),
+              ...(detail?.editBase && { editBase: detail.editBase }),
             },
           },
         };
