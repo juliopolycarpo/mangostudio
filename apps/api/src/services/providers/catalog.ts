@@ -10,6 +10,7 @@ import type { ProviderType } from '@mangostudio/shared/types';
 import { setBounded } from '@mangostudio/shared/utils/bounded-map';
 
 import { parseStringArray } from '../../utils/json';
+import { publishModelCatalogInvalidation } from '../realtime/settings-invalidation';
 import { listAllSecretMetadata } from '../secret-store/metadata';
 import { MODEL_LIST_RETRY_MS } from './core/model-cache';
 import { PROVIDER_PROBE_TIMEOUT_MS, withPromiseTimeout } from './core/probe-timeout';
@@ -455,6 +456,7 @@ const unifiedCatalogService = createUnifiedModelCatalogService();
 onConfigFileConnectorsChanged((provider) => {
   invalidateProviderRuntimeCache(provider);
   unifiedCatalogService.invalidate();
+  publishModelCatalogInvalidation(undefined);
 });
 
 export const getUnifiedModelCatalog =

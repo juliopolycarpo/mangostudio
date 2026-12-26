@@ -1,11 +1,11 @@
 /**
  * Publishes settings invalidation events on the realtime bus.
  *
- * The `settings` topic is shared by three modules (app-settings,
- * provider-settings, tool-settings), each owning one section, so the mapping
- * lives beside the bus instead of inside any one of them.
+ * The `settings` topic is shared by several modules, each owning one section,
+ * so the mapping lives beside the bus instead of inside any one of them.
  */
 import {
+  type RealtimeInvalidateEvent,
   RealtimeWriterIdSchema,
   SETTINGS_TOPIC,
   type SettingsScope,
@@ -33,12 +33,30 @@ export function publishSettingsInvalidation(
   // subscriber to reach anyway.
   if (userId.length === 0) return;
 
-  getRealtimeBus().publish(userId, {
+  getRealtimeBus().publish(userId, settingsEvent(scope, writerId));
+}
+
+/**
+ * Announces that the models and connectors an account sees changed. `userId` is
+ * undefined for a connector every account shares, which reaches them all.
+ *
+ * @example publishModelCatalogInvalidation(connector.userId ?? undefined, writerId);
+ */
+export function publishModelCatalogInvalidation(
+  userId: string | undefined,
+  writerId?: string
+): void {
+  if (userId === undefined) getRealtimeBus().broadcast(settingsEvent('models', writerId));
+  else publishSettingsInvalidation(userId, 'models', writerId);
+}
+
+function settingsEvent(scope: SettingsScope, writerId?: string): RealtimeInvalidateEvent {
+  return {
     type: 'invalidate',
     topic: SETTINGS_TOPIC,
     scopes: [scope],
     ...(writerId !== undefined && Value.Check(RealtimeWriterIdSchema, writerId)
       ? { writerId }
       : {}),
-  });
+  };
 }

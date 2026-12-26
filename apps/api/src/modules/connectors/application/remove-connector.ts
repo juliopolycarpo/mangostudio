@@ -12,6 +12,7 @@ import {
   runExclusiveConfigFileWork,
   runExclusiveEnvironmentKeyWork,
 } from '../../../services/providers/core/secret-service';
+import { publishModelCatalogInvalidation } from '../../../services/realtime/settings-invalidation';
 import { isReadOnlySharedConnector } from '../domain/connector';
 import { getChatGptTokenService } from '../infrastructure/chatgpt/token-service';
 import {
@@ -60,7 +61,8 @@ async function removeFileConnector(userId: string, id: string): Promise<void> {
 /** Removes a connector and returns what the keychain would not give up of its key. */
 export async function removeConnector(
   userId: string,
-  id: string
+  id: string,
+  writerId?: string
 ): Promise<StoredSecretsLeft | undefined> {
   const meta = await getSecretMetadataById(id, userId);
   if (!meta) throw new ConnectorNotFoundError();
@@ -85,6 +87,7 @@ export async function removeConnector(
   const affectedUserId = meta.userId ?? undefined;
   invalidateProviderModelCache(meta.provider as ProviderType, affectedUserId);
   invalidateUnifiedCatalog(affectedUserId);
+  publishModelCatalogInvalidation(affectedUserId, writerId);
 
   connectorLogger.info('connector_deleted', { id, provider: meta.provider, source: meta.source });
   return secretsLeft;

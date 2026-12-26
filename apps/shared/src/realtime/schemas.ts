@@ -3,11 +3,11 @@ import Type, { type Static } from 'typebox';
 import { ApiErrorResponseSchema } from '../errors/schemas';
 
 /**
- * Settings invalidation sections. The first five are the settings pages; the
- * last is the tool identity registry, which shares the topic because it is
- * one more per-user preference store — but it is read far outside settings, so
- * its subscriber lives with the identity query rather than on the settings
- * layout.
+ * Settings invalidation sections. The first five are the settings pages.
+ * `models` is what a connector change moves: the model list and the connectors.
+ * `tool-identity` is the tool identity registry, which shares the topic because
+ * it is one more per-user preference store — but it is read far outside
+ * settings, so its subscriber lives with the identity query.
  */
 export const SettingsScopeSchema = Type.Union([
   Type.Literal('app'),
@@ -15,6 +15,7 @@ export const SettingsScopeSchema = Type.Union([
   Type.Literal('tool'),
   Type.Literal('agent'),
   Type.Literal('mcp'),
+  Type.Literal('models'),
   Type.Literal('tool-identity'),
 ]);
 export type SettingsScope = Static<typeof SettingsScopeSchema>;

@@ -107,7 +107,15 @@ describe('realtime topic helpers', () => {
   });
 
   it('exposes scope lists derived from schemas', () => {
-    expect(SETTINGS_SCOPES).toEqual(['app', 'provider', 'tool', 'agent', 'mcp', 'tool-identity']);
+    expect(SETTINGS_SCOPES).toEqual([
+      'app',
+      'provider',
+      'tool',
+      'agent',
+      'mcp',
+      'models',
+      'tool-identity',
+    ]);
     expect(GIT_SCOPES).toContain('state');
     expect(GIT_SCOPES).toContain('github');
     expect(GIT_SCOPES).toHaveLength(7);

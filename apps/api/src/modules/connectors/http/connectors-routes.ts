@@ -9,6 +9,7 @@ import {
   UpdateConnectorModelsBodySchema,
 } from '@mangostudio/shared/connectors';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
+import { REALTIME_WRITER_ID_HEADER } from '@mangostudio/shared/realtime';
 import { Elysia, status, t } from 'elysia';
 
 import { apiErrorStatus } from '../../../lib/api-error-status';
@@ -112,22 +113,30 @@ export const connectorRoutes = new Elysia()
     return listConnectors(user?.id ?? '');
   })
 
-  .post('/connectors', { body: AddConnectorBodySchema }, async ({ body, user }) => {
+  .post('/connectors', { body: AddConnectorBodySchema }, async ({ body, headers, user }) => {
     try {
-      return await addConnector(user?.id ?? '', body);
+      return await addConnector(user?.id ?? '', body, headers[REALTIME_WRITER_ID_HEADER]);
     } catch (error) {
       return handleConnectorError(error);
     }
   })
 
-  .delete('/connectors/:id', { params: t.Object({ id: t.String() }) }, async ({ params, user }) => {
-    try {
-      const secretsLeft = await removeConnector(user?.id ?? '', params.id);
-      return { success: true as const, ...(secretsLeft && { secretsLeft }) };
-    } catch (error) {
-      return handleConnectorError(error);
+  .delete(
+    '/connectors/:id',
+    { params: t.Object({ id: t.String() }) },
+    async ({ headers, params, user }) => {
+      try {
+        const secretsLeft = await removeConnector(
+          user?.id ?? '',
+          params.id,
+          headers[REALTIME_WRITER_ID_HEADER]
+        );
+        return { success: true as const, ...(secretsLeft && { secretsLeft }) };
+      } catch (error) {
+        return handleConnectorError(error);
+      }
     }
-  })
+  )
 
   .put(
     '/connectors/:id/models',
@@ -135,9 +144,14 @@ export const connectorRoutes = new Elysia()
       params: t.Object({ id: t.String() }),
       body: UpdateConnectorModelsBodySchema,
     },
-    async ({ params, body, user }) => {
+    async ({ params, body, headers, user }) => {
       try {
-        await updateConnectorModels(user?.id ?? '', params.id, body.enabledModels);
+        await updateConnectorModels(
+          user?.id ?? '',
+          params.id,
+          body.enabledModels,
+          headers[REALTIME_WRITER_ID_HEADER]
+        );
         return { success: true as const };
       } catch (error) {
         return handleConnectorError(error);
