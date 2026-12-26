@@ -7,6 +7,7 @@
 import { describe, expect, it, jest } from 'bun:test';
 
 import type { ChatAttachment } from '@mangostudio/shared/chat';
+import { en } from '@mangostudio/shared/i18n';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -24,6 +25,15 @@ function renderComposer(overrides: Partial<React.ComponentProps<typeof InputBar>
 }
 
 describe('composer editing', () => {
+  // Below `sm` the word is not drawn and only an icon is left, which names nothing. No
+  // stylesheet is applied here, so the name is read from where CSS cannot take it away.
+  it('names Send by itself, not by a word a phone does not draw', () => {
+    renderComposer({ chatId: 'chat-1' });
+
+    const send = screen.getByRole('button', { name: en.chat.input.send });
+    expect(send).toHaveAttribute('aria-label', en.chat.input.send);
+  });
+
   it('sends on Enter and breaks the line on Shift+Enter', async () => {
     const user = userEvent.setup();
     const { props } = renderComposer({ chatId: 'chat-1' });

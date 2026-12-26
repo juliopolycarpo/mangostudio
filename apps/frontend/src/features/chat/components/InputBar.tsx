@@ -873,6 +873,8 @@ export function InputBar({
                   size="sm"
                   disabled={disabled || cannotSubmit || !prompt.trim()}
                   aria-describedby={uploadHoldsSend ? uploadHoldId : undefined}
+                  // The words are not drawn below `sm`, and an icon names nothing.
+                  aria-label={t.chat.input.send}
                   className="shrink-0"
                 >
                   <span className="hidden sm:inline">{t.chat.input.send}</span>
