@@ -17,7 +17,6 @@ import {
   type SubagentRuntimeInput,
 } from '../../../../src/modules/generation/application/subagent-runner';
 import { SUBAGENT_MODEL_UNAVAILABLE_CODE } from '../../../../src/modules/generation/application/subagent-turn-types';
-import { invalidateProviderRoutingCache } from '../../../../src/services/providers/core/provider-registry';
 import { ensureTestUsers, insertTestConnector } from '../../../support/factories';
 import {
   FakeAgentProvider,
@@ -74,7 +73,6 @@ async function pinSubagentModel(model: string | undefined): Promise<void> {
 /** Removes a connector the way `removeConnector` does: row gone, routing cache dropped. */
 async function revokeConnector(connectorId: string): Promise<void> {
   await getDb().deleteFrom('secret_metadata').where('id', '=', connectorId).execute();
-  invalidateProviderRoutingCache(USER_ID);
 }
 
 /** Both models route to it, and it answers with the model it was asked to run. */
@@ -111,7 +109,6 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await getDb().deleteFrom('secret_metadata').where('userId', '=', USER_ID).execute();
-  invalidateProviderRoutingCache(USER_ID);
 });
 
 describe('subagent pinned to a model whose connector was revoked', () => {

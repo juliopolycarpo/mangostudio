@@ -19,7 +19,6 @@ import { respondStreamRoutes } from '../../../src/modules/generation/http/respon
 import { apiKeyGuard } from '../../../src/plugins/api-key-guard';
 import { requireAuth } from '../../../src/plugins/auth-middleware';
 import { authRoutes } from '../../../src/routes/auth';
-import { invalidateProviderRoutingCache } from '../../../src/services/providers/core/provider-registry';
 import type {
   AgentEvent,
   AgentTurnRequest,
@@ -141,7 +140,6 @@ beforeEach(async () => {
   installProvider(new EndlessProvider());
   owner = await signUp();
   await insertTestConnector(owner.userId, { enabledModels: [MODEL] });
-  invalidateProviderRoutingCache(owner.userId);
   apiKey = await createUsableApiKey(owner.userId, 'full');
   keyed = { [API_KEY_HEADER]: apiKey.key };
 });

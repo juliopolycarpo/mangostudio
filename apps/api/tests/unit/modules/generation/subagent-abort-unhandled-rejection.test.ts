@@ -15,7 +15,6 @@ import {
   runSubagentTurn,
   type SubagentRuntimeInput,
 } from '../../../../src/modules/generation/application/subagent-runner';
-import { invalidateProviderRoutingCache } from '../../../../src/services/providers/core/provider-registry';
 import type {
   AgentEvent,
   AgentTurnRequest,
@@ -103,7 +102,6 @@ beforeEach(async () => {
 afterEach(async () => {
   process.off('unhandledRejection', recordUnhandled);
   await getDb().deleteFrom('secret_metadata').where('userId', '=', USER_ID).execute();
-  invalidateProviderRoutingCache(USER_ID);
 });
 
 describe('subagent stop and deadline', () => {

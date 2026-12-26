@@ -89,15 +89,14 @@ function catchBlocksFor(text: string): string[] {
 
 describe('application-layer callers', () => {
   test('resolve their model through resolveModel, so the guard cannot be bypassed', () => {
-    // Anything that resolves a provider for a stored model id has to go through
-    // `resolveModel` or `getProviderForModel`; the first carries the guard and
-    // the second is only ever reached with an id `resolveModel` already cleared.
+    // A turn's provider comes from the model `resolveModel` cleared, never from
+    // a stored id or a connector looked up on the side.
     const providerResolvers = SOURCES.filter(
       (file) =>
-        !file.path.startsWith('services/providers/') &&
-        file.text.includes('getProviderForModel(') &&
-        !file.path.includes('/http/')
+        /^(?:modules\/(?:chats|generation)|services\/tools)\//.test(file.path) &&
+        file.text.includes('getProvider(')
     );
+    expect(providerResolvers.length).toBeGreaterThan(5);
 
     for (const file of providerResolvers) {
       expect(`${file.path}: ${file.text.includes('resolveModel')}`).toBe(`${file.path}: true`);

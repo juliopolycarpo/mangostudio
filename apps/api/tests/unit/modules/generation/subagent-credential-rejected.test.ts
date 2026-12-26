@@ -16,7 +16,6 @@ import {
   runSubagentTurn,
   type SubagentRuntimeInput,
 } from '../../../../src/modules/generation/application/subagent-runner';
-import { invalidateProviderRoutingCache } from '../../../../src/services/providers/core/provider-registry';
 import { ensureTestUsers, insertTestConnector } from '../../../support/factories';
 import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 import {
@@ -90,7 +89,6 @@ beforeAll(async () => {
 
 afterEach(async () => {
   await getDb().deleteFrom('secret_metadata').where('userId', '=', USER_ID).execute();
-  invalidateProviderRoutingCache(USER_ID);
 });
 
 describe.each(KEY_REJECTING_PROVIDER_TYPES)(

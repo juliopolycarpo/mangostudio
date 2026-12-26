@@ -25,7 +25,6 @@ import {
   readOperation,
 } from '../../../src/modules/operations/application/product-operation';
 import { drainProductOperationWork } from '../../../src/modules/operations/application/product-operation-work';
-import { invalidateProviderRoutingCache } from '../../../src/services/providers/core/provider-registry';
 import type {
   AgentEvent,
   AgentTurnRequest,
@@ -110,7 +109,6 @@ beforeEach(async () => {
   user = await insertTestUser();
   chatId = (await insertTestChat(user.id)).id;
   await insertTestConnector(user.id, { enabledModels: ['operation-test'] });
-  invalidateProviderRoutingCache(user.id);
   provider = new ControlledProvider();
   installProvider(provider);
   const harness = createAuthenticatedApiTestApp(

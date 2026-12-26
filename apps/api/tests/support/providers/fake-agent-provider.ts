@@ -9,7 +9,6 @@ import type { ProviderType } from '@mangostudio/shared/types';
 
 import {
   getProvider,
-  invalidateProviderRoutingCache,
   registerProvider,
 } from '../../../src/services/providers/core/provider-registry';
 import type {
@@ -93,7 +92,6 @@ export function useProviderOverride(): (provider: AIProvider) => void {
   afterEach(() => {
     for (const original of originals.values()) registerProvider(original);
     originals.clear();
-    invalidateProviderRoutingCache();
   });
 
   return (provider) => {

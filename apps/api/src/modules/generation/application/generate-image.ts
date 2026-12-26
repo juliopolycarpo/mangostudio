@@ -6,7 +6,7 @@ import { runDurably } from '../../../db/durability';
 import type { Database } from '../../../db/types';
 import { recordProviderTurn } from '../../../services/providers/core/provider-observability';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
-import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
+import { getProvider } from '../../../services/providers/core/provider-registry';
 import { generateId } from '../../../utils/id';
 import { assertChatOwnership } from '../../chats/domain/chat-ownership';
 import { chatHasUserMessage } from '../../messages/infrastructure/message-repository';
@@ -80,7 +80,7 @@ async function writeImageReply(
     type: 'image',
   });
 
-  const provider = await getProviderForResolvedModel({ modelId, providerType }, input.userId);
+  const provider = getProvider(providerType);
   if (!provider.generateImage) {
     throw new ImageProviderNotSupportedError();
   }

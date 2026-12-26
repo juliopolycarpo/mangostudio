@@ -9,7 +9,7 @@ import {
 } from '../../../services/providers/core/context-policy';
 import { generateTextWithIdleDeadline } from '../../../services/providers/core/generate-text-with-idle-deadline';
 import { GenerationDeadlineError } from '../../../services/providers/core/generation-deadline';
-import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
+import { getProvider } from '../../../services/providers/core/provider-registry';
 import { generateId } from '../../../utils/id';
 import { runTrackedReply } from '../../generation/application/reply-shutdown';
 import { resolveModel } from '../../generation/application/resolve-model';
@@ -133,7 +133,7 @@ function formatSummaryPrompt(history: Awaited<ReturnType<typeof loadHistory>>): 
 
 async function generateSummary(params: {
   modelName: string;
-  providerType?: ProviderType;
+  providerType: ProviderType;
   userId: string;
   chatId: string;
   signal?: AbortSignal;
@@ -142,10 +142,7 @@ async function generateSummary(params: {
   const history = await loadHistory(params.chatId, {}, params.db);
   if (history.length === 0) throw new EmptyChatCompactionError(params.chatId);
 
-  const provider = await getProviderForResolvedModel(
-    { modelId: params.modelName, providerType: params.providerType },
-    params.userId
-  );
+  const provider = getProvider(params.providerType);
   // A summary of a long chat can take minutes, so it is bounded by the vendor's
   // silence rather than by a whole-response deadline.
   const result = await runTrackedReply(params.userId, params.signal, (signal) =>

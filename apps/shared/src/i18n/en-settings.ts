@@ -1100,7 +1100,6 @@ export const messages: FeatureMessages<'settings'> = {
       caches: {
         sdkClient: 'SDK client',
         preparedRuntime: 'Prepared runtime',
-        providerRoute: 'Provider route',
       },
       operations: {
         healthcheck: 'Healthcheck',

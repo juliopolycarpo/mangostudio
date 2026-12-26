@@ -1737,7 +1737,6 @@ export const messages = {
       caches: {
         sdkClient: 'Cliente SDK',
         preparedRuntime: 'Runtime preparado',
-        providerRoute: 'Roteamento do provider',
       },
       operations: {
         healthcheck: 'Healthcheck',

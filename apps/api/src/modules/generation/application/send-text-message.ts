@@ -5,8 +5,8 @@ import type { Database } from '../../../db/types';
 import { generateTextWithIdleDeadline } from '../../../services/providers/core/generate-text-with-idle-deadline';
 import { GenerationDeadlineError } from '../../../services/providers/core/generation-deadline';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
+import { getProvider } from '../../../services/providers/core/provider-registry';
 import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';
-import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { generateId } from '../../../utils/id';
 import { resolveProviderRuntimeAttachments } from '../../attachments/application/runtime-attachment-resolver';
 import { assertChatAttachmentIdsAvailable } from '../../attachments/infrastructure/attachment-repository';
@@ -119,7 +119,7 @@ async function writeTextReply(
     type: 'text',
     needsCapabilities: attachmentIds.length > 0,
   });
-  const provider = await getProviderForResolvedModel({ modelId, providerType }, input.userId);
+  const provider = getProvider(providerType);
   const warmupPromise = warmProviderForRequest(provider.providerType, {
     userId: input.userId,
     modelName: modelId,

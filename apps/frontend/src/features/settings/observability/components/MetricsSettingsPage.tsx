@@ -157,7 +157,6 @@ export function MetricsSettingsPage() {
   const cacheLabels: Record<ProviderCacheName, string> = {
     'sdk-client': labels.caches.sdkClient,
     'prepared-runtime': labels.caches.preparedRuntime,
-    'provider-route': labels.caches.providerRoute,
   };
   const operationLabels = probeOperationLabels(labels.operations);
 

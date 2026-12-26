@@ -132,7 +132,6 @@ describe('Observability settings pages', () => {
             caches: [
               { cacheName: 'sdk-client', hits: 8, misses: 2, hitRate: 0.8 },
               { cacheName: 'prepared-runtime', hits: 3, misses: 1, hitRate: 0.75 },
-              { cacheName: 'provider-route', hits: 5, misses: 1, hitRate: 5 / 6 },
             ],
             probeTimeouts: [
               { operation: 'healthcheck', timeoutCount: 1 },
@@ -167,7 +166,6 @@ describe('Observability settings pages', () => {
             caches: [
               { cacheName: 'sdk-client', hits: 0, misses: 0, hitRate: 0 },
               { cacheName: 'prepared-runtime', hits: 0, misses: 0, hitRate: 0 },
-              { cacheName: 'provider-route', hits: 0, misses: 0, hitRate: 0 },
             ],
             probeTimeouts: [
               { operation: 'healthcheck', timeoutCount: 0 },
@@ -207,7 +205,6 @@ describe('Observability settings pages', () => {
             caches: [
               { cacheName: 'sdk-client', hits: 4, misses: 1, hitRate: 0.8 },
               { cacheName: 'prepared-runtime', hits: 0, misses: 0, hitRate: 0 },
-              { cacheName: 'provider-route', hits: 0, misses: 0, hitRate: 0 },
             ],
             probeTimeouts: [
               { operation: 'healthcheck', timeoutCount: 0 },
@@ -223,7 +220,7 @@ describe('Observability settings pages', () => {
     await screen.findByText('OpenAI');
     expect(screen.getByText('80%')).toBeInTheDocument();
     expect(screen.queryByText('0%')).not.toBeInTheDocument();
-    expect(screen.getAllByText('—')).toHaveLength(2);
+    expect(screen.getAllByText('—')).toHaveLength(1);
     // The heading already says "Probe timeouts: 0".
     expect(screen.getByText('Probe timeouts: 0')).toBeInTheDocument();
     expect(screen.queryByText('Probe timeouts by operation')).not.toBeInTheDocument();
@@ -240,7 +237,6 @@ describe('Observability settings pages', () => {
             caches: [
               { cacheName: 'sdk-client', hits: 4, misses: 1, hitRate: 0.8 },
               { cacheName: 'prepared-runtime', hits: 0, misses: 0, hitRate: 0 },
-              { cacheName: 'provider-route', hits: 0, misses: 0, hitRate: 0 },
             ],
             probeTimeouts: [
               { operation: 'healthcheck', timeoutCount: 0 },
