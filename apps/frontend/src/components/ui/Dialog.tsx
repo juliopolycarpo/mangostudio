@@ -71,7 +71,8 @@ type DialogProps = DialogName & {
   /**
    * Wraps the header, body and footer in a `<form>`, so the footer's submit
    * button submits it. The dialog calls `preventDefault` before the handler, so
-   * a submit (Enter in a field included) never navigates the document.
+   * a submit (Enter in a field included) never navigates the document, and keeps
+   * the event to itself, so a form that the dialog is written in is not submitted.
    */
   readonly onSubmit?: FormEventHandler<HTMLFormElement>;
   /** Escape and a click on the backdrop. Not called while `closeDisabled`. */
@@ -259,6 +260,8 @@ export function Dialog({
           <form
             onSubmit={(event) => {
               event.preventDefault();
+              // React bubbles through a portal to where the dialog is written.
+              event.stopPropagation();
               onSubmit(event);
             }}
             className="flex min-h-0 flex-1 flex-col"
