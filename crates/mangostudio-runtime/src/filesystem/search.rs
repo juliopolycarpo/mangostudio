@@ -96,7 +96,7 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
     policy.check(&params.cwd)?;
     policy.check(&search.root)?;
     let matcher = compile_glob(&params.pattern, &params.cwd)?;
-    let dot_rule = DotRule::new(&params.pattern);
+    let dot_rule = DotRule::for_search(&params.pattern, &search);
     let mut dependencies = DependencyRule::new(&params.pattern, &search.root);
     let mut matches = Vec::with_capacity(params.max_results.min(5_000));
     let mut truncated = false;
@@ -272,10 +272,10 @@ pub(super) fn grep(
         // would find the files directly in the folder only.
         let positive = filter.trim_start_matches('!');
         let by_name = !positive.contains(std::path::is_separator);
-        let dot_rule = if by_name {
+        let dot_rule = if by_name && !is_excluding(filter) {
             DotRule::new(&format!("**/{positive}"))
         } else {
-            DotRule::new(filter)
+            DotRule::for_search(filter, &search)
         };
         let mut dependencies = DependencyRule::new(filter, &search.root);
         let mut candidates = 0usize;
@@ -396,40 +396,23 @@ pub(super) fn grep(
     Ok(result)
 }
 
-enum PathGlob {
-    Whole {
-        matcher: globset::GlobMatcher,
-        negated: bool,
-        depth: Option<usize>,
-    },
-    LeadingNegation {
-        first_component: globset::GlobMatcher,
-        remainder: globset::GlobMatcher,
-    },
+/// A compiled path glob. A leading `!` excludes what the rest of the pattern matches against the
+/// whole path.
+struct PathGlob {
+    matcher: globset::GlobMatcher,
+    excluding: bool,
 }
 
 impl PathGlob {
     fn is_match(&self, path: &str) -> bool {
-        match self {
-            Self::LeadingNegation {
-                first_component,
-                remainder,
-            } => {
-                let (first, remainder_path) = path.split_once('/').unwrap_or((path, ""));
-                !first_component.is_match(first) && remainder.is_match(remainder_path)
-            }
-            Self::Whole {
-                matcher,
-                negated,
-                depth,
-            } => {
-                if depth.is_some_and(|depth| path.split('/').count() != depth) {
-                    return false;
-                }
-                matcher.is_match(path) != *negated
-            }
-        }
+        self.matcher.is_match(path) != self.excluding
     }
+}
+
+/// Whether `pattern` names what it does not want: an odd number of leading `!`.
+fn is_excluding(pattern: &str) -> bool {
+    let marks = pattern.len() - pattern.trim_start_matches('!').len();
+    marks % 2 == 1
 }
 
 struct SearchRoot {
@@ -450,9 +433,7 @@ impl SearchRoot {
 }
 
 fn search_root(pattern: &str, cwd: &Path) -> SearchRoot {
-    let positive = pattern.trim_start_matches('!');
-    let negated = (pattern.len() - positive.len()) % 2 == 1;
-    let positive = positive.trim_end_matches('/');
+    let positive = pattern.trim_start_matches('!').trim_end_matches('/');
     let explicit_current = positive.starts_with("./");
     let positive = positive.strip_prefix("./").unwrap_or(positive);
     let path = Path::new(positive);
@@ -475,7 +456,7 @@ fn search_root(pattern: &str, cwd: &Path) -> SearchRoot {
     }
     // A relative negative pattern matches entries outside its positive fixed
     // prefix, so it must retain the caller's original scan root.
-    if negated && !absolute {
+    if is_excluding(pattern) && !absolute {
         prefix.clear();
         found_wildcard = true;
     }
@@ -530,37 +511,23 @@ fn unescape_glob(component: &str) -> String {
 }
 
 fn compile_glob(pattern: &str, cwd: &Path) -> Result<PathGlob, RemoteError> {
-    let positive = pattern.trim_start_matches('!');
-    let negated = (pattern.len() - positive.len()) % 2 == 1;
-    let normalized = positive.trim_start_matches("./").trim_end_matches('/');
-    let compile = |value: &str| {
-        let mut builder = GlobBuilder::new(value);
-        builder
-            .literal_separator(true)
-            .backslash_escape(!cfg!(windows));
-        builder
-            .build()
-            .map(|glob| glob.compile_matcher())
-            .map_err(|error| {
-                path_error(format!(
-                    "Cannot evaluate pattern \"{pattern}\" in \"{}\": {error}",
-                    cwd.display()
-                ))
-            })
-    };
-    if negated
-        && !Path::new(normalized).is_absolute()
-        && let Some((first_component, remainder)) = normalized.split_once('/')
-    {
-        return Ok(PathGlob::LeadingNegation {
-            first_component: compile(first_component)?,
-            remainder: compile(remainder)?,
-        });
-    }
-    Ok(PathGlob::Whole {
-        matcher: compile(normalized)?,
-        negated,
-        depth: (negated && !normalized.contains("**")).then(|| normalized.split('/').count()),
+    let normalized = pattern
+        .trim_start_matches('!')
+        .trim_start_matches("./")
+        .trim_end_matches('/');
+    let mut builder = GlobBuilder::new(normalized);
+    builder
+        .literal_separator(true)
+        .backslash_escape(!cfg!(windows));
+    let glob = builder.build().map_err(|error| {
+        path_error(format!(
+            "Cannot evaluate pattern \"{pattern}\" in \"{}\": {error}",
+            cwd.display()
+        ))
+    })?;
+    Ok(PathGlob {
+        matcher: glob.compile_matcher(),
+        excluding: is_excluding(pattern),
     })
 }
 
@@ -783,6 +750,7 @@ fn scan_bytes(
     let allowance = match_allowance(params, matches.len());
     let mut more_matches = false;
     let mut file_matches = 0usize;
+    let strips_carriage_return = !names_carriage_return(&params.pattern);
     // The prefilter may yield no line at all, so cancellation is checked once
     // before the loop as well as per line.
     check_cancel(cancel)?;
@@ -792,8 +760,13 @@ fn scan_bytes(
         Some(prefilter) => Box::new(prefilter.candidate_lines(&content)),
         None => Box::new(content.split('\n').enumerate()),
     };
-    for (index, line) in lines {
+    for (index, mut line) in lines {
         check_cancel(cancel)?;
+        // The `\r` of a CRLF ending is part of the line break, so `$` matches before it.
+        // The prefilter's literals never hold one, so it keeps the same lines.
+        if strips_carriage_return {
+            line = line.strip_suffix('\r').unwrap_or(line);
+        }
         match regex.is_match(line)? {
             JsMatch::Matched if matches.len() < params.max_results && file_matches < allowance => {
                 matches
@@ -816,6 +789,18 @@ fn scan_bytes(
         }
     }
     Ok(more_matches)
+}
+
+/// Whether `pattern` asks for a carriage return: a raw one, or `\r`, `\x0d`, `\u000d` or `\cM`.
+/// Such a search is about line endings, so they stay on the lines.
+fn names_carriage_return(pattern: &str) -> bool {
+    pattern.contains('\r')
+        // Each piece after a backslash starts an escape, unless the backslash was escaped.
+        || pattern.replace(r"\\", "").split('\\').skip(1).any(|escape| {
+            ["r", "x0d", "x0D", "u000d", "u000D", "cM", "cm"]
+                .iter()
+                .any(|name| escape.starts_with(name))
+        })
 }
 
 /// The regular-expression engine of one grep operation.
@@ -1400,11 +1385,9 @@ struct DependencyRule {
 
 impl DependencyRule {
     fn new(pattern: &str, root: &Path) -> Self {
-        // A negated pattern names what it does not want.
-        let positive = pattern.trim_start_matches('!');
-        let negated = (pattern.len() - positive.len()) % 2 == 1;
         Self {
-            named: (!negated && positive.contains(DEPENDENCY_DIRECTORY))
+            // An excluding pattern names what it does not want.
+            named: (!is_excluding(pattern) && pattern.contains(DEPENDENCY_DIRECTORY))
                 || root
                     .components()
                     .any(|component| component.as_os_str() == DEPENDENCY_DIRECTORY),
@@ -1455,6 +1438,18 @@ struct Allowed {
 }
 
 impl DotRule {
+    /// The rule of a search for `pattern`. An excluding pattern names what it does not want, so
+    /// it allows no hidden name beyond those of the folder an absolute pattern starts in.
+    fn for_search(pattern: &str, search: &SearchRoot) -> Self {
+        if !is_excluding(pattern) {
+            return Self::new(pattern);
+        }
+        if search.prefix.as_os_str().is_empty() {
+            return Self::new("**/*");
+        }
+        Self::new(&format!("{}/**/*", slash_path(&search.prefix)))
+    }
+
     fn new(pattern: &str) -> Self {
         #[cfg(windows)]
         let pattern = pattern.replace('\\', "/");
@@ -1750,8 +1745,15 @@ mod tests {
                     std::path::MAIN_SEPARATOR
                 )))
         );
-        let result = glob(glob_params(&root, "!src/*.ts"), &token()).unwrap();
-        assert_eq!(result["matches"], json!([]));
+        let result = glob(glob_params(&root, "!**/*.{ts,txt,md}"), &token()).unwrap();
+        let mut folders: Vec<_> = result["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|found| found.as_str().unwrap().replace('\\', "/"))
+            .collect();
+        folders.sort();
+        assert_eq!(folders, ["other", "src", "src/nested"]);
         let result = glob(glob_params(&root, "./*.txt"), &token()).unwrap();
         assert_eq!(
             result["matches"],
@@ -1779,34 +1781,96 @@ mod tests {
         assert!(glob(glob_params(&missing_cwd, "*"), &token()).is_err());
     }
 
+    /// Regression: after a leading `!` only the first path component was negated, so most
+    /// excluding filters left out every file and answered "no matches".
     #[test]
-    fn leading_glob_negation_applies_to_the_first_path_component() {
+    fn a_leading_negation_excludes_what_the_pattern_matches_against_the_whole_path() {
+        const ALL: [&str; 6] = [
+            "a.test.ts",
+            "a.ts",
+            "src/b.test.ts",
+            "src/b.ts",
+            "src/lib/c.ts",
+            "tests/d.ts",
+        ];
         let root = scratch_dir("filesystem-search-leading-negation");
-        fs::create_dir_all(root.join("src")).unwrap();
-        fs::create_dir_all(root.join("other")).unwrap();
-        for path in [
-            "src/excluded.ts",
-            "src/readme.md",
-            "other/included.ts",
-            "other/readme.md",
-        ] {
-            fs::write(root.join(path), "needle\n").unwrap();
+        for file in ALL.iter().chain([
+            &".env",
+            &".hidden/h.ts",
+            &"src/.cache/i.ts",
+            &"node_modules/n.ts",
+        ]) {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "needle\n").unwrap();
         }
-        let included = format!("other{}included.ts", std::path::MAIN_SEPARATOR);
+        // The pattern, and the files it leaves out.
+        let cases: [(&str, &[&str]); 9] = [
+            ("!tests/**", &["tests/d.ts"]),
+            ("!**/*.test.ts", &["a.test.ts", "src/b.test.ts"]),
+            ("!**/tests/**", &["tests/d.ts"]),
+            ("!src/lib/**", &["src/lib/c.ts"]),
+            ("!src/**/*.test.ts", &["src/b.test.ts"]),
+            ("!**/node_modules/**", &[]),
+            ("!src/*.ts", &["src/b.test.ts", "src/b.ts"]),
+            ("!.hidden/**", &[]),
+            (
+                "!{tests,src}/**",
+                &["src/b.test.ts", "src/b.ts", "src/lib/c.ts", "tests/d.ts"],
+            ),
+        ];
+        let relative = |found: &str| found.replace('\\', "/");
+        for (pattern, excluded) in cases {
+            let expected: Vec<_> = ALL
+                .iter()
+                .filter(|file| !excluded.contains(file))
+                .map(ToString::to_string)
+                .collect();
 
-        assert_eq!(
-            glob(glob_params(&root, "!src/*.ts"), &token()).unwrap()["matches"],
-            json!([included])
-        );
+            let mut parameters = grep_params(&root, "needle");
+            parameters.glob = Some(pattern.to_owned());
+            let result = grep(parameters, &token()).unwrap();
+            let mut searched: Vec<_> = result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|hit| relative(hit["file"].as_str().unwrap()))
+                .collect();
+            searched.sort();
+            assert_eq!(
+                searched, expected,
+                "expected grep in \"{pattern}\" to search these files"
+            );
 
-        let mut parameters = grep_params(&root, "needle");
-        parameters.glob = Some("!src/*.ts".to_owned());
-        let result = grep(parameters, &token()).unwrap();
-        assert_eq!(result["filesScanned"], 1);
-        assert_eq!(
-            result["matches"],
-            json!([{ "file": included, "line": 1, "text": "needle" }])
-        );
+            let result = glob(glob_params(&root, pattern), &token()).unwrap();
+            let mut listed: Vec<_> = result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|found| relative(found.as_str().unwrap()))
+                .filter(|found| root.join(found).is_file())
+                .collect();
+            listed.sort();
+            assert_eq!(
+                listed, expected,
+                "expected glob \"{pattern}\" to list these files"
+            );
+        }
+    }
+
+    #[test]
+    fn an_absolute_excluding_pattern_searches_under_a_hidden_folder_it_spells() {
+        let root = scratch_dir("filesystem-search-absolute-negation");
+        let base = root.join(".base");
+        fs::create_dir_all(base.join(".inner")).unwrap();
+        for file in ["keep.ts", "drop.js", ".inner/secret.ts"] {
+            fs::write(base.join(file), "needle\n").unwrap();
+        }
+        let pattern = format!("!{}/*.js", base.to_string_lossy().replace('\\', "/"));
+
+        let result = glob(glob_params(&root, &pattern), &token()).unwrap();
+
+        assert_eq!(result["matches"], json!([base.join("keep.ts")]));
     }
 
     #[test]
@@ -1957,6 +2021,52 @@ mod tests {
             result["matches"],
             json!([{ "file": "sample.txt", "line": 4, "text": "" }])
         );
+    }
+
+    /// Regression: the `\r` of a CRLF ending stayed on the line, so `$` did not match before it.
+    #[test]
+    fn grep_reads_crlf_as_a_line_break_unless_the_pattern_asks_for_the_carriage_return() {
+        let lf = "import a;\n\nconst b = 1;\nfoo(b)\n\n";
+        let root = scratch_dir("filesystem-search-grep-crlf");
+        fs::write(root.join("lf.ts"), lf).unwrap();
+        fs::write(root.join("crlf.ts"), lf.replace('\n', "\r\n")).unwrap();
+        let search = |pattern: &str, file: &str| {
+            let result = grep(grep_params(&root.join(file), pattern), &token()).unwrap();
+            result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|hit| (hit["line"].as_u64().unwrap(), hit["text"].clone()))
+                .collect::<Vec<_>>()
+        };
+        // With and without a literal for the prefilter to find.
+        for pattern in [
+            ";$",
+            "a;$",
+            r"\)$",
+            r"foo\(b\)$",
+            "^$",
+            "[^;]$",
+            r"\s+$",
+            "b",
+            // A backslash and an `r`, not a carriage return.
+            r"\\r|;$",
+        ] {
+            assert_eq!(
+                search(pattern, "crlf.ts"),
+                search(pattern, "lf.ts"),
+                "expected \"{pattern}\" to find the same lines and text in CRLF as in LF"
+            );
+        }
+        for pattern in [r"\r$", "\r$", r"\x0D$", r"\u000d$", r"\cM$", r";\r?$"] {
+            let found = search(pattern, "crlf.ts");
+            assert!(
+                found
+                    .iter()
+                    .any(|(line, text)| *line == 1 && text == "import a;\r"),
+                "expected \"{pattern}\" to see the carriage return | received: {found:?}"
+            );
+        }
     }
 
     #[test]
@@ -2340,7 +2450,10 @@ mod tests {
                 parameters.path_policy = path_policy.clone();
                 let result = glob(parameters, &token()).unwrap();
                 let found = result["matches"].as_array().unwrap().iter();
-                let found = found.map(|path| path.as_str().unwrap().replace('\\', "/"));
+                // An excluding pattern also lists the folders it does not match.
+                let found = found
+                    .map(|path| path.as_str().unwrap().replace('\\', "/"))
+                    .filter(|path| root.join(directory).join(path).is_file());
                 assert_eq!(
                     (
                         sorted(found.collect()),
@@ -3751,7 +3864,11 @@ mod tests {
 
     #[test]
     fn parity_line_terminators_and_invalid_utf8_are_matched_as_the_reader_yields_them() {
-        assert_eq!(grep_lines("foo$", false, b"foo\r\nfoo\n"), vec![2]);
+        assert_eq!(grep_lines("foo$", false, b"foo\r\nfoo\n"), vec![1, 2]);
+        assert_eq!(
+            grep_lines("foo$", false, b"foo\r\r\nfoo\rx\n"),
+            Vec::<u64>::new()
+        );
         assert_eq!(
             grep_lines("^foo.$", false, b"foo\r\nfoo\xe2\x80\xa8\n"),
             Vec::<u64>::new()

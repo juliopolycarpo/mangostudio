@@ -57,7 +57,7 @@ const definition = {
         type: 'string',
         minLength: 1,
         description:
-          'Glob pattern. Supports *, **, ?, [], {a,b} and ! for negation. Evaluated against paths relative to cwd, so "*.ts" matches only directly in cwd and "**/*.ts" at any depth.',
+          'Glob pattern. Supports *, **, ?, [] and {a,b}. A leading ! excludes what the rest of the pattern matches ("!**/*.test.ts"). Evaluated against paths relative to cwd, so "*.ts" matches only directly in cwd and "**/*.ts" at any depth.',
       },
       cwd: {
         type: 'string',
