@@ -250,12 +250,16 @@ const PLURAL_KEY: Record<ToolSummaryUnit, keyof SummaryLabels> = {
 /**
  * Renders a summary into the active locale, picking the singular form at one.
  *
- * Usage: formatToolSummary({ kind: 'count', unit: 'line', count: 84 }, t.tools.summary)
+ * Usage: formatToolSummary({ kind: 'count', unit: 'line', count: 84 }, t.tools.summary, locale)
  */
-export function formatToolSummary(summary: ToolResultSummary, labels: SummaryLabels): string {
+export function formatToolSummary(
+  summary: ToolResultSummary,
+  labels: SummaryLabels,
+  locale: string
+): string {
   if (summary.kind === 'exit') {
     return formatMessage(labels.exitCode, { code: String(summary.code) });
   }
   const key = summary.count === 1 ? summary.unit : PLURAL_KEY[summary.unit];
-  return formatMessage(labels[key], { count: summary.count.toLocaleString() });
+  return formatMessage(labels[key], { count: summary.count.toLocaleString(locale) });
 }
