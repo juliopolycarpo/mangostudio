@@ -398,8 +398,7 @@ export function FirstChatStep({
             person here, so leaving without recording completion lands them
             back in this wizard. Finishing on the way out is also what makes the
             documented escape from a turn that failed server-side — open the
-            chat, edit the prompt — a route that exists. The chat list opens on
-            its most recent entry, which is this one. */}
+            chat, edit the prompt — a route that exists. */}
         {state.chatId && !chatUnavailable ? (
           <Button
             variant="subtle"
