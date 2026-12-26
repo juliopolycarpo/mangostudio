@@ -181,7 +181,10 @@ describe('library propagation preview over real locations', () => {
 
     expect(entry.divergence).toBe('divergent');
     expect(entry.requiresWinnerSelection).toBe(true);
-    expect(shared.locationIds).toEqual(['agents-skills', 'mango-skills']);
+    expect(shared.placements.map(({ locationId }) => locationId)).toEqual([
+      'agents-skills',
+      'mango-skills',
+    ]);
     expect(operationsFor(entry, shared.contentHash)).toEqual({
       'mango-skills': 'noop',
       'agents-skills': 'noop',
@@ -413,7 +416,7 @@ describe('library divergence acknowledgements', () => {
     rmSync(blockedDirectory, { recursive: true });
     writeFileSync(blockedDirectory, 'not a directory');
     const partial = entry.sourceGroups
-      .filter(({ locationIds }) => !locationIds.includes('claude-skills'))
+      .filter(({ placements }) => !placements.some((p) => p.locationId === 'claude-skills'))
       .map(({ contentHash }) => contentHash);
     await expect(
       acknowledgeDivergence(userId, { resourceKey: 'skill:gh', contentHashes: partial }, ackDeps())

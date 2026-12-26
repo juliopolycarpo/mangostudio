@@ -30,6 +30,8 @@ interface ConflictStepProps {
   readonly preview: PropagationPreview;
   readonly draft: WizardDraft;
   readonly unresolved: readonly PropagationPreviewEntry[];
+  /** Set when the propagation spans several machines, so each version names its own. */
+  readonly environmentName?: (environmentId: string) => string;
   readonly onResolve: (
     resourceKey: string,
     resolution: 'adopt-group' | 'keep-per-location' | 'edit-then-adopt',
@@ -37,7 +39,13 @@ interface ConflictStepProps {
   ) => void;
 }
 
-export function ConflictStep({ preview, draft, unresolved, onResolve }: ConflictStepProps) {
+export function ConflictStep({
+  preview,
+  draft,
+  unresolved,
+  environmentName,
+  onResolve,
+}: ConflictStepProps) {
   const { t } = useI18n(libraryMessages);
   const l = t.library;
   const divergent = preview.entries.filter((entry) => entry.requiresWinnerSelection);
@@ -58,6 +66,7 @@ export function ConflictStep({ preview, draft, unresolved, onResolve }: Conflict
           key={entry.resourceKey}
           entry={entry}
           draft={draft}
+          environmentName={environmentName}
           onResolve={onResolve}
           resolved={!unresolved.some((pending) => pending.resourceKey === entry.resourceKey)}
         />
@@ -70,11 +79,13 @@ function ConflictEntry({
   entry,
   draft,
   resolved,
+  environmentName,
   onResolve,
 }: {
   readonly entry: PropagationPreviewEntry;
   readonly draft: WizardDraft;
   readonly resolved: boolean;
+  readonly environmentName: ConflictStepProps['environmentName'];
   readonly onResolve: ConflictStepProps['onResolve'];
 }) {
   const { t } = useI18n(libraryMessages);
@@ -96,6 +107,7 @@ function ConflictEntry({
       <div className="space-y-1">
         <ContentGroupList
           groups={entry.sourceGroups}
+          environmentName={environmentName}
           choice={{
             name: `resolution:${entry.resourceKey}`,
             selectedHash:
@@ -128,7 +140,12 @@ function ConflictEntry({
           </span>
         </ChoiceRow>
 
-        <EditOption entry={entry} draft={draft} onResolve={onResolve} />
+        <EditOption
+          entry={entry}
+          draft={draft}
+          environmentName={environmentName}
+          onResolve={onResolve}
+        />
       </div>
     </section>
   );
@@ -141,10 +158,12 @@ function ConflictEntry({
 function EditOption({
   entry,
   draft,
+  environmentName,
   onResolve,
 }: {
   readonly entry: PropagationPreviewEntry;
   readonly draft: WizardDraft;
+  readonly environmentName: ConflictStepProps['environmentName'];
   readonly onResolve: ConflictStepProps['onResolve'];
 }) {
   const { t } = useI18n(libraryMessages);
@@ -181,6 +200,7 @@ function EditOption({
           entry={entry}
           text={choice.editedContent ?? ''}
           base={choice.editBase}
+          environmentName={environmentName}
           onEdit={(detail) => onResolve(entry.resourceKey, 'edit-then-adopt', detail)}
         />
       )}

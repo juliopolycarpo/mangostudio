@@ -71,6 +71,8 @@ export function PropagationWizard({
   const l = t.library;
   const machines = useWizardEnvironments(environmentId);
   const { environmentIds, environmentName } = machines;
+  // With one machine, naming it on every row says nothing.
+  const machineName = environmentIds.length > 1 ? environmentName : undefined;
 
   const request = useMemo<PropagationPreviewRequest>(
     () => ({
@@ -267,6 +269,7 @@ export function PropagationWizard({
           preview={preview}
           draft={wizard.draft}
           unresolved={unresolved}
+          environmentName={machineName}
           onResolve={wizard.setResolution}
         />
       ) : step === 'destinations' ? (
@@ -280,6 +283,7 @@ export function PropagationWizard({
         <ReviewStep
           preview={preview}
           draft={wizard.draft}
+          environmentName={machineName}
           onSelectStrategy={wizard.setStrategy}
           onToggleAcknowledged={wizard.toggleAcknowledgement}
         />

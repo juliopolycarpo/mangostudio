@@ -126,14 +126,13 @@ export function sourceGroup(
 ): PropagationSourceGroup {
   return {
     contentHash: 'a3f9c1',
-    locationIds: ['agents-skills'],
+    placements: [{ environmentId: 'local', locationId: 'agents-skills' }],
     instanceCount: 1,
     formats: ['markdown-frontmatter'],
     newestModifiedAtMs: 1_700_000_000_000,
     sizeBytes: 512,
     contentLocationId: 'agents-skills',
     contentPath: '/home/dev/.agents/skills/gh',
-    environmentIds: ['local'],
     contentEnvironmentId: 'local',
     ...overrides,
   };

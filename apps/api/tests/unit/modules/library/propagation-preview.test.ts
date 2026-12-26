@@ -246,7 +246,10 @@ describe('previewLibraryPropagation — operation classification', () => {
     expect(entry.sourceGroups).toHaveLength(1);
     expect(entry.sourceGroups[0]).toMatchObject({
       instanceCount: 2,
-      locationIds: ['claude-skills', 'mango-skills'],
+      placements: [
+        { environmentId: 'local', locationId: 'claude-skills' },
+        { environmentId: 'local', locationId: 'mango-skills' },
+      ],
       contentLocationId: 'claude-skills',
       sizeBytes: 12,
     });
@@ -654,7 +657,7 @@ describe('previewLibraryPropagation across machines', () => {
       environments: {
         'wsl-ubuntu': {
           resources: [
-            resource('skill:gh', 'skill', 'gh', [instance('mango-skills', 'hash-local')]),
+            resource('skill:gh', 'skill', 'gh', [instance('claude-skills', 'hash-local')]),
           ],
         },
       },
@@ -662,7 +665,11 @@ describe('previewLibraryPropagation across machines', () => {
 
     const entry = result.entries[0];
     expect(entry.sourceGroups).toHaveLength(1);
-    expect(entry.sourceGroups[0].environmentIds).toEqual(['local', 'wsl-ubuntu']);
+    // Paired: each location stays with the machine that holds it.
+    expect(entry.sourceGroups[0].placements).toEqual([
+      { environmentId: 'local', locationId: 'mango-skills' },
+      { environmentId: 'wsl-ubuntu', locationId: 'claude-skills' },
+    ]);
     expect(entry.requiresWinnerSelection).toBe(false);
     // The bytes are read from one machine, deterministically, so two previews of
     // the same disks name the same copy.
