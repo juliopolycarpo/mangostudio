@@ -487,6 +487,7 @@ describe('mcp portability routes', () => {
         command: 'old-server',
         environmentId,
         enabled: false,
+        timeoutMs: 120_000,
       });
       const source = JSON.stringify({
         mcpServers: { tools: { command: 'new-server', ...extra } },
@@ -506,11 +507,12 @@ describe('mcp portability routes', () => {
 
       const list = await app.handle(jsonRequest('/mcp/servers', 'GET'));
       const [server] = ((await list.json()) as McpServerListResponse).servers;
-      expect([server?.command, server?.environmentId, server?.enabled]).toEqual([
-        'new-server',
+      expect(server).toMatchObject({
+        command: 'new-server',
         environmentId,
         enabled,
-      ]);
+        timeoutMs: 120_000,
+      });
     }
   );
 

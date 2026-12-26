@@ -83,7 +83,7 @@ fingerprints, slug/name, canonical URL, and stdio command+arguments. Exact match
 **skip**; non-identical collisions require an explicit **skip**, **replace**, or **copy**
 decision, with a deterministic copy name/slug shown before apply. A new entry or a copy lands
 on Local. A replacement stays on the environment of the server it replaces and stays switched on
-or off as that server was, unless the source says otherwise; the preview shows both. A source
+or off as that server was, with its time limit, unless the source says otherwise; the preview shows the environment and the state. A source
 says so with `disabled` (other clients) or with `enabled` in `x-mangostudio`. `"type": "sse"` is
 imported as `http`, which falls back to SSE when the server refuses the streamable handshake.
 Unsupported transports,

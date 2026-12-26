@@ -598,7 +598,7 @@ function toInsertRow(
     envJson: JSON.stringify(server.env),
     url: server.url,
     enabled: (server.statedEnabled ?? (replaced ? replaced.enabled !== 0 : true)) ? 1 : 0,
-    timeoutMs: server.timeoutMs,
+    timeoutMs: server.timeoutMs ?? replaced?.timeoutMs ?? null,
     secretSlot,
     createdAt: now,
     updatedAt: now,
