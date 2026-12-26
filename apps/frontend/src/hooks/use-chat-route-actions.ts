@@ -5,7 +5,9 @@ import { useCallback } from 'react';
 
 import { useToast } from '@/components/ui/Toast';
 import type { useChats } from '@/features/chat/hooks/use-chats';
+import { requestComposerFocus } from '@/features/chat/lib/composer-draft-store';
 import { useI18n } from '@/hooks/use-i18n';
+import { type Activation, hasTouchPointer } from '@/lib/keyboard';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
 export type AppPage =
@@ -204,9 +206,13 @@ export function useChatRouteActions({
   );
 
   const handleSelectChat = useCallback(
-    (chatId: string) => {
+    (chatId: string, activation?: Activation) => {
       chats.selectChat(chatId);
-      void navigate({ to: '/' });
+      const arrived = navigate({ to: '/' });
+      // Typing is what comes next, so a chat chosen by keyboard leads to the message box,
+      // asked for once a drawer that closes with the choice has given its focus back. A
+      // pointer keeps its place, and a touch screen its keyboard closed.
+      if (activation?.byKeyboard && !hasTouchPointer()) void arrived.then(requestComposerFocus);
     },
     [chats, navigate]
   );

@@ -94,8 +94,8 @@ describe('sessionCommands', () => {
 
   it('runs the selection callback with the chat id', async () => {
     const onSelect = jest.fn();
-    await buildSessions(onSelect)[0].run();
-    expect(onSelect).toHaveBeenCalledWith('c-new');
+    await buildSessions(onSelect)[0].run({ byKeyboard: true });
+    expect(onSelect).toHaveBeenCalledWith('c-new', { byKeyboard: true });
   });
 
   /**

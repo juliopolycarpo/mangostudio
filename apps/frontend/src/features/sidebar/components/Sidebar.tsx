@@ -40,7 +40,7 @@ import { useMediaQuery } from '@/hooks/use-media-query';
 import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
-import { isComposingKey, newChatShortcutHint } from '@/lib/keyboard';
+import { type Activation, activationOf, isComposingKey, newChatShortcutHint } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
 
 import { LIST_END_ATTRIBUTE, useLoadMoreOnVisible } from '../hooks/use-load-more-on-visible';
@@ -90,7 +90,7 @@ export interface SidebarProps {
    */
   pinnedChat?: Chat | null | undefined;
   currentChatId: string | null;
-  onSelectChat: (chatId: string) => void;
+  onSelectChat: (chatId: string, activation?: Activation) => void;
   onUpdateChatTitle: (chatId: string, title: string) => void;
   /**
    * Settles when the chat is gone and rejects when it could not be deleted, so
@@ -564,8 +564,8 @@ export function Sidebar({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => {
-                            onSelectChat(chat.id);
+                          onClick={(event) => {
+                            onSelectChat(chat.id, activationOf(event));
                             handleMobileNav('chat');
                           }}
                           aria-current={isCurrent ? 'page' : undefined}

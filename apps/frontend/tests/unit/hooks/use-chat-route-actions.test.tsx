@@ -10,6 +10,7 @@ import type { Chat } from '@mangostudio/shared/chat';
 import { en } from '@mangostudio/shared/i18n';
 import { act } from '@testing-library/react';
 
+import { onComposerFocusRequest } from '../../../src/features/chat/lib/composer-draft-store';
 import { useChatRouteActions } from '../../../src/hooks/use-chat-route-actions';
 import { ApiError } from '../../../src/lib/utils';
 import { renderHook, screen } from '../../support/harness/render';
@@ -24,7 +25,9 @@ function setup(createdId = 'chat-new') {
   const deleteChat = jest.fn(() => Promise.resolve());
   const navigate = jest.fn(() => Promise.resolve());
   const addRecentWorkdir = jest.fn();
+  const selectChat = jest.fn();
   const chats = {
+    selectChat,
     createChat,
     updateChat,
     deleteChat,
@@ -65,6 +68,7 @@ function setup(createdId = 'chat-new') {
     createChat,
     updateChat,
     deleteChat,
+    selectChat,
     navigate,
     addRecentWorkdir,
     holdWorkdirDefault,
@@ -398,5 +402,54 @@ describe('handleNewChatInWorkdir', () => {
     expect(addRecentWorkdir).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
     expect(screen.getByText(/could not start the chat/i)).toBeTruthy();
+  });
+});
+
+describe('choosing a chat', () => {
+  async function chooseThenCountFocusRequests(activation?: { byKeyboard: boolean }) {
+    const { result, selectChat } = setup();
+    let requests = 0;
+    const stop = onComposerFocusRequest(() => {
+      requests += 1;
+      return true;
+    });
+    await act(async () => {
+      result.current.handleSelectChat('chat-1', activation);
+      await Promise.resolve();
+    });
+    stop();
+    expect(selectChat).toHaveBeenCalledWith('chat-1');
+    return requests;
+  }
+
+  /** A touch screen, which the composer must not raise a keyboard on. */
+  function withTouchPointer<T>(run: () => Promise<T>): Promise<T> {
+    const real = window.matchMedia;
+    window.matchMedia = (query) =>
+      query === '(pointer: coarse)'
+        ? ({ matches: true } as MediaQueryList)
+        : real.call(window, query);
+    return run().finally(() => {
+      window.matchMedia = real;
+    });
+  }
+
+  it('leads to the message box when chosen by keyboard', async () => {
+    const requests = await chooseThenCountFocusRequests({ byKeyboard: true });
+
+    expect(requests, `expected composer focus requests: 1 | received: ${requests}`).toBe(1);
+  });
+
+  it('leaves the focus where it is after a pointer, or a caller that did not say', async () => {
+    expect(await chooseThenCountFocusRequests({ byKeyboard: false })).toBe(0);
+    expect(await chooseThenCountFocusRequests()).toBe(0);
+  });
+
+  it('keeps the keyboard of a touch screen closed', async () => {
+    const requests = await withTouchPointer(() =>
+      chooseThenCountFocusRequests({ byKeyboard: true })
+    );
+
+    expect(requests, `expected composer focus requests: 0 | received: ${requests}`).toBe(0);
   });
 });

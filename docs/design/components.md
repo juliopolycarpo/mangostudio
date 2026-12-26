@@ -756,6 +756,9 @@ does not, so the on-screen keyboard stays closed): the next message is typed the
 holds it until the reply ends. It is `disabled` only for a
 runner that cannot start a turn, and `readOnly` while a steer is on its way.
 
+A chat chosen by keyboard or screen reader, from the sidebar or the command palette, puts the
+focus in the box. A pointer keeps its place, and a touch screen does not open its keyboard.
+
 ### `ComposerPopover`
 
 The surface every menu over the composer wears (the model, permission, MCP and

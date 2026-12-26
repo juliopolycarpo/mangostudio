@@ -42,6 +42,7 @@ import { StatusDot } from '@/components/ui/StatusDot';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
+import { activationOf } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
 
 import type { CommandItem } from './lib/command-item';
@@ -210,7 +211,7 @@ export const PaletteResults = memo(function PaletteResults({
         // Swallowed even with nothing to run: Enter in the palette must never
         // fall through to the page behind it.
         event.preventDefault();
-        if (item) void item.run();
+        if (item) void item.run({ byKeyboard: true });
         return;
       }
       default:
@@ -346,7 +347,7 @@ function CommandRow({
       // Pointer hover moves the selection so mouse and keyboard cannot disagree
       // about which row Enter would run.
       onMouseMove={onActivate}
-      onClick={() => void item.run()}
+      onClick={(event) => void item.run(activationOf(event))}
       className={cn(
         'mx-2 flex h-10 cursor-pointer items-center gap-3 rounded-sm px-2 text-sm text-fg',
         active && 'bg-fill-selected'

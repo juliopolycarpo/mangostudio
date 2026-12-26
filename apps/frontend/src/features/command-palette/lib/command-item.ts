@@ -9,6 +9,8 @@
 
 import type { LucideIcon } from 'lucide-react';
 
+import type { Activation } from '@/lib/keyboard';
+
 /**
  * Rows are grouped under a section heading, and the sections render in a fixed
  * order regardless of score. A palette whose headings reorder as you type is
@@ -57,5 +59,6 @@ export interface CommandItem {
   readonly badge?: CommandBadge;
   /** Shortcut chip for an action that also has a global chord. */
   readonly shortcut?: string;
-  readonly run: () => void | Promise<void>;
+  /** `activation` is how the row was chosen, for a command that moves the focus. */
+  readonly run: (activation?: Activation) => void | Promise<void>;
 }
