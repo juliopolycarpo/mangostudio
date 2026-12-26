@@ -117,13 +117,15 @@ seven emission seams, so a new kind cannot ship a row nobody is told about.
 
 `chats` means a chat the account can see changed: it was created, edited,
 deleted, moved in the list because `chats.updatedAt` advanced, or started to
-answer. It has two readers. The chat list is one. The open transcript is the
+answer. It has three readers. The chat list is one. The open transcript is the
 other: a page that did not start a turn (a reload, a second tab, another device)
 reads the question and the unfinished reply on the frame of the start, and the
 finished reply on the frame of the end. While a reply it does not stream is
 unfinished, that page also reads the transcript every 15 seconds, so a dead
 socket delays the answer and cannot lose it. No frame is sent per streamed
-piece. It is a separate topic because both the list and the feed refetch on
+piece. The gallery is the third: a turn's images are listed when it ends and go
+with their chat, so a frame reads a gallery on screen again and drops one that is
+not, which its next visit reads anew. It is a separate topic because both the list and the feed refetch on
 every frame they receive; on one shared topic a git commit refetched the chat
 list and a cancelled turn refetched the feed, each answered with what the tab
 already had. The API publishes it through `publishChatListInvalidation`

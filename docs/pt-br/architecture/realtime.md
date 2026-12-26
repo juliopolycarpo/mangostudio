@@ -115,13 +115,15 @@ linha sobre a qual ninguém é avisado.
 
 `chats` significa que um chat visível para a conta mudou: foi criado, editado,
 excluído, reposicionado na lista porque `chats.updatedAt` avançou ou começou a
-responder. São dois leitores. Um é a lista de chats. O outro é a transcrição
+responder. São três leitores. Um é a lista de chats. O outro é a transcrição
 aberta: uma página que não iniciou o turno (recarregada, em outra aba ou em outro
 dispositivo) lê a pergunta e a resposta inacabada no frame do início, e a
 resposta pronta no frame do fim. Enquanto uma resposta que ela não transmite
 estiver inacabada, essa página também lê a transcrição a cada 15 segundos: um
 socket morto atrasa a resposta, mas não a perde. Nenhum frame é enviado por
-trecho transmitido. É um tópico separado porque a lista e o
+trecho transmitido. A galeria é o terceiro: as imagens de um turno são listadas quando
+ele termina e saem junto com o chat delas; por isso um frame relê a galeria que está
+na tela e descarta a que não está, lida de novo na próxima visita. É um tópico separado porque a lista e o
 feed refazem a busca a cada frame recebido; em um tópico compartilhado, um commit
 git refazia a busca da lista de chats e um turno cancelado refazia a do feed,
 cada uma respondida com o que a aba já tinha. A API o publica por

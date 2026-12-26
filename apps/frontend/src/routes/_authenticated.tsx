@@ -28,6 +28,7 @@ import { ExternalDisclosureGate } from '@/features/external-agents/ExternalDiscl
 import { ExternalWorkspaceTrustGate } from '@/features/external-agents/ExternalWorkspaceTrustGate';
 import { HeaderQuotaPill } from '@/features/external-agents/HeaderQuotaPill';
 import { RunnerSelectorContainer } from '@/features/external-agents/RunnerSelectorContainer';
+import { useGalleryFreshness } from '@/features/gallery/queries';
 import { environmentAlerts } from '@/features/home/lib/environment-health';
 import { appSettingsQueryOptions } from '@/features/settings/app/queries';
 import { ChooseWorkdirButton } from '@/features/workspace/components/ChooseWorkdirButton';
@@ -164,6 +165,7 @@ function AuthenticatedLayout() {
   const isFolderlessChat =
     app.currentEnvironmentId !== null && !app.currentWorkdir && isTranscriptEmpty === false;
   const bootstrap = useShellBootstrap();
+  useGalleryFreshness();
 
   // New chat keeps its own chord rather than living in the palette's registry:
   // it is the one action worth reaching without reading a list first. Some
