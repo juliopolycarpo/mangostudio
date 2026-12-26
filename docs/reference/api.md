@@ -253,7 +253,8 @@ that includes a change another program made to the file. A `PUT` without `If-Mat
 stored. `PUT /api/mcp/servers/:id` takes the `revision` of an MCP server the same way.
 
 Deleting an agent does not touch the chats that use it. Their turns run as Default, whether the
-request leaves `agentId` out or names the chat's stored agent. Naming any other agent that does not
+request leaves `agentId` out or names the chat's stored agent, and so does continuing an
+interrupted turn. Naming any other agent that does not
 exist answers 404, and so does retrying a tool call that a deleted agent made.
 
 A Markdown agent also carries `frontmatter`: the text between the `---` lines of its file. Send it

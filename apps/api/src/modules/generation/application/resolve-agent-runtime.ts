@@ -56,7 +56,7 @@ export async function resolveAgentRuntime(
   input: ResolveAgentRuntimeInput
 ): Promise<ResolvedAgentRuntime> {
   // Callers that own a chat resolve the agent against its persisted runner
-  // first (see `resolveRunnerAgentId`); this fallback only covers runtimes
+  // first (see `resolveRunnerAgentProfile`); this fallback only covers runtimes
   // resolved outside a chat, such as subagent delegation.
   const requestedAgentId = input.agentId ?? 'default';
   const profile =
