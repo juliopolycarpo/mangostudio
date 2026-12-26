@@ -74,7 +74,7 @@ export function ToolCallBlock({
   isLatestFileChange = false,
   isLiveTurn = false,
 }: ToolCallBlockProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { diffPreviewsEnabled, diffPreviewMode } = useChatDisplaySettings();
   const isError = status === 'failed' || status === 'timed_out';
 
@@ -206,7 +206,7 @@ export function ToolCallBlock({
         expanded={expanded}
         onToggle={() => setExpanded((v) => !v)}
         glyph={<StatusGlyph status={status} name={name} />}
-        summary={summary ? formatToolSummary(summary, t.tools.summary) : null}
+        summary={summary ? formatToolSummary(summary, t.tools.summary, locale) : null}
         duration={
           liveClock ?? (duration !== undefined && !isActive ? formatToolDuration(duration) : null)
         }

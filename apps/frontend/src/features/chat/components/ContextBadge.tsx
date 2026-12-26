@@ -34,7 +34,7 @@ function modeLabel(mode: ContextInfo['mode'], labels: ContextLabels): string {
 }
 
 export function ContextBadge({ info }: { info: ContextInfo }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const labels = t.chat.context;
 
   return (
@@ -49,8 +49,8 @@ export function ContextBadge({ info }: { info: ContextInfo }) {
           // Grouped in full rather than compacted: this is the panel you opened
           // to see the actual number, and `9.6k` is what the ring already said.
           value: formatMessage(labels.tokens, {
-            used: info.estimatedInputTokens.toLocaleString(),
-            limit: info.contextLimit.toLocaleString(),
+            used: info.estimatedInputTokens.toLocaleString(locale),
+            limit: info.contextLimit.toLocaleString(locale),
           }),
           testId: 'context-badge-tokens',
         },

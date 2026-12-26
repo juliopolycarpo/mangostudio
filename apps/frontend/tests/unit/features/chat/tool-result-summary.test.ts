@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { en } from '@mangostudio/shared/i18n';
+import { en, ptBR } from '@mangostudio/shared/i18n';
 
 import {
   formatToolSummary,
@@ -13,7 +13,7 @@ const labels = en.tools.summary;
 
 function summarize(name: string, result: string | null, args: Record<string, unknown> = {}) {
   const summary = getToolResultSummary(name, result, args);
-  return summary === null ? null : formatToolSummary(summary, labels);
+  return summary === null ? null : formatToolSummary(summary, labels, 'en');
 }
 
 describe('getToolResultSummary', () => {
@@ -63,7 +63,7 @@ describe('getToolGroupSummary', () => {
       { result: '{"matches":[{},{}]}', args: {} },
       { result: '{"matches":[{}]}', args: {} },
     ]);
-    expect(summary && formatToolSummary(summary, labels)).toBe('3 hits');
+    expect(summary && formatToolSummary(summary, labels, 'en')).toBe('3 hits');
   });
 
   // Summing the lines of four separate reads produces a number that describes
@@ -73,7 +73,7 @@ describe('getToolGroupSummary', () => {
       { result: '{"startLine":1,"endLine":84}', args: {} },
       { result: '{"startLine":1,"endLine":9}', args: {} },
     ]);
-    expect(summary && formatToolSummary(summary, labels)).toBe('2 files');
+    expect(summary && formatToolSummary(summary, labels, 'en')).toBe('2 files');
   });
 
   it('counts a file edited twice once', () => {
@@ -98,7 +98,7 @@ describe('getToolGroupSummary', () => {
       { result: '{"matches":[{},{}]}', args: {} },
       { result: null, args: {} },
     ]);
-    expect(summary && formatToolSummary(summary, labels)).toBe('2 calls');
+    expect(summary && formatToolSummary(summary, labels, 'en')).toBe('2 calls');
   });
 
   it('has nothing to say about an empty run', () => {
@@ -138,5 +138,11 @@ describe('getShellStreams', () => {
     expect(getShellStreams('bash', ['stdout'])).toBeNull();
     expect(getShellStreams('bash', { stdout: 3, stderr: null })).toBeNull();
     expect(getShellStreams('read_file', { stdout: 'a', stderr: '' })).toBeNull();
+  });
+
+  it('groups a count as the chosen language does, whatever the browser speaks', () => {
+    const summary = { kind: 'count', unit: 'line', count: 3000 } as const;
+    expect(formatToolSummary(summary, en.tools.summary, 'en')).toBe('3,000 lines');
+    expect(formatToolSummary(summary, ptBR.tools.summary, 'pt-BR')).toBe('3.000 linhas');
   });
 });

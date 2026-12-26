@@ -34,7 +34,7 @@ interface RuntimePairingPanelProps {
 }
 
 export function RuntimePairingPanel({ environmentId }: RuntimePairingPanelProps) {
-  const { t } = useI18n(environmentsMessages);
+  const { t, locale } = useI18n(environmentsMessages);
   const labels = t.environments.entities.pairing;
   const pairing = useRuntimePairingQuery(environmentId, true);
   const issue = useIssueRuntimePairingMutation(environmentId);
@@ -78,7 +78,7 @@ export function RuntimePairingPanel({ environmentId }: RuntimePairingPanelProps)
         <p className="text-xs text-fg-muted">
           {status.token.lastSeenAt
             ? formatMessage(labels.lastSeen, {
-                when: new Date(status.token.lastSeenAt).toLocaleString(),
+                when: new Date(status.token.lastSeenAt).toLocaleString(locale),
               })
             : labels.neverSeen}
         </p>
