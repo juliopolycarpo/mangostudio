@@ -89,7 +89,11 @@ describe('a refused settings toggle', () => {
   it('is reported for a tool of an MCP server', async () => {
     scenario
       .respondWithJson('GET', '/api/mcp/servers/server-1/tools', {
-        body: { tools: [{ name: 'forecast', description: 'Weather ahead.' }] },
+        body: {
+          tools: [
+            { name: 'forecast', description: 'Weather ahead.', inputSchema: {}, enabled: true },
+          ],
+        },
       })
       .respondWithJson('PUT', '/api/settings/tools/mcp__weather__forecast', REFUSED);
     render(<McpServerTools server={SERVER} />);

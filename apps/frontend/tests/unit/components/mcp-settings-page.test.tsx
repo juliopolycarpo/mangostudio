@@ -321,8 +321,8 @@ describe('McpSettingsPage', () => {
         ok: true,
         status: 'connected',
         tools: [
-          { name: 'echo', description: '', inputSchema: {} },
-          { name: 'add', description: '', inputSchema: {} },
+          { name: 'echo', description: '', inputSchema: {}, enabled: true },
+          { name: 'add', description: '', inputSchema: {}, enabled: true },
         ],
       },
     });
@@ -691,7 +691,9 @@ describe('McpSettingsPage', () => {
       body: { servers: [STDIO_SERVER] },
     });
     fetchScenario.respondWithJson('GET', '/api/mcp/servers/srv-stdio/tools', {
-      body: { tools: [{ name: 'echo', description: 'Echoes input.', inputSchema: {} }] },
+      body: {
+        tools: [{ name: 'echo', description: 'Echoes input.', inputSchema: {}, enabled: true }],
+      },
     });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', {
       body: {

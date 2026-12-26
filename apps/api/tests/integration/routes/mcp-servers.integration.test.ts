@@ -8,6 +8,8 @@ import {
   type McpServer,
   type McpServerListResponse,
   McpServerSchema,
+  type McpServerToolsResponse,
+  McpServerToolsResponseSchema,
   type TestMcpServerResponse,
   TestMcpServerResponseSchema,
 } from '@mangostudio/shared/mcp';
@@ -20,6 +22,7 @@ import {
   requireMcpServerRow,
 } from '../../../src/modules/mcp-servers/application/mcp-server-service';
 import { mcpServerRoutes } from '../../../src/modules/mcp-servers/http/mcp-server-routes';
+import { upsertToolSettings } from '../../../src/modules/tool-settings/infrastructure/tool-settings-repository';
 import { apiKeyGuard } from '../../../src/plugins/api-key-guard';
 import { closeAllMcpClients } from '../../../src/services/mcp/connection-manager';
 import { createUsableApiKey } from '../../support/api-key-fixture';
@@ -387,6 +390,40 @@ describe('mcp server routes', () => {
     expect(await tools.json()).toMatchObject({
       tools: [{ name: 'echo' }, { name: 'env-keys' }, { name: 'crash' }],
     });
+  });
+
+  // The tool settings list holds no tool of a disabled server, so this read is
+  // the only place the page can learn a saved switch from.
+  it('lists each tool of a disabled server with its saved switch', async () => {
+    const app = authedApp();
+    const created = await app.handle(
+      jsonRequest(
+        '/mcp/servers',
+        'POST',
+        stdioBody('echo-switches', {
+          command: process.execPath,
+          args: [FIXTURE_PATH],
+          env: {},
+          enabled: false,
+        })
+      )
+    );
+    const { id } = (await created.json()) as McpServer;
+    await upsertToolSettings(getDb(), testUser.id, 'mcp__echo-switches__env-keys', {
+      enabled: false,
+      parameters: {},
+    });
+
+    const response = await app.handle(jsonRequest(`/mcp/servers/${id}/tools`, 'GET'));
+    const payload = (await response.json()) as McpServerToolsResponse;
+
+    expect(response.status).toBe(200);
+    expect(Value.Check(McpServerToolsResponseSchema, payload)).toBe(true);
+    expect(payload.tools.map((tool) => [tool.name, tool.enabled])).toEqual([
+      ['echo', true],
+      ['env-keys', false],
+      ['crash', true],
+    ]);
   });
 
   it('ends the session of a disabled server once its test is done', async () => {

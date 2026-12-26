@@ -392,7 +392,7 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
   },
   '/api/mcp/servers': { servers: [MCP_SERVER] },
   '/api/mcp/servers/srv-1/tools': {
-    tools: [{ name: 'echo_text', description: 'Echoes.', inputSchema: {} }],
+    tools: [{ name: 'echo_text', description: 'Echoes.', inputSchema: {}, enabled: true }],
   },
   '/api/mcp/servers/srv-1/resources': {
     resources: [{ uri: 'demo://note', name: 'Demo note' }],
