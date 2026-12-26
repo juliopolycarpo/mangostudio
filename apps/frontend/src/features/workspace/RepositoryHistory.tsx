@@ -76,6 +76,7 @@ export function RepositoryHistory({
           type="button"
           variant="secondary"
           size="sm"
+          loading={history.isFetching}
           onClick={() =>
             void (history.isFetchNextPageError ? history.fetchNextPage() : history.refetch())
           }
@@ -131,7 +132,8 @@ export function RepositoryHistory({
           variant="secondary"
           size="sm"
           className="w-full"
-          loading={history.isFetchingNextPage}
+          // Asking for a page cancels a refresh that is still running.
+          loading={history.isFetching}
           onClick={() => void history.fetchNextPage()}
         >
           {history.isFetchingNextPage ? t.git.history.loadingMore : t.git.history.loadMore}
