@@ -218,7 +218,7 @@ export const RECORDED_GREP_FILTERS: readonly (RecordedGrep & { readonly glob: st
       path: '.',
       matches: [
         { file: './a*b.txt', line: 1, text: 'foo' },
-        { file: './a.txt', line: 1, text: 'foofoo\r' },
+        { file: './a.txt', line: 1, text: 'foofoo' },
       ],
       filesScanned: 3,
       truncated: false,
@@ -262,7 +262,7 @@ export const RECORDED_GREP_PATTERNS: readonly (RecordedGrep & {
       matches: [
         { file: 'a*b.txt', line: 1, text: 'foo' },
         { file: 'b.ts', line: 2, text: 'foo' },
-        { file: 'a.txt', line: 1, text: 'foofoo\r' },
+        { file: 'a.txt', line: 1, text: 'foofoo' },
         { file: 'nested/c.txt', line: 1, text: '\ufefffoo' },
       ],
       filesScanned: 5,
@@ -279,7 +279,7 @@ export const RECORDED_GREP_PATTERNS: readonly (RecordedGrep & {
       matches: [
         { file: 'a*b.txt', line: 1, text: 'foo' },
         { file: 'b.ts', line: 2, text: 'foo' },
-        { file: 'a.txt', line: 1, text: 'foofoo\r' },
+        { file: 'a.txt', line: 1, text: 'foofoo' },
         { file: 'a.txt', line: 2, text: 'FOO' },
         { file: 'nested/c.txt', line: 1, text: '\ufefffoo' },
       ],
@@ -294,7 +294,7 @@ export const RECORDED_GREP_PATTERNS: readonly (RecordedGrep & {
     result: {
       pattern: '(?<word>foo)\\k<word>',
       path: '.',
-      matches: [{ file: 'a.txt', line: 1, text: 'foofoo\r' }],
+      matches: [{ file: 'a.txt', line: 1, text: 'foofoo' }],
       filesScanned: 5,
       truncated: false,
     },
@@ -306,7 +306,7 @@ export const RECORDED_GREP_PATTERNS: readonly (RecordedGrep & {
     result: {
       pattern: '(?<word>foo)\\k<word>',
       path: '.',
-      matches: [{ file: 'a.txt', line: 1, text: 'foofoo\r' }],
+      matches: [{ file: 'a.txt', line: 1, text: 'foofoo' }],
       filesScanned: 5,
       truncated: false,
     },
@@ -318,7 +318,7 @@ export const RECORDED_GREP_PATTERNS: readonly (RecordedGrep & {
     result: {
       pattern: '(?<=foo)foo',
       path: '.',
-      matches: [{ file: 'a.txt', line: 1, text: 'foofoo\r' }],
+      matches: [{ file: 'a.txt', line: 1, text: 'foofoo' }],
       filesScanned: 5,
       truncated: false,
     },
@@ -330,7 +330,7 @@ export const RECORDED_GREP_PATTERNS: readonly (RecordedGrep & {
     result: {
       pattern: '(?<=foo)foo',
       path: '.',
-      matches: [{ file: 'a.txt', line: 1, text: 'foofoo\r' }],
+      matches: [{ file: 'a.txt', line: 1, text: 'foofoo' }],
       filesScanned: 5,
       truncated: false,
     },
@@ -369,7 +369,7 @@ export const RECORDED_GREP_PATTERNS: readonly (RecordedGrep & {
       matches: [
         { file: 'a*b.txt', line: 1, text: 'foo' },
         { file: 'b.ts', line: 1, text: 'é １２ _ 1' },
-        { file: 'a.txt', line: 1, text: 'foofoo\r' },
+        { file: 'a.txt', line: 1, text: 'foofoo' },
         { file: 'nested/c.txt', line: 1, text: '\ufefffoo' },
       ],
       filesScanned: 5,
@@ -387,7 +387,7 @@ export const RECORDED_GREP_PATTERNS: readonly (RecordedGrep & {
         { file: 'a*b.txt', line: 1, text: 'foo' },
         { file: 'b.ts', line: 1, text: 'é １２ _ 1' },
         { file: 'b.ts', line: 2, text: 'foo' },
-        { file: 'a.txt', line: 1, text: 'foofoo\r' },
+        { file: 'a.txt', line: 1, text: 'foofoo' },
         { file: 'a.txt', line: 2, text: 'FOO' },
         { file: 'nested/c.txt', line: 1, text: '\ufefffoo' },
         { file: 'nested/c.txt', line: 2, text: 'hit' },

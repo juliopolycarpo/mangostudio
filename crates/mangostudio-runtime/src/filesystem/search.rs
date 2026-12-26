@@ -750,6 +750,7 @@ fn scan_bytes(
     let allowance = match_allowance(params, matches.len());
     let mut more_matches = false;
     let mut file_matches = 0usize;
+    let strips_carriage_return = !names_carriage_return(&params.pattern);
     // The prefilter may yield no line at all, so cancellation is checked once
     // before the loop as well as per line.
     check_cancel(cancel)?;
@@ -759,8 +760,13 @@ fn scan_bytes(
         Some(prefilter) => Box::new(prefilter.candidate_lines(&content)),
         None => Box::new(content.split('\n').enumerate()),
     };
-    for (index, line) in lines {
+    for (index, mut line) in lines {
         check_cancel(cancel)?;
+        // The `\r` of a CRLF ending is part of the line break, so `$` matches before it.
+        // The prefilter's literals never hold one, so it keeps the same lines.
+        if strips_carriage_return {
+            line = line.strip_suffix('\r').unwrap_or(line);
+        }
         match regex.is_match(line)? {
             JsMatch::Matched if matches.len() < params.max_results && file_matches < allowance => {
                 matches
@@ -783,6 +789,18 @@ fn scan_bytes(
         }
     }
     Ok(more_matches)
+}
+
+/// Whether `pattern` asks for a carriage return: a raw one, or `\r`, `\x0d`, `\u000d` or `\cM`.
+/// Such a search is about line endings, so they stay on the lines.
+fn names_carriage_return(pattern: &str) -> bool {
+    pattern.contains('\r')
+        // Each piece after a backslash starts an escape, unless the backslash was escaped.
+        || pattern.replace(r"\\", "").split('\\').skip(1).any(|escape| {
+            ["r", "x0d", "x0D", "u000d", "u000D", "cM", "cm"]
+                .iter()
+                .any(|name| escape.starts_with(name))
+        })
 }
 
 /// The regular-expression engine of one grep operation.
@@ -2003,6 +2021,52 @@ mod tests {
             result["matches"],
             json!([{ "file": "sample.txt", "line": 4, "text": "" }])
         );
+    }
+
+    /// Regression: the `\r` of a CRLF ending stayed on the line, so `$` did not match before it.
+    #[test]
+    fn grep_reads_crlf_as_a_line_break_unless_the_pattern_asks_for_the_carriage_return() {
+        let lf = "import a;\n\nconst b = 1;\nfoo(b)\n\n";
+        let root = scratch_dir("filesystem-search-grep-crlf");
+        fs::write(root.join("lf.ts"), lf).unwrap();
+        fs::write(root.join("crlf.ts"), lf.replace('\n', "\r\n")).unwrap();
+        let search = |pattern: &str, file: &str| {
+            let result = grep(grep_params(&root.join(file), pattern), &token()).unwrap();
+            result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|hit| (hit["line"].as_u64().unwrap(), hit["text"].clone()))
+                .collect::<Vec<_>>()
+        };
+        // With and without a literal for the prefilter to find.
+        for pattern in [
+            ";$",
+            "a;$",
+            r"\)$",
+            r"foo\(b\)$",
+            "^$",
+            "[^;]$",
+            r"\s+$",
+            "b",
+            // A backslash and an `r`, not a carriage return.
+            r"\\r|;$",
+        ] {
+            assert_eq!(
+                search(pattern, "crlf.ts"),
+                search(pattern, "lf.ts"),
+                "expected \"{pattern}\" to find the same lines and text in CRLF as in LF"
+            );
+        }
+        for pattern in [r"\r$", "\r$", r"\x0D$", r"\u000d$", r"\cM$", r";\r?$"] {
+            let found = search(pattern, "crlf.ts");
+            assert!(
+                found
+                    .iter()
+                    .any(|(line, text)| *line == 1 && text == "import a;\r"),
+                "expected \"{pattern}\" to see the carriage return | received: {found:?}"
+            );
+        }
     }
 
     #[test]
@@ -3800,7 +3864,11 @@ mod tests {
 
     #[test]
     fn parity_line_terminators_and_invalid_utf8_are_matched_as_the_reader_yields_them() {
-        assert_eq!(grep_lines("foo$", false, b"foo\r\nfoo\n"), vec![2]);
+        assert_eq!(grep_lines("foo$", false, b"foo\r\nfoo\n"), vec![1, 2]);
+        assert_eq!(
+            grep_lines("foo$", false, b"foo\r\r\nfoo\rx\n"),
+            Vec::<u64>::new()
+        );
         assert_eq!(
             grep_lines("^foo.$", false, b"foo\r\nfoo\xe2\x80\xa8\n"),
             Vec::<u64>::new()

@@ -1085,13 +1085,13 @@ fn ignore_case_folds_ascii_only_and_never_trusts_a_non_ascii_literal() {
 }
 
 #[test]
-fn only_a_line_feed_splits_lines_and_every_other_terminator_stays_inside() {
+fn only_a_line_feed_splits_lines_and_one_carriage_return_before_it_is_dropped() {
     assert_named_cases(vec![
         named(
-            "carriage return stays in the line",
+            "the carriage return of a CRLF ending is not part of the line",
             "^needle$",
             "needle\nneedle\r\n xneedle\nneedle",
-            &[1, 4],
+            &[1, 2, 4],
             Some(&["needle"]),
         ),
         named(
@@ -1128,6 +1128,13 @@ fn only_a_line_feed_splits_lines_and_every_other_terminator_stays_inside() {
             "a\nb",
             &[],
             Some(&["a"]),
+        ),
+        named(
+            "a pattern that asks for a carriage return keeps it on the line",
+            r"needle\r$",
+            "needle\nneedle\r\nneedle\r",
+            &[2, 3],
+            Some(&["needle"]),
         ),
         named(
             "an escaped carriage return",
