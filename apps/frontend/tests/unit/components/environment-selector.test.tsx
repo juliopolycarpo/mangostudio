@@ -140,6 +140,51 @@ describe('EnvironmentSelector', () => {
     }
   });
 
+  it.each([
+    ['one machine', [localEnvironment()], 'max-sm:hidden'],
+    ['several machines', ENVIRONMENTS, 'max-sm:pb-2'],
+  ] as const)(
+    'takes its own line on a phone only for a choice: %s',
+    async (_name, body, expected) => {
+      const scenario = createFetchScenario();
+      scenario.respondWithJson('GET', '/api/environments', { body: [...body] }).install();
+      const phoneClasses = (testId: string) =>
+        [...(screen.getByTestId(testId).firstElementChild?.classList ?? [])].filter((name) =>
+          name.startsWith('max-sm:')
+        );
+
+      try {
+        render(
+          <>
+            <div data-testid="header">
+              <EnvironmentSelector
+                environmentId="local"
+                ownPhoneRow
+                onEnvironmentChange={jest.fn()}
+              />
+            </div>
+            <div data-testid="page">
+              <EnvironmentSelector environmentId="local" onEnvironmentChange={jest.fn()} />
+            </div>
+          </>
+        );
+
+        // Until the listing lands, nothing says that there is a choice.
+        expect(phoneClasses('header')).toEqual(['max-sm:hidden']);
+        await waitFor(() =>
+          expect(screen.getAllByTestId('environment-selector')[0]).toHaveAttribute(
+            'data-state',
+            'connected'
+          )
+        );
+        expect(phoneClasses('header')).toEqual([expected]);
+        expect(phoneClasses('page')).toEqual([]);
+      } finally {
+        scenario.restore();
+      }
+    }
+  );
+
   it('refuses to open while disabled', async () => {
     const scenario = createFetchScenario();
     scenario.respondWithJson('GET', '/api/environments', { body: ENVIRONMENTS }).install();

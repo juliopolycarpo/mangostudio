@@ -252,6 +252,7 @@ function AuthenticatedLayout() {
               <EnvironmentSelector
                 environmentId={app.currentEnvironmentId}
                 locked={app.isGenerating || chatHasTurns}
+                ownPhoneRow
                 onEnvironmentChange={(environmentId) =>
                   app.updateChat(app.currentChatId as string, { environmentId })
                 }
