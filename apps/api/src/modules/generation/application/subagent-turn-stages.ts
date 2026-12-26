@@ -8,7 +8,6 @@ import { createDiagnosticLogger } from '../../../lib/logger';
 import { safeJsonParse } from '../../../lib/safe-parse';
 import { executeMcpTool } from '../../../services/mcp/tool-bridge';
 import { ProviderCredentialRejectedError } from '../../../services/providers/core/provider-credential-rejected';
-import { resolveProviderTypeForModel } from '../../../services/providers/core/provider-registry';
 import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';
 import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { streamAgentTurn } from '../../../services/providers/core/tool-wire-names';
@@ -35,7 +34,7 @@ import { resolveEnvironmentDisplayName } from './environment-display-name';
 import type { ResolvedAgentRuntime } from './resolve-agent-runtime';
 import { resolveAgentRuntime } from './resolve-agent-runtime';
 import type { ResolvedModel } from './resolve-model';
-import { resolveModel } from './resolve-model';
+import { NoModelAvailableError, resolveModel } from './resolve-model';
 import type {
   DelegateToSubagentRequest,
   SubagentRuntimeInput,
@@ -83,6 +82,30 @@ export interface SubagentTurnSession {
   summary: string;
 }
 
+/** The pin's model, else the parent's. A refused pin is reported with the agent it belongs to. */
+async function resolveSubagentModel(
+  input: SubagentRuntimeInput & { readonly targetProfile: AgentProfile }
+): Promise<ResolvedModel> {
+  const { targetProfile, userId } = input;
+  try {
+    return await resolveModel({
+      requestedModel: targetProfile.model ?? input.parentModelName,
+      userId,
+      type: 'text',
+    });
+  } catch (error) {
+    // A pinned model outlives the connector or the switch that served it.
+    if (
+      targetProfile.model &&
+      error instanceof NoModelAvailableError &&
+      error.details.reason === 'model-removed'
+    ) {
+      throw new SubagentModelUnavailableError(targetProfile.id, targetProfile.model);
+    }
+    throw error;
+  }
+}
+
 /**
  * Resolve model, provider, agent runtime, tool allowlist, and prompt for a
  * subagent turn. Returns the mutable session used by later stages.
@@ -93,20 +116,7 @@ export async function prepareSubagentTurn(
     readonly signal: AbortSignal;
   }
 ): Promise<SubagentTurnSession> {
-  const resolvedModel = await resolveModel({
-    requestedModel: input.targetProfile.model ?? input.parentModelName,
-    userId: input.userId,
-    type: 'text',
-  });
-  // A pinned model outlives the connector that served it. `resolveModel` accepts
-  // any explicit id, so without this the turn only fails later, deep in provider
-  // resolution, with a registry message that names neither the agent nor the pin.
-  if (input.targetProfile.model) {
-    const route = await resolveProviderTypeForModel(resolvedModel.modelId, input.userId);
-    if (!route) {
-      throw new SubagentModelUnavailableError(input.targetProfile.id, resolvedModel.modelId);
-    }
-  }
+  const resolvedModel = await resolveSubagentModel(input);
   const provider = await getProviderForResolvedModel(resolvedModel, input.userId);
   const [runtimeClient, environmentName] = await Promise.all([
     getRuntimeClient(input.userId, input.environmentId, input.signal),

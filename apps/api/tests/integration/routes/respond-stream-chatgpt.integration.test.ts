@@ -19,6 +19,7 @@ import { makeTokenBundle, TEST_ACCOUNT_ID } from '../../support/chatgpt';
 import { insertTestUser, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
+import { registryServing } from '../../support/providers/registry-serving';
 import {
   buildRespondStreamRequest,
   createTestStreamDb,
@@ -144,7 +145,7 @@ function connectorRow(): SecretMetadataRow {
     updatedAt: Date.now(),
     lastValidatedAt: null,
     lastValidationError: null,
-    enabledModels: '[]',
+    enabledModels: '["gpt-5.5"]',
     userId: TEST_USER.id,
     baseUrl: null,
   };
@@ -173,10 +174,9 @@ async function mockChatGptHarness(insertedMessages: Array<Record<string, unknown
     }),
   }));
 
-  await mockModule('../../../src/services/providers/core/provider-registry', () => ({
-    getProvider: () => chatGptProvider,
-    getProviderForModel: () => Promise.resolve(chatGptProvider),
-  }));
+  await mockModule('../../../src/services/providers/core/provider-registry', () =>
+    registryServing(chatGptProvider)
+  );
 
   await mockToolsModule([READ_FILE_TOOL]);
 

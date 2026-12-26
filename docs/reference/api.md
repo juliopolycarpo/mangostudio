@@ -181,9 +181,12 @@ composer follows the same order (`selectChatTextModel` in `@mangostudio/shared/g
 Compaction, "continue in a new chat" and capability inspection resolve a missing `model` the same
 way. A subagent runs on its own agent's model, else on the model of the turn that delegated to it.
 
-A model that no connector serves any more is not replaced by the next in the list, because that
-would send the chat's history to another provider. The turn answers 503 with `code:
+A model answers only while a connector has it switched on. The catalog also lists the models that
+are switched off, and a connector with every model off serves none. A model named by any of these
+sources that is off, or whose connector is gone, is not replaced by the next in the list, because
+that would send the chat's history to another provider. The turn answers 503 with `code:
 "PROVIDER_ERROR"` and `details: { "reason": "model-removed", "action": "select-model", "modelId" }`.
+Image generation, titles and commit messages refuse such a model the same way.
 
 ### Streaming Request Body
 

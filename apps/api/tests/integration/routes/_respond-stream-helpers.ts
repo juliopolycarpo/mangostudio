@@ -17,6 +17,7 @@ import type {
   ToolContext,
 } from '../../../src/services/tools/types';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
+import { registryServing } from '../../support/providers/registry-serving';
 import { makeStreamChatRow, type StreamChatOverrides } from '../../support/stream-chat-row';
 
 const mockModule = moduleMockerFor(import.meta.dir);
@@ -242,9 +243,9 @@ export async function mockProviderRegistry(
   streamFactory: AgentStreamFactory,
   options: ProviderRegistryMockOptions = {}
 ): Promise<void> {
-  await mockModule('../../../src/services/providers/core/provider-registry', () => ({
-    getProviderForModel: () => Promise.resolve(createProviderMock(streamFactory, options)),
-  }));
+  await mockModule('../../../src/services/providers/core/provider-registry', () =>
+    registryServing(createProviderMock(streamFactory, options))
+  );
 }
 
 /**
@@ -437,7 +438,7 @@ function valuesMatch(actual: unknown, expected: unknown): boolean {
 function createProviderMock(
   streamFactory: AgentStreamFactory,
   options: ProviderRegistryMockOptions
-): Record<string, unknown> {
+): Record<string, unknown> & { providerType: ProviderType } {
   return {
     providerType: options.providerType ?? 'openai-compatible',
     generateText: () => Promise.resolve({ text: '' }),

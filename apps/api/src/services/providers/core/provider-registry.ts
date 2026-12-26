@@ -30,6 +30,7 @@ interface ProviderRegistry {
   invalidateProviderModelCache(type: ProviderType, userId?: string): void;
   invalidateProviderRuntimeCache(type: ProviderType, userId?: string): void;
   clearRegistry(): void;
+  listProvidersEnablingModel(modelName: string, userId: string): Promise<ProviderType[]>;
   resolveProviderTypeForModel(modelName: string, userId: string): Promise<ProviderType | undefined>;
   getProviderForModel(modelName: string, userId: string): Promise<AIProvider>;
 }
@@ -125,6 +126,26 @@ function createProviderRegistry(dbAccessor: typeof getDb = getDb): ProviderRegis
       providerRouteCache.clear();
     },
 
+    async listProvidersEnablingModel(modelName: string, userId: string): Promise<ProviderType[]> {
+      const rows = await getProviderRegistryDb()
+        .selectFrom('secret_metadata')
+        .select(['provider', 'enabledModels'])
+        .where((eb) => eb.or([eb('userId', '=', userId), eb('userId', 'is', null)]))
+        .execute();
+
+      const providers = new Set<ProviderType>();
+      for (const row of rows) {
+        try {
+          if (parseStringArray(row.enabledModels).includes(modelName)) {
+            providers.add(row.provider as ProviderType);
+          }
+        } catch {
+          registryLogger.warn('malformed_enabled_models', { provider: row.provider });
+        }
+      }
+      return [...providers];
+    },
+
     async resolveProviderTypeForModel(
       modelName: string,
       userId: string
@@ -135,28 +156,11 @@ function createProviderRegistry(dbAccessor: typeof getDb = getDb): ProviderRegis
         return cachedProviderType;
       }
 
-      const db = getProviderRegistryDb();
-      const rows = await db
-        .selectFrom('secret_metadata')
-        .select(['provider', 'enabledModels'])
-        .where((eb) => eb.or([eb('userId', '=', userId), eb('userId', 'is', null)]))
-        .execute();
-
-      for (const row of rows) {
-        try {
-          const enabled = parseStringArray(row.enabledModels);
-          if (enabled.includes(modelName)) {
-            const providerType = row.provider as ProviderType;
-            recordProviderCacheMiss(providerType, 'provider-route');
-            setCachedProviderRoute(providerRouteCache, userId, modelName, providerType);
-            return providerType;
-          }
-        } catch {
-          registryLogger.warn('malformed_enabled_models', { provider: row.provider });
-        }
-      }
-
-      return undefined;
+      const [providerType] = await this.listProvidersEnablingModel(modelName, userId);
+      if (!providerType) return undefined;
+      recordProviderCacheMiss(providerType, 'provider-route');
+      setCachedProviderRoute(providerRouteCache, userId, modelName, providerType);
+      return providerType;
     },
 
     async getProviderForModel(modelName: string, userId: string): Promise<AIProvider> {
@@ -228,11 +232,23 @@ export function clearRegistry(): void {
 }
 
 /**
+ * The providers with a connector that has the model switched on, read from the
+ * connectors every time: a switch counts from the next turn.
+ *
+ * // Usage: const providers = await listProvidersEnablingModel('gpt-5.2', userId)
+ */
+export async function listProvidersEnablingModel(
+  modelName: string,
+  userId: string
+): Promise<ProviderType[]> {
+  return providerRegistry.listProvidersEnablingModel(modelName, userId);
+}
+
+/**
  * Names the provider a model belongs to, without requiring it to be runnable.
  *
- * Separate from {@link getProviderForModel} because the deprecation guard needs
- * the name of a provider it is about to refuse, and resolving the provider
- * object would either succeed pointlessly or throw for the wrong reason.
+ * Separate from {@link getProviderForModel} for a caller that wants the name
+ * without the provider object.
  * // Usage: const provider = await resolveProviderTypeForModel('cursor/auto', userId)
  */
 // matches the registry's async surface

@@ -75,9 +75,11 @@ function createEmptySnapshot(): ModelCatalogResponse {
 interface UnifiedModelCatalogService {
   refresh(userId: string): Promise<ModelCatalogResponse>;
   getUnifiedModelCatalog(userId: string): Promise<ModelCatalogResponse>;
+  /** With `providers`, the entry of one of them, though another lists the same id first. */
   getCachedModelMetadata(
     userId: string,
-    modelId: string
+    modelId: string,
+    providers?: readonly ProviderType[]
   ):
     { providerType: ProviderType; capabilities: ModelInfo['capabilities'] | undefined } | undefined;
   getCachedModelCapabilities(
@@ -257,11 +259,17 @@ export function createUnifiedModelCatalogService(
     return next;
   }
 
-  function getCachedModel(userId: string, modelId: string): ModelOption | undefined {
+  function getCachedModel(
+    userId: string,
+    modelId: string,
+    providers?: readonly ProviderType[]
+  ): ModelOption | undefined {
+    const matches = (model: ModelOption) =>
+      model.modelId === modelId &&
+      (!providers || (model.provider !== undefined && providers.includes(model.provider)));
     // The snapshot first: it alone knows the models a provider no longer lists.
     return (
-      snapshots.get(userId)?.allModels.find((model) => model.modelId === modelId) ??
-      fullCatalogs.get(userId)?.find((model) => model.modelId === modelId)
+      snapshots.get(userId)?.allModels.find(matches) ?? fullCatalogs.get(userId)?.find(matches)
     );
   }
 
@@ -386,11 +394,12 @@ export function createUnifiedModelCatalogService(
 
     getCachedModelMetadata(
       userId: string,
-      modelId: string
+      modelId: string,
+      providers?: readonly ProviderType[]
     ):
       | { providerType: ProviderType; capabilities: ModelInfo['capabilities'] | undefined }
       | undefined {
-      const cachedModel = getCachedModel(userId, modelId);
+      const cachedModel = getCachedModel(userId, modelId, providers);
       if (!cachedModel?.provider) {
         return undefined;
       }

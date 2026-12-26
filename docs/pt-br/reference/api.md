@@ -183,9 +183,13 @@ composer segue a mesma ordem (`selectChatTextModel` em `@mangostudio/shared/gene
 A compactação, o "continuar em um novo chat" e a inspeção de capacidades resolvem um `model`
 ausente do mesmo jeito. Um subagente usa o modelo do próprio agente, senão o do turno que delegou.
 
-Um modelo que nenhum conector serve mais não é trocado pelo próximo da lista, porque isso
-mandaria o histórico do chat para outro provedor. O turno responde 503 com `code:
-"PROVIDER_ERROR"` e `details: { "reason": "model-removed", "action": "select-model", "modelId" }`.
+Um modelo só responde enquanto algum conector o mantém ligado. O catálogo também lista os modelos
+desligados, e um conector com todos os modelos desligados não serve nenhum. Um modelo nomeado por
+uma dessas fontes que esteja desligado, ou cujo conector não exista mais, não é trocado pelo próximo
+da lista, porque isso mandaria o histórico do chat para outro provedor. O turno responde 503 com
+`code: "PROVIDER_ERROR"` e
+`details: { "reason": "model-removed", "action": "select-model", "modelId" }`. A geração de imagem,
+os títulos e as mensagens de commit recusam esse modelo do mesmo jeito.
 
 ### Body Do Request De Streaming
 

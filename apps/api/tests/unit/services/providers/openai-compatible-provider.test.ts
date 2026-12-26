@@ -434,6 +434,18 @@ describe('openai-compatible chat-completions-stream token accounting', () => {
 });
 
 describe('resolveCompatibleClientConfig', () => {
+  it('does not resolve a connector with every model off', async () => {
+    await (expect(
+      resolveCompatibleClientConfig(
+        [makeCompatRow({ enabledModels: '[]' })],
+        () => Promise.resolve('sk-test'),
+        'switched-off-model'
+      )
+    ).rejects.toThrow(
+      'No openai-compatible connector with a valid baseUrl is configured for this model.'
+    ) as unknown as Promise<void>);
+  });
+
   it('does not resolve an unconfigured connector', async () => {
     await (expect(
       resolveCompatibleClientConfig([makeCompatRow({ configured: 0 })], () =>

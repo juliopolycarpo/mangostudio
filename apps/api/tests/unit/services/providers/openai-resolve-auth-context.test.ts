@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 describe('resolveAuthContext', () => {
-  it('prefers the connector that enables the model over an earlier one without an allowlist', async () => {
+  it('prefers the connector that enables the model over an earlier one with every model off', async () => {
     const user = await insertTestUser();
     process.env[NEW_CONNECTOR_ENV] = 'sk-openai-new';
     process.env[ENABLED_CONNECTOR_ENV] = 'sk-openai-enabled';
@@ -44,5 +44,9 @@ describe('resolveAuthContext', () => {
       organizationId: 'org_enabled',
       projectId: null,
     });
+    // The first connector must not serve what the second one has not switched on.
+    await expect(resolveAuthContext(user.id, 'gpt-4o-mini')).rejects.toThrow(
+      'No OpenAI API key is configured or enabled.'
+    );
   });
 });

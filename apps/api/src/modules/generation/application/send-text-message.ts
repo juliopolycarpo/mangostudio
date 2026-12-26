@@ -6,6 +6,7 @@ import { generateTextWithIdleDeadline } from '../../../services/providers/core/g
 import { GenerationDeadlineError } from '../../../services/providers/core/generation-deadline';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
 import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';
+import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { generateId } from '../../../utils/id';
 import { resolveProviderRuntimeAttachments } from '../../attachments/application/runtime-attachment-resolver';
 import { assertChatAttachmentIdsAvailable } from '../../attachments/infrastructure/attachment-repository';
@@ -22,7 +23,7 @@ import {
 } from '../infrastructure/conversation-persistence';
 import { persistFailedTextTurn } from './persist-failed-text-turn';
 import { runTrackedReply } from './reply-shutdown';
-import { getChatTurnProvider, resolveModel } from './resolve-model';
+import { resolveModel } from './resolve-model';
 import { resolveRunnerAgentProfile } from './resolve-runner-agent';
 import { selectTurnModel } from './select-turn-model';
 import { assertTextTurnHasContent, normalizeTextTurnAttachmentIds } from './text-turn-content';
@@ -118,7 +119,7 @@ async function writeTextReply(
     type: 'text',
     needsCapabilities: attachmentIds.length > 0,
   });
-  const provider = await getChatTurnProvider({ modelId, providerType }, input.userId);
+  const provider = await getProviderForResolvedModel({ modelId, providerType }, input.userId);
   const warmupPromise = warmProviderForRequest(provider.providerType, {
     userId: input.userId,
     modelName: modelId,
