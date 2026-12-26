@@ -28,6 +28,7 @@ import { Callout } from '@/components/ui/Callout';
 import { Card } from '@/components/ui/Card';
 import { SELECTION_BAR } from '@/components/ui/selection-bar';
 import { Spinner } from '@/components/ui/Spinner';
+import { storeOpenChat } from '@/features/chat/lib/open-chat-store';
 import { ExternalDisclosureGate } from '@/features/external-agents/ExternalDisclosureGate';
 import { ExternalWorkspaceTrustGate } from '@/features/external-agents/ExternalWorkspaceTrustGate';
 import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
@@ -118,6 +119,8 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
 
   const complete = async (destination?: string) => {
     await progress.update((current) => ({ ...current, completedAt: Date.now() }));
+    // The chat page opens the chat this tab had open, which may be an older one.
+    if (step === 'chat' && state.chatId) storeOpenChat(state.chatId);
     onDone(destination);
   };
 

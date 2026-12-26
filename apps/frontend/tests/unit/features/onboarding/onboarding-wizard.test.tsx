@@ -15,6 +15,8 @@ import { en } from '@mangostudio/shared/i18n';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { readOpenChat, storeOpenChat } from '@/features/chat/lib/open-chat-store';
+
 import { externalAgentDescriptor } from '../../../support/fixtures/external-agent-descriptor';
 import { render } from '../../../support/harness/render';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
@@ -370,6 +372,7 @@ describe('OnboardingWizard', () => {
       body: { messages: [], nextCursor: null },
     });
 
+    storeOpenChat('older-chat');
     render(<OnboardingWizard onDone={onDone} />);
     await waitFor(() => expect(screen.getByTestId('onboarding-step-chat')).toBeInTheDocument());
     await userEvent.click(screen.getByTestId('onboarding-step-chat'));
@@ -378,6 +381,7 @@ describe('OnboardingWizard', () => {
     await userEvent.click(screen.getByTestId('onboarding-open-chat'));
 
     await waitFor(() => expect(onDone).toHaveBeenCalledWith('/'));
+    expect(readOpenChat(), '(chat opened after setup)').toBe('chat-1');
     const put = scenario.fetchMock.mock.calls.find(
       (call) => String(call[1]?.method).toUpperCase() === 'PUT'
     );
