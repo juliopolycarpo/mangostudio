@@ -1579,6 +1579,9 @@ export const messages = {
           'command-args': 'comando e argumentos',
         },
         copyIdentity: 'A cópia será salva como {name} ({slug}).',
+        replacementStaysOn: 'O substituto continua em {environment} e ficará ativado.',
+        replacementStaysOff: 'O substituto continua em {environment} e ficará desativado.',
+        addedOff: 'Este servidor será adicionado desativado.',
         literalSecretWarning:
           '{name} contém um literal com formato de credencial. Ele será convertido para armazenamento secreto somente-escrita.',
         referenceSecretWarning: 'Informe um valor de destino para o segredo não resolvido {name}.',

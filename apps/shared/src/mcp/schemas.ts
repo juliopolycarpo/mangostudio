@@ -288,6 +288,10 @@ export const McpPortabilityConflictCandidateSchema = Type.Object({
   slug: Type.String({ minLength: 1 }),
   keys: Type.Array(McpPortabilityConflictKeySchema, { minItems: 1 }),
   exact: Type.Boolean(),
+  /** Where this server runs; a replacement stays there. */
+  environmentId: Type.String({ minLength: 1 }),
+  /** Whether it is switched on; a replacement keeps this unless the source states its own. */
+  enabled: Type.Boolean(),
   replaceBlockedBySlug: Type.Optional(
     Type.Object({
       slug: Type.String({ minLength: 1 }),
@@ -312,6 +316,8 @@ export const McpPortabilityPreviewEntrySchema = Type.Object({
   transport: Type.Optional(McpTransportSchema),
   command: Type.Optional(Type.String()),
   url: Type.Optional(Type.String()),
+  /** On or off as the source states it; absent when it does not say. */
+  enabled: Type.Optional(Type.Boolean()),
   fingerprint: Type.Optional(McpNormalizedFingerprintSchema),
   status: Type.Union([Type.Literal('ready'), Type.Literal('invalid')]),
   reason: Type.Optional(McpPortabilityInvalidReasonSchema),

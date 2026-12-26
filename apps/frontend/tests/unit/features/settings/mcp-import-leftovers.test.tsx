@@ -76,3 +76,62 @@ describe('the summary of an MCP import', () => {
     ).toBeInTheDocument();
   });
 });
+
+describe('the preview of a replacement', () => {
+  const scenario = installFetchScenario();
+  const [entry] = PREVIEW.entries;
+
+  it.each([
+    [undefined, labels.replacementStaysOff],
+    [true, labels.replacementStaysOn],
+  ])('says where the server stays when the file states %p', async (enabled, message) => {
+    if (!entry) throw new Error('unreachable');
+    const conflicting: McpPortabilityPreviewResponse = {
+      ...PREVIEW,
+      entries: [
+        {
+          ...entry,
+          ...(enabled !== undefined && { enabled }),
+          conflicts: [
+            {
+              serverId: 'srv-1',
+              name: 'Docs',
+              slug: 'docs',
+              keys: ['slug'],
+              exact: false,
+              environmentId: 'remote-box',
+              enabled: false,
+            },
+          ],
+          allowedDecisions: ['skip', 'replace'],
+          suggestedDecision: 'skip',
+        },
+      ],
+    };
+    scenario
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } })
+      .respondWithJson('GET', '/api/environments', {
+        body: [{ id: 'remote-box', name: 'Remote box' }],
+      })
+      .respondWithJson('POST', '/api/mcp/servers/portability/import/preview', {
+        body: conflicting,
+      });
+    const user = userEvent.setup();
+    render(<McpSettingsPage />);
+
+    await user.click(await screen.findByRole('button', { name: /^import$/i }));
+    await user.click(screen.getByRole('button', { name: /paste json/i }));
+    await user.type(screen.getByLabelText('JSON'), 'source text');
+    await user.click(screen.getByRole('button', { name: /^preview$/i }));
+    await user.click(
+      await screen.findByRole('combobox', {
+        name: formatMessage(labels.decisionLabel, { name: 'Docs' }),
+      })
+    );
+    await user.click(await screen.findByRole('option', { name: labels.decisions.replace }));
+
+    expect(
+      await screen.findByText(formatMessage(message, { environment: 'Remote box' }))
+    ).toBeInTheDocument();
+  });
+});

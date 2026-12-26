@@ -42,7 +42,7 @@ const SOURCE = {
       url: 'https://mcp.example.com/',
       headers: { Authorization: 'Bearer import-secret-value' },
     },
-    legacy: { type: 'sse', url: 'https://mcp.example.com/sse' },
+    legacy: { type: 'websocket', url: 'wss://mcp.example.com/' },
   },
 };
 
