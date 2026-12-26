@@ -38,6 +38,50 @@ pub(crate) enum EntryType {
     Other,
 }
 
+/// Why [`swap_into_place`] did not put the staged tree in place.
+#[derive(Debug)]
+pub(crate) enum SwapFailure {
+    /// The destination is as it was before.
+    Kept(io::Error),
+    /// Nothing is at the destination; the message names where its content is.
+    Stranded(String),
+}
+
+/// Replaces `destination`, which exists, with `stage`: the old tree is renamed
+/// to `previous` and removed only once the new one is in place, so no failure
+/// leaves partial content. A `previous` that cannot be removed stays as a stale
+/// sibling.
+///
+/// ```ignore
+/// swap_into_place(fs, &stage, &destination, &previous)?;
+/// ```
+pub(crate) fn swap_into_place(
+    fs: &dyn MutationFs,
+    stage: &Path,
+    destination: &Path,
+    previous: &Path,
+) -> Result<(), SwapFailure> {
+    fs.rename(destination, previous)
+        .map_err(SwapFailure::Kept)?;
+    if let Err(swap_error) = fs.rename(stage, destination) {
+        return Err(match fs.rename(previous, destination) {
+            Ok(()) => SwapFailure::Kept(swap_error),
+            Err(rollback_error) => SwapFailure::Stranded(format!(
+                "Could not replace \"{}\" ({swap_error}) or put it back ({rollback_error}). Its previous content is in \"{}\".",
+                destination.display(),
+                previous.display()
+            )),
+        });
+    }
+    if let Err(error) = fs.remove_all(previous) {
+        eprintln!(
+            "[library] Could not clean up \"{}\": {error}",
+            previous.display()
+        );
+    }
+    Ok(())
+}
+
 /// The seam; see the module docs.
 pub(crate) trait MutationFs: Send + Sync {
     /// `cp` of a file, directory tree or symlink to a destination that must

@@ -40,7 +40,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::super::collation::locale_compare;
-use super::disk::{CopyPurpose, EntryType, MutationFs};
+use super::disk::{CopyPurpose, EntryType, MutationFs, SwapFailure, swap_into_place};
 use super::paths::{ResourceKind, fs_path, node_basename, node_dirname, node_join, node_resolve};
 use crate::ports::wall_clock::format_iso8601_millis;
 use crate::probing::locations::location_by_id;
@@ -519,9 +519,8 @@ impl BackupStore {
     }
 
     /// `restoreBackupEntry`: the copy is staged beside the destination and
-    /// renamed into place. Once the destination is removed the staged copy
-    /// is kept even if the rename fails — it is then the closest thing to
-    /// the destination that exists.
+    /// swapped into place. A failure leaves the destination as it was, so the
+    /// restore can be tried again.
     pub(crate) fn restore_entry(&self, entry: &BackupEntry) -> Result<(), StoreError> {
         let Some(backup_path) = &entry.backup_path else {
             return Err(StoreError::Io(format!(
@@ -530,32 +529,35 @@ impl BackupStore {
             )));
         };
         let parent = node_dirname(&self.platform, &entry.resolved_path);
-        let stage = node_join(
-            &self.platform,
-            &[
-                &parent,
-                &format!(
-                    ".{}.{}.restore",
-                    node_basename(&entry.resolved_path),
-                    (self.random_suffix)()
-                ),
-            ],
-        );
+        let suffix = (self.random_suffix)();
+        let sibling = |kind: &str| {
+            let name = format!(".{}.{suffix}.{kind}", node_basename(&entry.resolved_path));
+            fs_path(&node_join(&self.platform, &[&parent, &name]))
+        };
+        let (stage, destination) = (sibling("restore"), fs_path(&entry.resolved_path));
         self.fs.create_dir_all(&fs_path(&parent)).map_err(io)?;
-        if let Err(error) = self.fs.copy_tree(
-            &fs_path(backup_path),
-            &fs_path(&stage),
-            CopyPurpose::Restore,
-        ) {
-            let _ = self.fs.remove_all(&fs_path(&stage));
-            return Err(io(error));
-        }
-        self.fs
-            .remove_all(&fs_path(&entry.resolved_path))
-            .map_err(io)?;
-        self.fs
-            .rename(&fs_path(&stage), &fs_path(&entry.resolved_path))
-            .map_err(io)
+        let restored = self
+            .fs
+            .copy_tree(&fs_path(backup_path), &stage, CopyPurpose::Restore)
+            .and_then(|()| self.fs.exists(&destination))
+            .map_err(SwapFailure::Kept)
+            .and_then(|existing| {
+                if existing {
+                    swap_into_place(self.fs.as_ref(), &stage, &destination, &sibling("previous"))
+                } else {
+                    self.fs
+                        .rename(&stage, &destination)
+                        .map_err(SwapFailure::Kept)
+                }
+            });
+        restored.map_err(|failure| {
+            // The backup set still holds this copy.
+            let _ = self.fs.remove_all(&stage);
+            match failure {
+                SwapFailure::Kept(error) => io(error),
+                SwapFailure::Stranded(message) => StoreError::Io(message),
+            }
+        })
     }
 
     /// Puts a removed link back at a path where nothing is. Answers `false`,
