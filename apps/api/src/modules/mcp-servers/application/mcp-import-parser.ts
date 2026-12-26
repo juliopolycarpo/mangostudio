@@ -28,6 +28,8 @@ export interface ParsedImportEntry {
   preview: McpImportPreviewEntry;
   /** Present only when `preview.action` is `create`; may carry header secrets. */
   body?: AddMcpServerBody;
+  /** The source gives a display name; otherwise `preview.name` is the map key. */
+  statesName?: boolean;
   /** Secret-safe preview metadata plus write-only values kept server-side. */
   secrets: {
     references: McpPortabilitySecretReference[];
@@ -166,9 +168,11 @@ function mapServerEntry(
     metadata.enabled === undefined && typeof value.disabled === 'boolean'
       ? { ...metadata, enabled: !value.disabled }
       : metadata;
-  return transport.kind === 'stdio'
-    ? mapStdioEntry(base, value, stated, isMangoExport)
-    : mapHttpEntry(base, value, stated);
+  const mapped =
+    transport.kind === 'stdio'
+      ? mapStdioEntry(base, value, stated, isMangoExport)
+      : mapHttpEntry(base, value, stated);
+  return { ...mapped, statesName: metadata.name !== undefined };
 }
 
 type TransportClass =

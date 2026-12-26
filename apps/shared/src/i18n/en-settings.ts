@@ -944,6 +944,10 @@ export const messages: FeatureMessages<'settings'> = {
         replacementStaysOn: 'The replacement stays on {environment} and will be switched on.',
         replacementStaysOff: 'The replacement stays on {environment} and will be switched off.',
         addedOff: 'This server will be added switched off.',
+        removedSecretsTitle: 'Replacing removes stored secrets',
+        removedSecretsHint: 'The import does not carry them, and they cannot be read back.',
+        removedSecretEnvNames: 'Environment variables: {names}',
+        removedHeaderNames: 'Headers: {names}',
         literalSecretWarning:
           '{name} contains a credential-shaped literal. It will be converted to write-only secret storage.',
         referenceSecretWarning: 'Enter a destination value for unresolved secret {name}.',

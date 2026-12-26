@@ -68,6 +68,8 @@ interface NormalizedServer {
   enabled: boolean;
   /** `enabled` as an imported source states it; absent when it says nothing. */
   statedEnabled?: boolean;
+  /** An imported source gives a display name; `name` is otherwise its map key. */
+  statesName?: boolean;
   timeoutMs: number | null;
   secretEnvNames: string[];
   headerNames: string[];
@@ -344,6 +346,7 @@ function normalizeParsedServer(entry: ParsedImportEntry): NormalizedServer | und
     url: stdio ? null : canonicalizeUrl(body.url),
     enabled: body.enabled ?? true,
     ...(body.enabled !== undefined && { statedEnabled: body.enabled }),
+    statesName: entry.statesName,
     timeoutMs: body.timeoutMs ?? null,
     secretEnvNames,
     headerNames,
@@ -434,10 +437,30 @@ function findConflicts(
       exact: keys.includes('fingerprint'),
       environmentId: current.environmentId,
       enabled: current.enabled,
+      ...findRemovedSecretNames(incoming, current),
       ...(replaceBlockedBySlug !== undefined && { replaceBlockedBySlug }),
     });
   }
   return candidates.sort((left, right) => compareText(left.slug, right.slug));
+}
+
+/**
+ * The secrets of `current` that replacing it with `incoming` deletes: a replacement stores only
+ * what the source carries. `secretEnvNames` and `headerNames` of an incoming server list both its
+ * literal secrets and the references the user must fill in. Header names ignore case.
+ */
+function findRemovedSecretNames(
+  incoming: NormalizedServer,
+  current: ExistingServer
+): Pick<McpPortabilityConflictCandidate, 'removedSecretEnvNames' | 'removedHeaderNames'> {
+  const env = new Set([...incoming.secretEnvNames, ...Object.keys(incoming.env)]);
+  const headers = new Set(incoming.headerNames.map(normalizeSecretName));
+  return {
+    removedSecretEnvNames: current.secretEnvNames.filter((name) => !env.has(name)),
+    removedHeaderNames: current.headerNames.filter(
+      (name) => !headers.has(normalizeSecretName(name))
+    ),
+  };
 }
 
 function validateDecisions(
@@ -586,7 +609,8 @@ function toInsertRow(
   return {
     id,
     userId,
-    name: server.name,
+    // A source without a display name must not rename the server it replaces to its map key.
+    name: server.statesName ? server.name : (replaced?.name ?? server.name),
     slug: server.slug,
     transport: server.transport,
     // A portable document describes a server, not a machine: a new entry lands

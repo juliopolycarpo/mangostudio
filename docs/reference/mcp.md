@@ -85,9 +85,13 @@ fingerprints, slug/name, canonical URL, and stdio command+arguments. Exact match
 **skip**; non-identical collisions require an explicit **skip**, **replace**, or **copy**
 decision, with a deterministic copy name/slug shown before apply. A new entry or a copy lands
 on Local. A replacement stays on the environment of the server it replaces and stays switched on
-or off as that server was, with its time limit, unless the source says otherwise; the preview shows the environment and the state. A source
-says so with `disabled` (other clients) or with `enabled` in `x-mangostudio`. `"type": "sse"` is
-imported as `http`, which falls back to SSE when the server refuses the streamable handshake.
+or off as that server was, with its time limit, unless the source says otherwise; the preview shows
+the environment and the state. A source says so with `disabled` (other clients) or with `enabled`
+in `x-mangostudio`. A replacement also keeps the server's display name when the source gives none.
+It stores only the secrets the source carries, and before apply the preview names the secret
+environment variables and headers of the chosen server that it would delete. Only that server's
+owner sees these names, and never their values. `"type": "sse"` is imported as `http`, which falls
+back to SSE when the server refuses the streamable handshake.
 Unsupported transports,
 `${VAR}`-style placeholders, malformed entries, and duplicate source slugs are reported,
 never guessed. An editor expands a placeholder before it starts the server; MangoStudio passes

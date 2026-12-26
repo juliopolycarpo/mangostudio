@@ -101,6 +101,8 @@ describe('the preview of a replacement', () => {
               exact: false,
               environmentId: 'remote-box',
               enabled: false,
+              removedSecretEnvNames: [],
+              removedHeaderNames: ['Authorization', 'X-Team'],
             },
           ],
           allowedDecisions: ['skip', 'replace'],
@@ -132,6 +134,10 @@ describe('the preview of a replacement', () => {
 
     expect(
       await screen.findByText(formatMessage(message, { environment: 'Remote box' }))
+    ).toBeInTheDocument();
+    expect(screen.getByText(labels.removedSecretsTitle)).toBeInTheDocument();
+    expect(
+      screen.getByText(formatMessage(labels.removedHeaderNames, { names: 'Authorization, X-Team' }))
     ).toBeInTheDocument();
   });
 });

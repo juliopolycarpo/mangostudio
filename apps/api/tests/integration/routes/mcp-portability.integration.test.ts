@@ -516,6 +516,62 @@ describe('mcp portability routes', () => {
     }
   );
 
+  it('names the stored secrets a replacement removes, and keeps the display name', async () => {
+    const app = authedApp();
+    const stdio = await addServer(app, {
+      name: 'GitHub work',
+      slug: 'gh',
+      transport: 'stdio',
+      command: 'old-server',
+      secretEnv: { GH_TOKEN: 'removed-env-sentinel', KEPT_TOKEN: 'kept-env-sentinel' },
+    });
+    const http = await addServer(app, {
+      name: 'Docs',
+      slug: 'docs',
+      transport: 'http',
+      url: 'https://old.example.com/mcp',
+      headers: { Authorization: 'removed-header-sentinel', 'X-Team': 'kept-header-sentinel' },
+    });
+    const source = JSON.stringify({
+      mcpServers: {
+        gh: { command: 'new-server', env: { KEPT_TOKEN: 'new-env-value' } },
+        docs: {
+          type: 'http',
+          url: 'https://new.example.com/mcp',
+          headers: { 'x-team': 'new-header-value' },
+        },
+      },
+    });
+
+    const plan = await preview(app, source);
+    expect(plan.entries.map((entry) => entry.conflicts)).toMatchObject([
+      [{ serverId: stdio.id, removedSecretEnvNames: ['GH_TOKEN'], removedHeaderNames: [] }],
+      [{ serverId: http.id, removedSecretEnvNames: [], removedHeaderNames: ['Authorization'] }],
+    ]);
+    expect(JSON.stringify(plan)).not.toContain('-sentinel');
+
+    // Another account has no server here, so it learns no name.
+    const foreign = await preview(authedApp(destination), source);
+    expect(JSON.stringify(foreign)).not.toContain('GH_TOKEN');
+    expect(JSON.stringify(foreign)).not.toContain('Authorization');
+
+    const ownerApp = authedApp();
+    const applied = await ownerApp.handle(
+      jsonRequest('/mcp/servers/portability/import/apply', 'POST', {
+        json: source,
+        previewToken: plan.previewToken,
+        decisions: [
+          { key: 'gh', decision: 'replace', targetServerId: stdio.id },
+          { key: 'docs', decision: 'replace', targetServerId: http.id },
+        ],
+      })
+    );
+    expect(applied.status).toBe(200);
+    const list = await ownerApp.handle(jsonRequest('/mcp/servers', 'GET'));
+    const { servers } = (await list.json()) as McpServerListResponse;
+    expect(servers.map(({ name }) => name).sort()).toEqual(['Docs', 'GitHub work']);
+  });
+
   it('rejects stale previews after source or managed state changes', async () => {
     const app = authedApp();
     const source = JSON.stringify({ mcpServers: { fresh: { command: 'bun' } } });

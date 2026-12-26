@@ -1574,6 +1574,10 @@ export const messages = {
         replacementStaysOn: 'O substituto continua em {environment} e ficará ativado.',
         replacementStaysOff: 'O substituto continua em {environment} e ficará desativado.',
         addedOff: 'Este servidor será adicionado desativado.',
+        removedSecretsTitle: 'Substituir remove segredos armazenados',
+        removedSecretsHint: 'A importação não os contém, e eles não podem ser lidos de volta.',
+        removedSecretEnvNames: 'Variáveis de ambiente: {names}',
+        removedHeaderNames: 'Cabeçalhos: {names}',
         literalSecretWarning:
           '{name} contém um literal com formato de credencial. Ele será convertido para armazenamento secreto somente-escrita.',
         referenceSecretWarning: 'Informe um valor de destino para o segredo não resolvido {name}.',
