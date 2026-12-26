@@ -32,7 +32,8 @@ export function Menu({
   onOpenChange,
   trigger,
   align = 'right',
-  panelClassName = 'w-56',
+  // As wide as its longest entry, which a translation can make longer than the English.
+  panelClassName = 'w-max min-w-56 max-w-[min(20rem,calc(100vw-2rem))]',
   children,
 }: MenuProps) {
   const { containerRef, triggerRef, onKeyDown } = useDismissable(open, () => onOpenChange(false));
@@ -132,7 +133,7 @@ export function MenuItem({
       {...roleProps}
       disabled={disabled}
       onClick={onSelect}
-      className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+      className={`flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
         tone === 'danger' ? 'text-danger hover:bg-danger-subtle' : 'text-fg hover:bg-fill-hover'
       }`}
     >
@@ -141,7 +142,7 @@ export function MenuItem({
           {icon}
         </span>
       ) : null}
-      <span className="min-w-0 flex-1 truncate">{children}</span>
+      <span className="min-w-0 flex-1 break-words">{children}</span>
       {checked ? <Check size={ICON_MD} className="shrink-0 text-accent-fg" /> : null}
     </button>
   );

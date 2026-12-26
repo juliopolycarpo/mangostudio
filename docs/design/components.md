@@ -513,7 +513,8 @@ row, whose name steps down to `fg-muted` ([decisions 17 and 21](./decisions.md))
 
 `Menu`, `MenuItem` and `MenuSeparator` render a `.dropdown-panel` (solid `surface-raised`,
 `stroke` border, `rounded-md`, `shadow-popover`, 4px padding) below the trigger, aligned
-`right` by default (`align="left"` to flip), `w-56` unless `panelClassName` says otherwise.
+`right` by default (`align="left"` to flip). As wide as its longest entry, from 14 to 20 rem, unless
+`panelClassName` says otherwise; a longer entry wraps.
 
 - Items are 32px, `rounded-sm`, 14px, with a 16px icon in `fg-muted`. Hover uses
   `fill-hover`; keyboard focus draws the shared focus outline. A disabled item fades to 50%.

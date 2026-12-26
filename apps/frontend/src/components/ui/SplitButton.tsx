@@ -64,7 +64,6 @@ export function SplitButton({
       <Menu
         open={open}
         onOpenChange={onOpenChange}
-        panelClassName="w-60"
         trigger={(triggerProps) => (
           <Button
             type="button"
