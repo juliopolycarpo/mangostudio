@@ -205,7 +205,8 @@ export const messages: FeatureMessages<'settings'> = {
       deleteError: 'Failed to delete agent',
       previewError: 'Failed to preview agent',
       deleteTitle: 'Delete this agent?',
-      deleteDescription: 'This Markdown-backed agent will be removed from disk.',
+      deleteDescription:
+        'This Markdown-backed agent will be removed from disk. Chats that use it continue with Default.',
       deleteConfirm: 'Delete agent',
       sectionIdentity: 'Identity',
       sectionBehavior: 'Behavior',

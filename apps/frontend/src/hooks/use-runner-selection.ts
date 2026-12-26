@@ -71,7 +71,16 @@ export function useRunnerSelection({
     permissionsOverride?.chatId === currentChatId
       ? permissionsOverride.permissions
       : persistedPermissions;
-  const selectedAgentId = activeRunner.kind === 'mangostudio' ? activeRunner.agentId : null;
+  const storedAgentId = activeRunner.kind === 'mangostudio' ? activeRunner.agentId : null;
+  // A deleted agent's chats answer as Default, so that is what they show. The chat keeps the
+  // stored id until the user picks another one, and turns still send it: the hub decides
+  // whether it exists, which a list that is behind another tab cannot.
+  const isStoredAgentGone =
+    storedAgentId !== null &&
+    agentsQuery.data !== undefined &&
+    !agents.some((agent) => agent.id === storedAgentId);
+  const shownRunner = isStoredAgentGone ? DEFAULT_RUNNER : activeRunner;
+  const selectedAgentId = isStoredAgentGone ? DEFAULT_AGENT_ID : storedAgentId;
   const selectedAgent = useMemo(
     () => agents.find((agent) => agent.id === selectedAgentId) ?? null,
     [agents, selectedAgentId]
@@ -363,9 +372,11 @@ export function useRunnerSelection({
   return {
     agents,
     isAgentListLoading: agentsQuery.isLoading,
-    runner: activeRunner,
+    runner: shownRunner,
     runnerPermissions,
     selectedAgentId,
+    /** What a turn names; differs from `selectedAgentId` only while that agent is deleted. */
+    turnAgentId: storedAgentId,
     selectedAgent,
     currentWorkdir: currentChat?.workdir ?? null,
     isWorkdirPickerOpen,

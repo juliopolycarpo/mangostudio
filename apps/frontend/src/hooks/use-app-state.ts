@@ -111,7 +111,7 @@ export function useAppState() {
     chatTitleSettings: settings.chatTitleSettings,
     currentChatId: chats.currentChatId,
     getAgentSelection: () => ({
-      agentId: runnerSelection.selectedAgentId ?? 'default',
+      agentId: runnerSelection.turnAgentId ?? 'default',
       agentName: runnerSelection.selectedAgent?.name,
     }),
     getExternalTurnRequest,

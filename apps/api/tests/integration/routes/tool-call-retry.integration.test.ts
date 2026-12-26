@@ -1,11 +1,13 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 
+import type { AgentId } from '@mangostudio/shared/agents';
 import type { ToolExecutionSnapshot } from '@mangostudio/shared/tool-executions';
 import { isTurnCheckpointPart, type TurnCheckpointPart } from '@mangostudio/shared/turn-recovery';
 import type { MessagePart } from '@mangostudio/shared/types';
 import { sql } from 'kysely';
 
 import { getDb } from '../../../src/db/database';
+import { AgentSettingsError } from '../../../src/modules/agents/domain/agent-profile';
 import {
   cancelActiveTurn,
   isActiveTurn,
@@ -128,7 +130,7 @@ function endedCall(
 async function seedMessage(
   chatId: string,
   callParts: MessagePart[],
-  options: { isGenerating?: boolean; checkpoint?: boolean } = {}
+  options: { isGenerating?: boolean; checkpoint?: boolean; agentId?: AgentId } = {}
 ): Promise<{ messageId: string; checkpoint: TurnCheckpointPart; text: string }> {
   const messageId = crypto.randomUUID();
   const checkpoint: TurnCheckpointPart = {
@@ -137,7 +139,7 @@ async function seedMessage(
       startedAt: Date.now(),
       provider: 'openai',
       modelName: 'gpt-test',
-      agentId: 'default',
+      agentId: options.agentId ?? 'default',
     }),
     status: 'completed',
   };
@@ -222,6 +224,28 @@ describe('POST /chats/:id/messages/:messageId/tool-calls/:callId/retry refusals'
     const response = await appFor().handle(retryRequest(chat.id, messageId, 'call-1'));
 
     expect(response.status).toBe(404);
+  });
+
+  it("does not re-run a deleted agent's call under Default", async () => {
+    const chat = await insertTestChat(testUser.id, {
+      runnerAgentId: 'user:deleted',
+    });
+    const { messageId } = await seedMessage(
+      chat.id,
+      endedCall('call-1', READ_TOOL, { status: 'timed_out', reasonCode: 'timeout' }),
+      { agentId: 'user:deleted' }
+    );
+    mockAgentSettings(() => ({
+      getAgentProfile: (_db: unknown, _userId: string, agentId: string) =>
+        agentId === 'default'
+          ? Promise.resolve(makeAgentProfile({ id: 'default', toolNames: [READ_TOOL] }))
+          : Promise.reject(new AgentSettingsError('Agent not found.', 404, 'NOT_FOUND')),
+    }));
+
+    const response = await appFor().handle(retryRequest(chat.id, messageId, 'call-1'));
+
+    expect(response.status).toBe(404);
+    expect(toolRuns).toEqual([]);
   });
 
   it('answers 404 for a message that is not in the chat', async () => {
