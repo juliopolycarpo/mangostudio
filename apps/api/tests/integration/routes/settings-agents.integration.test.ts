@@ -221,7 +221,7 @@ describe('settings agents routes', () => {
     });
   });
 
-  it('synthesizes default from enabled tools, without copies of app-level turn settings', async () => {
+  it('gives an unsaved default every tool, without copies of app-level turn settings', async () => {
     await getDb()
       .insertInto('user_app_settings')
       .values({
@@ -272,8 +272,26 @@ describe('settings agents routes', () => {
     expect((await getAgentProfile(getDb(), testUser.id, 'default')).systemPrompt).toBe(
       'Legacy chat prompt'
     );
-    expect(payload.toolNames).not.toContain('generate_image');
-    expect(payload.toolNames.length).toBeGreaterThan(0);
+    // Disabled tools are withheld when a turn resolves, not by naming the rest.
+    expect(payload.toolNames).toEqual(['*']);
+  });
+
+  // The editor sends back what it was shown, so a shown list would be stored.
+  it('keeps allowing every tool after another field of a built-in agent is saved', async () => {
+    const { app, restore } = createAuthenticatedApiTestApp(testUser, settingsRoutes);
+    restoreAuth = restore;
+    for (const agentId of ['default', 'explore']) {
+      const url = `/settings/agents/${agentId}`;
+      const opened = (await (await app.handle(jsonRequest(url, 'GET'))).json()) as AgentProfile;
+      const { id: _id, kind: _kind, source: _source, ...fields } = opened;
+
+      const saved = await app.handle(
+        jsonRequest(url, 'PUT', { ...fields, description: 'Edited.' })
+      );
+
+      expect(saved.status).toBe(200);
+      expect((await getAgentProfile(getDb(), testUser.id, agentId)).toolNames).toEqual(['*']);
+    }
   });
 
   describe('Default agent system prompt', () => {

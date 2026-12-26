@@ -74,6 +74,8 @@ interface AgentFriendlyEditorProps {
   readonly labels: AgentEditorLabels;
   readonly isNew: boolean;
   readonly isUserAgent: boolean;
+  /** Whether the stored agent, not the draft, allows every tool. */
+  readonly storedAllTools: boolean;
   readonly onDraftChange: UpdateDraft;
 }
 
@@ -85,6 +87,7 @@ export function AgentFriendlyEditor({
   labels,
   isNew,
   isUserAgent,
+  storedAllTools,
   onDraftChange,
 }: AgentFriendlyEditorProps) {
   const sourceId = useId();
@@ -121,6 +124,7 @@ export function AgentFriendlyEditor({
         tools={tools}
         eligibleSubagents={eligibleSubagents}
         selectedSubagents={selectedSubagents}
+        storedAllTools={storedAllTools}
         onDraftChange={onDraftChange}
       />
       {isUserAgent && sourcePath && (
@@ -308,6 +312,7 @@ interface AgentToolsSectionProps {
   readonly tools: ReadonlyArray<ToolSettingsDescriptor>;
   readonly eligibleSubagents: ReadonlyArray<AgentProfile>;
   readonly selectedSubagents: ReadonlySet<string>;
+  readonly storedAllTools: boolean;
   readonly onDraftChange: UpdateDraft;
 }
 
@@ -317,6 +322,7 @@ function AgentToolsSection({
   tools,
   eligibleSubagents,
   selectedSubagents,
+  storedAllTools,
   onDraftChange,
 }: AgentToolsSectionProps) {
   return (
@@ -329,6 +335,8 @@ function AgentToolsSection({
 
       <AgentToolPicker
         label={labels.toolAllowlist}
+        allToolsLabel={labels.allTools}
+        storedAllTools={storedAllTools}
         disabledLabel={labels.noTools}
         tools={tools}
         selectedToolNames={draft.toolNames}

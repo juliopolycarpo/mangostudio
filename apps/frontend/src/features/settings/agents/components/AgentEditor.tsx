@@ -206,6 +206,7 @@ export function AgentEditor({
             labels={labels}
             isNew={isNew}
             isUserAgent={isUserAgent}
+            storedAllTools={base.toolNames.includes('*')}
             onDraftChange={updateDraft}
           />
         )}

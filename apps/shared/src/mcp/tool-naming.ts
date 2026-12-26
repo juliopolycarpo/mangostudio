@@ -7,7 +7,7 @@
  * a form it accepts.
  */
 
-import { MCP_SERVER_SLUG_PATTERN } from '@mangostudio/shared/mcp';
+import { MCP_SERVER_SLUG_PATTERN } from './schemas';
 
 const MCP_TOOL_PREFIX = 'mcp__';
 const MCP_TOOL_SEPARATOR = '__';

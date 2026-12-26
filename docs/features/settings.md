@@ -207,6 +207,9 @@ Without a saved value, thinking is off for every provider, provider compaction i
 
 Migration `072_carry_app_turn_settings_to_providers` moved the retired app-level values here. A provider with no saved settings received the values that differed from the defaults. Where the provider had saved settings, thinking and compaction stayed on only if both places had them on, and the lower iteration limit was kept. The app-level effort replaced a provider effort that was at its default or higher.
 
+The built-in agents may use every tool until the user unticks one; see
+[tool namespacing and per-agent allowlists](../reference/mcp.md#tool-namespacing-and-per-agent-allowlists).
+
 ## Tool Settings
 
 Controls which tools are enabled and their parameter values per user.

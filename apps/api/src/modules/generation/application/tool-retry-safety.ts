@@ -1,6 +1,6 @@
+import { isMcpToolName } from '@mangostudio/shared/mcp/tool-naming';
 import type { ToolRetrySafety } from '@mangostudio/shared/tool-executions';
 
-import { isMcpToolName } from '../../../services/mcp/tool-naming';
 import { getTool } from '../../../services/tools';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
 

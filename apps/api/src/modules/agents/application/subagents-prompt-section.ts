@@ -10,7 +10,7 @@ import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
-import { listTurnAgentProfiles } from './agent-settings-service';
+import { listAgentProfiles } from './agent-settings-service';
 
 const MAX_LISTED_SUBAGENTS = 32;
 const MAX_DESCRIPTION_CHARS = 512;
@@ -30,7 +30,7 @@ export async function listDelegableAgents(
 ): Promise<AgentProfile[]> {
   if (parent.subagentIds.length === 0) return [];
   const allowed = new Set<string>(parent.subagentIds);
-  const agents = await listTurnAgentProfiles(db, userId);
+  const { agents } = await listAgentProfiles(db, userId);
   return agents
     .filter((agent) => allowed.has(agent.id))
     .filter((agent) => agent.role === 'subagent' || agent.role === 'both')

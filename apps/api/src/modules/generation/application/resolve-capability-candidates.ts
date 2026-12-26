@@ -8,6 +8,7 @@
 
 import type { AgentProfile } from '@mangostudio/shared/agents';
 import type { CapabilityReasonCode } from '@mangostudio/shared/capabilities';
+import { toolNameMatches } from '@mangostudio/shared/mcp/tool-naming';
 import type {
   RuntimeCapabilityManifest,
   RuntimeShellKind,
@@ -16,7 +17,6 @@ import type { RuntimeCapabilityAllow } from '@mangostudio/shared/runtime-home';
 import type { ToolSettingsCategory } from '@mangostudio/shared/tool-settings';
 
 import type { McpBridgeServerSnapshot } from '../../../services/mcp/tool-bridge';
-import { toolNameMatches } from '../../../services/mcp/tool-naming';
 import type { ToolDefinition } from '../../../services/providers/types';
 import { getSafeEffectiveToolSettings } from '../../../services/tools';
 import type { EffectiveToolSettings, RegisteredTool } from '../../../services/tools/types';

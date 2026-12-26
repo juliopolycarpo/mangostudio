@@ -705,7 +705,9 @@ describe('AgentToolPicker', () => {
     render(
       <AgentToolPicker
         label="Allowed tools"
+        allToolsLabel="All tools"
         disabledLabel="No tools available."
+        storedAllTools={false}
         tools={TOOLS_RESPONSE.tools}
         selectedToolNames={[]}
         onChange={jest.fn()}
@@ -722,7 +724,9 @@ describe('AgentToolPicker', () => {
     render(
       <AgentToolPicker
         label="Allowed tools"
+        allToolsLabel="All tools"
         disabledLabel="No tools available."
+        storedAllTools={false}
         tools={TOOLS_RESPONSE.tools}
         selectedToolNames={['read_file']}
         onChange={onChange}

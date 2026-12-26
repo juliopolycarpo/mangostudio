@@ -6,6 +6,11 @@
  */
 
 import type { McpToolDescriptor } from '@mangostudio/shared/mcp';
+import {
+  buildMcpToolName,
+  type ParsedMcpToolName,
+  parseMcpToolName,
+} from '@mangostudio/shared/mcp/tool-naming';
 import type { Kysely } from 'kysely';
 
 import type { Database, McpServerSelect } from '../../db/types';
@@ -15,7 +20,6 @@ import type { ToolDefinition } from '../providers/types';
 import { stripNullOptionals } from '../tools/arg-parsing';
 import { getMcpClient, listMcpToolsCached } from './connection-manager';
 import { toMcpRuntimeConfig } from './runtime-config';
-import { buildMcpToolName, type ParsedMcpToolName, parseMcpToolName } from './tool-naming';
 import type { McpCallResult } from './types';
 
 /** Per-server budget for the lazy connect + listTools during turn resolution. */

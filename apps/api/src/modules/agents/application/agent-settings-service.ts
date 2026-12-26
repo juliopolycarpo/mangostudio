@@ -14,7 +14,6 @@ import type { Kysely } from 'kysely';
 import type { Database } from '../../../db/types';
 import { publishSettingsInvalidation } from '../../../services/realtime/settings-invalidation';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';
-import { listToolSettingsDescriptors } from '../../tool-settings/application/tool-settings-service';
 import {
   AgentSettingsError,
   assertAgentId,
@@ -49,23 +48,6 @@ export async function listAgentProfiles(
 }
 
 /**
- * Every agent as a turn reads it, without connecting to any MCP server.
- *
- * // Usage: const agents = await listTurnAgentProfiles(db, userId);
- */
-export async function listTurnAgentProfiles(
-  db: Kysely<Database>,
-  userId: string
-): Promise<AgentProfile[]> {
-  const saved = await listSavedBuiltInAgentSettings(db, userId);
-  return [
-    saved.get('default')?.profile ?? getUnsavedBuiltInTurnProfile('default'),
-    saved.get('explore')?.profile ?? getUnsavedBuiltInTurnProfile('explore'),
-    ...listMarkdownAgentProfiles(),
-  ];
-}
-
-/**
  * The agent as a turn runs it. A Default agent without a prompt of its own uses
  * the "Default text system prompt" setting, read here on every turn so a change
  * to the setting reaches the next one.
@@ -77,7 +59,7 @@ export async function getAgentProfile(
   userId: string,
   rawAgentId: string
 ): Promise<AgentProfile> {
-  const profile = await getTurnAgentProfile(db, userId, rawAgentId);
+  const { revision: _revision, ...profile } = await getEditableAgentProfile(db, userId, rawAgentId);
   if (profile.id !== 'default' || profile.systemPrompt.trim()) return profile;
 
   const { promptSettings } = await getAppSettings(db, userId);
@@ -103,31 +85,6 @@ export async function getEditableAgentProfile(
   }
 
   return readStoredMarkdownAgent(agentId);
-}
-
-async function getTurnAgentProfile(
-  db: Kysely<Database>,
-  userId: string,
-  rawAgentId: string
-): Promise<AgentProfile> {
-  const agentId = assertAgentId(rawAgentId);
-
-  if (isBuiltInAgentId(agentId)) {
-    const saved = await getSavedBuiltInAgentSettings(db, userId, agentId);
-    return saved?.profile ?? getUnsavedBuiltInTurnProfile(agentId);
-  }
-
-  const { revision: _revision, ...profile } = readStoredMarkdownAgent(agentId);
-  return profile;
-}
-
-/**
- * A built-in agent nobody saved may use every tool, and a turn decides that by
- * name. Naming the tools would mean listing every MCP server on every machine.
- * The per-tool switches still apply when the turn resolves its definitions.
- */
-function getUnsavedBuiltInTurnProfile(agentId: BuiltInAgentId): AgentProfile {
-  return { ...getBuiltInBaseProfile(agentId), toolNames: ['*'] };
 }
 
 /** The preconditions and origin of a write, from its request headers. */
@@ -212,15 +169,10 @@ async function getEffectiveBuiltInProfiles(
   db: Kysely<Database>,
   userId: string
 ): Promise<ReadonlyArray<StoredAgentProfile>> {
-  const [savedProfiles, defaultProfile, exploreProfile] = await Promise.all([
-    listSavedBuiltInAgentSettings(db, userId),
-    synthesizeBuiltInProfile(db, userId, 'default'),
-    synthesizeBuiltInProfile(db, userId, 'explore'),
-  ]);
-
+  const savedProfiles = await listSavedBuiltInAgentSettings(db, userId);
   return [
-    toStoredBuiltIn(savedProfiles.get('default'), defaultProfile),
-    toStoredBuiltIn(savedProfiles.get('explore'), exploreProfile),
+    toStoredBuiltIn(savedProfiles.get('default'), BUILT_IN_DEFAULT_AGENT),
+    toStoredBuiltIn(savedProfiles.get('explore'), BUILT_IN_EXPLORE_AGENT),
   ];
 }
 
@@ -232,43 +184,22 @@ async function getEffectiveBuiltInProfile(
   const saved = await getSavedBuiltInAgentSettings(db, userId, agentId);
   return toStoredBuiltIn(
     saved,
-    saved?.profile ?? (await synthesizeBuiltInProfile(db, userId, agentId))
+    agentId === 'explore' ? BUILT_IN_EXPLORE_AGENT : BUILT_IN_DEFAULT_AGENT
   );
 }
 
-/** A row that no longer parses shows the synthesized agent, but a save still has to name it. */
+/**
+ * The stored agent, or the built-in one nobody saved. That one carries no
+ * thinking, effort or iteration value: a value here would outrank the request and
+ * the provider's setting. A row that no longer parses also shows the built-in
+ * agent, but a save still has to name its revision.
+ */
 function toStoredBuiltIn(
   saved: SavedBuiltInAgent | undefined,
-  synthesized: AgentProfile
+  builtIn: AgentProfile
 ): StoredAgentProfile {
   return {
-    ...(saved?.profile ?? synthesized),
+    ...(saved?.profile ?? builtIn),
     revision: saved?.revision ?? UNSAVED_AGENT_REVISION,
   };
-}
-
-/**
- * A built-in agent nobody saved, with the tools the settings pages show ticked.
- * It carries no thinking, effort or iteration value: a value here would outrank
- * the request and the provider's setting.
- */
-async function synthesizeBuiltInProfile(
-  db: Kysely<Database>,
-  userId: string,
-  agentId: BuiltInAgentId
-): Promise<AgentProfile> {
-  const toolSettings = await listToolSettingsDescriptors(db, userId);
-  const baseProfile = getBuiltInBaseProfile(agentId);
-  const toolNames = toolSettings.tools.filter((tool) => tool.enabled).map((tool) => tool.name);
-
-  return {
-    ...baseProfile,
-    toolNames,
-    toolsEnabled: toolNames.length > 0,
-  };
-}
-
-function getBuiltInBaseProfile(agentId: BuiltInAgentId): AgentProfile {
-  if (agentId === 'explore') return BUILT_IN_EXPLORE_AGENT;
-  return BUILT_IN_DEFAULT_AGENT;
 }
