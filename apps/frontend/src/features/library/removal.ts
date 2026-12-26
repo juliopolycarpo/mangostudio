@@ -123,7 +123,7 @@ export function pendingAcknowledgements(
  * destructive flow is not harmless: it is what teaches people to ignore the
  * real one.
  */
-export function eliminatesSelectedContentGroup(
+function eliminatesSelectedContentGroup(
   entry: RemovalPreviewEntry,
   location: RemovalLocation,
   draft: RemovalDraft
@@ -145,20 +145,33 @@ export function eliminatesSelectedContentGroup(
   );
 }
 
+/** A version this selection leaves no copy of, with every marked copy of it. */
+export interface EliminatedGroup {
+  readonly entry: RemovalPreviewEntry;
+  readonly contentHash: string;
+  readonly locations: readonly RemovalLocation[];
+}
+
 /**
- * Marked copies that would take the only copy of their version with them.
+ * The versions the selection removes altogether, one per resource and hash, so
+ * identical copies are reported together and none is called the only one.
  *
- * Never a block. Resolving a divergence by deleting the copy you do not want is
- * legitimate — arguably the most common resolution — and the user only needs to
- * know which of the two things they are doing.
+ * Never a block. Resolving a divergence by deleting the version you do not want
+ * is legitimate — arguably the most common resolution — and the user only needs
+ * to know which of the two things they are doing.
  */
-export function eliminatedGroups(
-  preview: RemovalPreview,
-  draft: RemovalDraft
-): { entry: RemovalPreviewEntry; location: RemovalLocation }[] {
-  return plannedRemovals(preview, draft).filter(({ entry, location }) =>
-    eliminatesSelectedContentGroup(entry, location, draft)
-  );
+export function eliminatedGroups(preview: RemovalPreview, draft: RemovalDraft): EliminatedGroup[] {
+  const groups = new Map<string, EliminatedGroup & { readonly locations: RemovalLocation[] }>();
+  for (const { entry, location } of plannedRemovals(preview, draft)) {
+    const { contentHash } = location;
+    if (contentHash === undefined) continue;
+    if (!eliminatesSelectedContentGroup(entry, location, draft)) continue;
+    const key = `${entry.resourceKey}\u001f${contentHash}`;
+    const group = groups.get(key);
+    if (group) group.locations.push(location);
+    else groups.set(key, { entry, contentHash, locations: [location] });
+  }
+  return [...groups.values()];
 }
 
 /** True when nothing is marked, so submitting would remove nothing. */

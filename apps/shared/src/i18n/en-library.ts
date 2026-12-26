@@ -346,9 +346,13 @@ export const messages: FeatureMessages<'library'> = {
       incompleteSelection: 'A selected copy shares its file with one that is not selected.',
       // Deleting the version you do not want is a legitimate way to resolve a
       // divergence — the user only needs to know that is what they are doing.
-      eliminatesGroup: 'This is the only copy of version {hash}.',
+      eliminatesGroupOne: 'This is the only copy of version {hash}.',
+      eliminatesGroupOther: 'All {count} copies of version {hash} are selected. None will be left.',
       eliminatesGroupHeading: 'These removals take the last copy of a version with them',
-      eliminatesGroupRow: '{resource} — {location} holds the only copy of version {hash}',
+      eliminatesGroupRowOne:
+        '{resource}, version {hash}: its only copy is removed, so this content will exist nowhere else.',
+      eliminatesGroupRowOther:
+        '{resource}, version {hash}: all {count} copies are removed, so this content will exist nowhere else.',
       confirmDescription: '{count} copies will be removed.',
       lastCopyWarning:
         'This would leave no copy of the resource anywhere. The backup below is the only way back, and only while it is retained.',

@@ -200,7 +200,12 @@ describe('eliminatedGroups', () => {
           removalKey('skill:gh', 'local', 'agents-skills')
         )
       )
-    ).toHaveLength(2);
+    ).toMatchObject([
+      {
+        contentHash: '7c21e8',
+        locations: [{ locationId: 'agents-skills' }, { locationId: 'claude-skills' }],
+      },
+    ]);
   });
 });
 
