@@ -262,6 +262,9 @@ terminal reason.
 Without an active turn sink (for example a server probing elicitation outside a chat tool
 call), the handler also cancels.
 
+Sent values are not stored, because a field may hold a secret: a reloaded or remounted card
+lists the field names and, for an accepted form, says that answers are not kept.
+
 ## Rich tool results
 
 The model always receives the flattened text result: text blocks and text-bearing embedded
