@@ -97,6 +97,9 @@ pub struct FreshnessEntry {
     pub complete: bool,
     /// The current validity of the caller's numbered text view.
     pub line_numbers: LineNumbers,
+    /// The last numbered window read past the lines that `line_numbers` vouches for, as its
+    /// first and last line. Reading a range again after an edit moved it makes it addressable.
+    pub later_window: Option<(u64, u64)>,
     lru_tick: u64,
 }
 
@@ -183,6 +186,17 @@ impl Ledger {
             ReadObservation::WholeFile | ReadObservation::ByteView => ALL_LINES_VALID,
         };
         let line_numbers = self.line_numbers_for_observation(chat_id, path, sha256, observation);
+        let later_window = match (observation, line_numbers) {
+            (ReadObservation::Window(range), LineNumbers::Unobserved) => {
+                Some((range.start_line, range.end_line))
+            }
+            (ReadObservation::Window(range), LineNumbers::ValidThrough(through_line))
+                if range.end_line > through_line =>
+            {
+                Some((range.start_line, range.end_line))
+            }
+            _ => None,
+        };
         let complete = match observation {
             ReadObservation::Window(range) => covered_through_line >= range.total_lines,
             ReadObservation::WholeFile | ReadObservation::ByteView => true,
@@ -197,6 +211,7 @@ impl Ledger {
                 covered_through_line,
                 complete,
                 line_numbers,
+                later_window,
                 lru_tick: 0,
             },
         );
@@ -210,7 +225,7 @@ impl Ledger {
     ///
     /// let mut ledger = Ledger::new();
     /// ledger.record_edit("chat", Path::new("/tmp/a"), b"one\ntwo", f64::NAN, 1);
-    /// ledger.assert_line_numbers("chat", Path::new("/tmp/a"), 1).unwrap();
+    /// ledger.assert_line_numbers("chat", Path::new("/tmp/a"), 1, 1).unwrap();
     /// ```
     pub fn record_edit(
         &mut self,
@@ -240,7 +255,7 @@ impl Ledger {
     /// let mut ledger = Ledger::new();
     /// let digest = ContentDigest::of(b"one\ntwo");
     /// ledger.record_edit_digest("chat", Path::new("/tmp/a"), &digest, f64::NAN, 1);
-    /// ledger.assert_line_numbers("chat", Path::new("/tmp/a"), 1).unwrap();
+    /// ledger.assert_line_numbers("chat", Path::new("/tmp/a"), 1, 1).unwrap();
     /// ```
     pub fn record_edit_digest(
         &mut self,
@@ -255,6 +270,12 @@ impl Ledger {
             Some(LineNumbers::ValidThrough(through_line)) => through_line,
             Some(LineNumbers::Unobserved) | None => ALL_LINES_VALID,
         };
+        let later_window = previous
+            .and_then(|entry| entry.later_window)
+            .map(|(start_line, end_line)| {
+                (start_line, end_line.min(line_numbers_valid_through_line))
+            })
+            .filter(|(start_line, end_line)| start_line <= end_line);
         self.store(
             chat_id,
             path.to_path_buf(),
@@ -267,6 +288,7 @@ impl Ledger {
                 line_numbers: LineNumbers::ValidThrough(
                     previous_valid_through.min(line_numbers_valid_through_line),
                 ),
+                later_window,
                 lru_tick: 0,
             },
         );
@@ -339,11 +361,18 @@ impl Ledger {
         &self,
         chat_id: &str,
         path: &Path,
+        start_line: u64,
         end_line: u64,
     ) -> Result<(), RemoteError> {
         let Some(entry) = self.entry(chat_id, path) else {
             return Ok(());
         };
+        if entry
+            .later_window
+            .is_some_and(|(first, last)| start_line >= first && end_line <= last)
+        {
+            return Ok(());
+        }
         match entry.line_numbers {
             LineNumbers::Unobserved => Err(unobserved_line_numbers_error(path)),
             LineNumbers::ValidThrough(valid_through_line) if end_line > valid_through_line => {
@@ -911,7 +940,7 @@ mod tests {
         );
         ledger.assert_content("chat", &file, b"\0bytes").unwrap();
         assert_eq!(
-            kind(&ledger.assert_line_numbers("chat", &file, 1).unwrap_err()),
+            kind(&ledger.assert_line_numbers("chat", &file, 1, 1).unwrap_err()),
             &json!("unobserved_line_numbers")
         );
 
@@ -926,9 +955,9 @@ mod tests {
                 total_lines: 2,
             }),
         );
-        ledger.assert_line_numbers("chat", &file, 1).unwrap();
+        ledger.assert_line_numbers("chat", &file, 1, 1).unwrap();
         assert_eq!(
-            kind(&ledger.assert_line_numbers("chat", &file, 2).unwrap_err()),
+            kind(&ledger.assert_line_numbers("chat", &file, 2, 2).unwrap_err()),
             &json!("stale_line_numbers")
         );
     }
@@ -945,8 +974,8 @@ mod tests {
             ReadObservation::WholeFile,
         );
         ledger.record_edit("chat", &file, b"a\ninsert\nb\nc", f64::NAN, 1);
-        ledger.assert_line_numbers("chat", &file, 1).unwrap();
-        let stale = ledger.assert_line_numbers("chat", &file, 2).unwrap_err();
+        ledger.assert_line_numbers("chat", &file, 1, 1).unwrap();
+        let stale = ledger.assert_line_numbers("chat", &file, 2, 2).unwrap_err();
         assert_eq!(kind(&stale), &json!("stale_line_numbers"));
         assert_eq!(
             stale.details.expect("details")["validThroughLine"],
@@ -959,7 +988,7 @@ mod tests {
             f64::NAN,
             ReadObservation::WholeFile,
         );
-        ledger.assert_line_numbers("chat", &file, 4).unwrap();
+        ledger.assert_line_numbers("chat", &file, 4, 4).unwrap();
     }
 
     #[test]
@@ -1249,7 +1278,7 @@ mod tests {
 
         let fresh = ledger.assert_content("chat", &file, content);
         let numbers = ledger
-            .assert_line_numbers("chat", &file, 1)
+            .assert_line_numbers("chat", &file, 1, 1)
             .map_err(|error| kind(&error).clone());
         assert_eq!(
             (fresh.is_ok(), numbers),
@@ -1257,8 +1286,70 @@ mod tests {
             "expected (content fresh, line 1 unobserved_line_numbers) | received: ({:?}, {:?})",
             fresh.map_err(|error| error.message),
             ledger
-                .assert_line_numbers("chat", &file, 1)
+                .assert_line_numbers("chat", &file, 1, 1)
                 .map_err(|error| error.message)
+        );
+    }
+
+    /// Regression: after an edit added a line, a window read further down was
+    /// forgotten, so its lines were refused however often they were read again.
+    #[test]
+    fn a_window_read_after_an_edit_makes_its_lines_addressable() {
+        let mut ledger = Ledger::new();
+        let file = path("long.txt");
+        let allowed = |ledger: &Ledger, start: u64, end: u64| {
+            ledger
+                .assert_line_numbers("chat", &file, start, end)
+                .is_ok()
+        };
+        ledger.record_read("chat", &file, b"v1", f64::NAN, ReadObservation::WholeFile);
+        ledger.record_edit("chat", &file, b"v2", f64::NAN, 9);
+        assert!(!allowed(&ledger, 505, 506), "lines 505-506 moved");
+
+        ledger.record_read("chat", &file, b"v2", f64::NAN, window(500, 519, 1001));
+        for (start, end, expected) in [
+            (1, 9, true),
+            (505, 506, true),
+            (500, 519, true),
+            (499, 500, false),
+            (519, 520, false),
+            (9, 505, false),
+        ] {
+            assert_eq!(
+                allowed(&ledger, start, end),
+                expected,
+                "(lines {start}-{end} after reading 500-519)"
+            );
+        }
+
+        // An edit at line 510 that changes the line count moves the lines from there on.
+        ledger.record_edit("chat", &file, b"v3", f64::NAN, 509);
+        assert!(allowed(&ledger, 505, 509), "lines above the edit stayed");
+        assert!(!allowed(&ledger, 509, 510), "line 510 moved");
+        // One above the window moves all of it.
+        ledger.record_edit("chat", &file, b"v4", f64::NAN, 99);
+        assert!(!allowed(&ledger, 500, 500), "line 500 moved");
+        // And a window of other bytes says nothing about these.
+        ledger.record_read("chat", &file, b"v4", f64::NAN, window(500, 519, 1001));
+        ledger.record_read("chat", &file, b"v5", f64::NAN, window(700, 719, 1001));
+        assert!(
+            !allowed(&ledger, 505, 506),
+            "lines 500-519 are of older bytes"
+        );
+    }
+
+    #[test]
+    fn a_window_read_after_a_byte_view_makes_its_lines_addressable() {
+        let mut ledger = Ledger::new();
+        let file = path("bytes-then-lines.txt");
+        ledger.record_read("chat", &file, b"v1", f64::NAN, ReadObservation::ByteView);
+        ledger.record_read("chat", &file, b"v1", f64::NAN, window(20, 30, 90));
+
+        let numbers = ledger.assert_line_numbers("chat", &file, 25, 26);
+        assert!(
+            numbers.is_ok(),
+            "expected the lines just read to be addressable | received: {:?}",
+            numbers.map_err(|error| error.message)
         );
     }
 
@@ -1284,7 +1375,7 @@ mod tests {
             super::ALL_LINES_VALID,
         );
 
-        let numbers = ledger.assert_line_numbers("chat", &file, 3);
+        let numbers = ledger.assert_line_numbers("chat", &file, 3, 3);
         assert!(
             numbers.is_ok(),
             "expected line 3 still addressable after a same-height edit | received: {:?}",
@@ -1302,7 +1393,7 @@ mod tests {
         ledger.record_read("chat", &file, b"", f64::NAN, window(1, 0, 0));
 
         let fresh = ledger.assert_content("chat", &file, b"");
-        let numbers = ledger.assert_line_numbers("chat", &file, 1);
+        let numbers = ledger.assert_line_numbers("chat", &file, 1, 1);
         assert!(
             fresh.is_ok() && numbers.is_ok(),
             "expected (content fresh, line 1 numbered) for an empty window | received: ({:?}, {:?})",
