@@ -1,5 +1,6 @@
 import { type Browser, type BrowserContext, expect, type Page, test } from '@playwright/test';
 
+import { createBoundChat } from './support/chats';
 import { newSignedInContext } from './support/own-account';
 
 const PHONE_WIDTHS = [320, 375, 430] as const;
@@ -214,5 +215,34 @@ test('Edit name puts the caret in a visible field and gives the focus back', asy
   await page.keyboard.press('Enter');
   await expect(card.getByRole('heading', { name: 'Workshop two' })).toBeVisible();
   await expect(edit).toBeFocused();
+  await context.close();
+});
+
+test('a new chat names its machine on a phone, where it can be changed', async ({ browser }) => {
+  const context = await contextWithMachines(browser, 'phone-chat-machine');
+  const page = await context.newPage();
+  await page.setViewportSize({ width: PHONE_WIDTHS[0], height: 812 });
+  await createBoundChat(page, 'Phone chat');
+  await page.goto('/');
+  const selector = page.getByTestId('environment-selector');
+  await expect(selector).toBeVisible({ timeout: 15_000 });
+  await expect(selector).toContainText('Local');
+  for (const width of PHONE_WIDTHS) {
+    await page.setViewportSize({ width, height: 812 });
+    await expectNothingPastEdge(page, `chat header, ${width} px`, width);
+    const edges = await page
+      .locator('header button')
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getBoundingClientRect().right).filter((right) => right > 0)
+      );
+    expect(
+      Math.max(...edges),
+      `(chat header) expected no button past ${width} px`
+    ).toBeLessThanOrEqual(width);
+  }
+
+  await selector.click();
+  await page.getByRole('option', { name: /Workshop/ }).click();
+  await expect(selector).toContainText('Workshop');
   await context.close();
 });
