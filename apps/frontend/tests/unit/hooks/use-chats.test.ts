@@ -31,6 +31,7 @@ type ChatsQueryResult = {
   refetch: ReturnType<typeof jest.fn>;
   hasNextPage?: boolean;
   isFetchingNextPage?: boolean;
+  isFetching?: boolean;
   isFetchNextPageError?: boolean;
   fetchNextPage?: () => Promise<unknown>;
 };
@@ -445,12 +446,13 @@ describe('useChats', () => {
     }
 
     it('reports what the query reports about the pages behind the loaded ones', () => {
-      pagedQuery({ isFetchingNextPage: true, isFetchNextPageError: true });
+      pagedQuery({ isFetching: true, isFetchingNextPage: true, isFetchNextPageError: true });
 
       const { result } = renderHook(() => useChats());
 
       expect(result.current.chatPaging).toMatchObject({
         hasMore: true,
+        canLoadMore: false,
         isLoadingMore: true,
         loadFailed: true,
       });
@@ -468,7 +470,7 @@ describe('useChats', () => {
     });
 
     it('does not restart a page already loading, which fetchNextPage would cancel', async () => {
-      pagedQuery({ isFetchingNextPage: true });
+      pagedQuery({ isFetching: true, isFetchingNextPage: true });
       const { result } = renderHook(() => useChats());
 
       await act(async () => {

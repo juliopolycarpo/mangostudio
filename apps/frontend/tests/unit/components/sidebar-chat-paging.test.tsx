@@ -32,6 +32,7 @@ const LOADED_CHATS = [
 function pagingWith(overrides: Partial<ChatPaging>): ChatPaging {
   return {
     hasMore: true,
+    canLoadMore: true,
     isLoadingMore: false,
     loadFailed: false,
     loadMore: jest.fn(() => Promise.resolve()),
@@ -132,7 +133,7 @@ describe('sidebar chat paging', () => {
   });
 
   it('says a page is loading and watches nothing until it lands', () => {
-    const paging = pagingWith({ isLoadingMore: true });
+    const paging = pagingWith({ canLoadMore: false, isLoadingMore: true });
     renderSidebar(paging);
 
     expect(screen.getByRole('status')).toHaveTextContent(en.sidebar.loadingMore);
@@ -143,7 +144,7 @@ describe('sidebar chat paging', () => {
   });
 
   it('leaves a failed page to the reader, who retries with the button', () => {
-    const paging = pagingWith({ loadFailed: true });
+    const paging = pagingWith({ canLoadMore: false, loadFailed: true });
     renderSidebar(paging);
 
     observer.setInView([''], LIST_END_ATTRIBUTE);

@@ -220,7 +220,13 @@ describe('useCommandRegistry sessions beyond the loaded pages', () => {
 
     render(
       <Probe
-        app={appState({ hasMore: true, isLoadingMore: false, loadFailed: false, loadMore })}
+        app={appState({
+          hasMore: true,
+          canLoadMore: true,
+          isLoadingMore: false,
+          loadFailed: false,
+          loadMore,
+        })}
         onRun={jest.fn()}
         seen={seen}
       />
