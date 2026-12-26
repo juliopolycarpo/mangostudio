@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Spinner } from '@/components/ui/Spinner';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
 
@@ -49,6 +50,7 @@ export function InstallConsole({
   onClose,
 }: InstallConsoleProps) {
   const { t } = useI18n(environmentsMessages);
+  const plural = usePlural();
   const s = t.environments.install;
   const logRef = useRef<HTMLDivElement>(null);
   const [autoscroll, setAutoscroll] = useState(true);
@@ -107,7 +109,7 @@ export function InstallConsole({
       {stream.reconnecting && <p className="text-xs text-fg-muted">{s.reconnecting}</p>}
       {stream.droppedLines > 0 && (
         <p className="text-xs text-fg-muted">
-          {formatMessage(s.linesDropped, { count: String(stream.droppedLines) })}
+          {plural({ one: s.linesDroppedOne, other: s.linesDroppedOther }, stream.droppedLines)}
         </p>
       )}
 

@@ -222,7 +222,8 @@ export const messages: FeatureMessages<'git'> = {
     pushTarget: {
       destination: 'Pushes to {remote}',
       push: 'Push branch to {remote}',
-      pushCount: 'Push {count} commits to {remote}',
+      pushCountOne: 'Push {count} commit to {remote}',
+      pushCountOther: 'Push {count} commits to {remote}',
       pushed: 'Branch pushed to {remote}.',
       forcePushed: 'Branch pushed to {remote} with force-with-lease.',
       committedAndPushed: 'Committed {hash} and pushed to {remote}',

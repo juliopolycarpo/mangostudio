@@ -50,6 +50,38 @@ describe.each(Object.entries(dictionaries))('%s copy rules', (_locale, messages)
   });
 });
 
+/** Counted texts that need no singular form. */
+const NEVER_SHOWN_FOR_ONE = new Set([
+  'environments.entities.runtime.implementation', // A runtime has dozens of methods.
+  'environments.install.chainDescription', // One command has `confirmDescription`.
+  'environments.machine.doctor.checks.core.detail.frontendEmbeddedFiles', // A whole bundle.
+  'environments.machine.logs.truncated', // Only once the log is longer than the tail.
+  'environments.runtimes.aliasReachable', // Only beside a second path.
+  'environments.runtimes.versionCount', // One version has `singleVersion`.
+  'settings.logs.externalAgentDiscovery.attempts', // Only after a second attempt.
+  'tools.diff.appliedCount', // Only for a repeated replacement.
+]);
+
+/** The keys that may hold the singular of `path`: `xOne`, or `item` for `items`. */
+function singularPaths(path: string): string[] {
+  return [`${path.replace(/(?:Other|Many)$/, '')}One`, path.replace(/s$/, '')];
+}
+
+describe('counted nouns', () => {
+  it('has a singular form for each English text with a count and a plural', () => {
+    const entries = leaves(en as Tree);
+    const paths = new Set(entries.map(([path]) => path));
+    const offenders = entries
+      .filter(([path, value]) => {
+        if (path.endsWith('One') || NEVER_SHOWN_FOR_ONE.has(path)) return false;
+        const counts = /\{(?:count|files)\} (?!this\b)(?:[a-z-]+ )?[a-z]+s\b/.test(value);
+        return counts && !singularPaths(path).some((one) => one !== path && paths.has(one));
+      })
+      .map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
+});
+
 describe('dictionary parity', () => {
   it('keeps en and pt-BR on exactly the same keys', () => {
     // Sorted: `en` is assembled from its eager part and the feature namespaces,

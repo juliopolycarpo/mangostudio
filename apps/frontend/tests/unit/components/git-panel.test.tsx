@@ -39,7 +39,7 @@ describe('GitPanel', () => {
 
     expect(screen.getByText('feat/git-panel')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Push 2 commits' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Pull 1 commits' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pull 1 commit' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Conflicts/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Staged/ })).toBeInTheDocument();
 
@@ -1795,7 +1795,7 @@ describe('GitPanel', () => {
       screen.queryByRole('button', { name: 'Force push (with lease)' })
     ).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Push 1 commits' }));
+    await user.click(screen.getByRole('button', { name: 'Push 1 commit' }));
 
     const force = await screen.findByRole('button', { name: 'Force push (with lease)' });
     await user.click(force);
@@ -1833,7 +1833,7 @@ describe('GitPanel', () => {
       screen.queryByRole('button', { name: 'Force push (with lease)' })
     ).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Push 1 commits' }));
+    await user.click(screen.getByRole('button', { name: 'Push 1 commit' }));
 
     const force = await screen.findByRole('button', { name: 'Force push (with lease)' });
     await user.click(force);

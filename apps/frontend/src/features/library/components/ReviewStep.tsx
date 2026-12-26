@@ -17,6 +17,7 @@ import type {
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 
 import { hashPrefix, placeLabel } from '../format';
@@ -73,6 +74,7 @@ export function ReviewStep({
   onToggleAcknowledged,
 }: ReviewStepProps) {
   const { t } = useI18n(libraryMessages);
+  const plural = usePlural();
   const l = t.library;
   const writes = plannedWrites(preview, draft);
   const summary = applySummary(writes);
@@ -94,7 +96,7 @@ export function ReviewStep({
       <p className="text-fg text-sm" data-testid="review-summary">
         {keepsEverything(preview, draft)
           ? l.review.keptOnly
-          : formatMessage(l.review.summary, {
+          : plural({ one: l.review.summaryOne, other: l.review.summaryOther }, summary.writes, {
               files: String(summary.writes),
               backups: String(summary.backups),
             })}

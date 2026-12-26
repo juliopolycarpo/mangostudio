@@ -183,7 +183,8 @@ export const messages: FeatureMessages<'library'> = {
       description:
         'These resources have more than one readable version. There is no canonical copy, so the choice is yours.',
       resolved: 'Resolved',
-      unresolved: '{count} resources still need a decision.',
+      unresolvedOne: '{count} resource still needs a decision.',
+      unresolvedOther: '{count} resources still need a decision.',
       keepPerLocation: {
         scanIncomplete:
           'Preview again once every machine is connected and all its copies can be read.',
@@ -226,7 +227,8 @@ export const messages: FeatureMessages<'library'> = {
       empty: 'Empty',
     },
     review: {
-      summary: 'Will write {files} files and back up {backups}.',
+      summaryOne: 'Will write {files} file and back up {backups}.',
+      summaryOther: 'Will write {files} files and back up {backups}.',
       groupCreate: 'Create',
       groupOverwrite: 'Overwrite',
       groupAdapt: 'Convert',
@@ -353,7 +355,8 @@ export const messages: FeatureMessages<'library'> = {
         '{resource}, version {hash}: its only copy is removed, so this content will exist nowhere else.',
       eliminatesGroupRowOther:
         '{resource}, version {hash}: all {count} copies are removed, so this content will exist nowhere else.',
-      confirmDescription: '{count} copies will be removed.',
+      confirmDescriptionOne: '{count} copy will be removed.',
+      confirmDescriptionOther: '{count} copies will be removed.',
       lastCopyWarning:
         'This would leave no copy of the resource anywhere. The backup below is the only way back, and only while it is retained.',
       lastCopyAcknowledge: 'I understand this removes the last copy of {resource}.',
@@ -395,7 +398,8 @@ export const messages: FeatureMessages<'library'> = {
       undoing: 'Undoing…',
       undoError: 'The undo failed.',
       undone: 'Undone: {restored} restored, {removed} removed.',
-      undoSkipped: '{count} were left alone.',
+      undoSkippedOne: '{count} was left alone.',
+      undoSkippedOther: '{count} were left alone.',
       alsoChanged: 'Also changed the copy at {paths}.',
       undoSkipReason: {
         'changed-since-apply': 'Changed after the apply; undo left it alone.',
@@ -452,7 +456,8 @@ export const messages: FeatureMessages<'library'> = {
       columnContents: 'Contents',
       columnSize: 'Size',
       columnOrigin: 'Origin',
-      contentsUnknown: '{count} entries',
+      contentsUnknownOne: '{count} entry',
+      contentsUnknownOther: '{count} entries',
       pinnedBadge: 'Pinned',
       // Retention evicts on the next propagation, so saying it after the fact is
       // saying it too late.
@@ -536,7 +541,8 @@ export const messages: FeatureMessages<'library'> = {
       alwaysOn: 'Always scanned',
       alwaysOnHint: 'MangoStudio owns this directory and cannot be blind to it.',
       saveError: 'The scan setting could not be saved.',
-      entries: '{count} entries',
+      entriesOne: '{count} entry',
+      entriesOther: '{count} entries',
       missing: 'does not exist yet',
       readOnly: 'read-only',
       unsupported: 'unavailable on this platform',

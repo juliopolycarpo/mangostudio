@@ -39,6 +39,7 @@ import { formatBytes } from '@/features/environments/format';
 import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage, formatRelativeTime } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 
@@ -240,6 +241,7 @@ function BackupRow({
   restoreState,
 }: BackupRowProps) {
   const { t } = useI18n(libraryMessages);
+  const plural = usePlural();
   const l = t.library;
   const restorePending = restoreState?.status === 'pending';
   const result = restoreState?.status === 'done' ? restoreState.result : undefined;
@@ -287,7 +289,10 @@ function BackupRow({
             */}
             {set.resourceKeys.length > 0
               ? set.resourceKeys.map((key) => resourceKeyLabel(key, l.kinds)).join(', ')
-              : formatMessage(l.backups.contentsUnknown, { count: String(set.entryCount) })}
+              : plural(
+                  { one: l.backups.contentsUnknownOne, other: l.backups.contentsUnknownOther },
+                  set.entryCount
+                )}
           </BackupFact>
         )}
         <BackupFact label={l.backups.columnSize} testId="backup-size">

@@ -24,7 +24,7 @@ function LibraryProbe() {
   const { t } = useI18n(libraryMessages);
   return (
     <div>
-      <p data-testid="feature-text">{t.library.removal.confirmDescription}</p>
+      <p data-testid="feature-text">{t.library.removal.confirmDescriptionOther}</p>
       <p data-testid="eager-key-text">{t.library.targets.claude}</p>
     </div>
   );
@@ -53,7 +53,7 @@ function SeveralFeaturesProbe() {
     <p data-testid="mixed-text">
       {[
         t.settings.tabs.general,
-        t.library.removal.confirmDescription,
+        t.library.removal.confirmDescriptionOther,
         t.github.createPr.pushError,
       ].join(' | ')}
     </p>
@@ -65,7 +65,7 @@ function ReadsFeatureKeysWithoutPassingThem() {
   return (
     <>
       {/* @ts-expect-error `library.removal` is a Library-chunk key: `useI18n().t.library` has only the eager keys. */}
-      <p>{t.library.removal.confirmDescription}</p>
+      <p>{t.library.removal.confirmDescriptionOther}</p>
       {/* @ts-expect-error `settings` has no eager key: only `useI18n(settingsMessages).t` has the namespace. */}
       <p>{t.settings.tabs.general}</p>
     </>
@@ -118,7 +118,7 @@ describe('useI18n with a feature namespace', () => {
     renderWithin(store, <LibraryProbe />);
 
     expect(screen.getByTestId('feature-text')).toHaveTextContent(
-      en.library.removal.confirmDescription
+      en.library.removal.confirmDescriptionOther
     );
     expect(screen.getByTestId('eager-key-text')).toHaveTextContent(en.library.targets.claude);
     expect(ptLoader.calls, `expected dictionary requests: 0 | received: ${ptLoader.calls}`).toBe(0);
@@ -133,7 +133,7 @@ describe('useI18n with a feature namespace', () => {
     await settle();
 
     expect(screen.getByTestId('feature-text')).toHaveTextContent(
-      ptBR.library.removal.confirmDescription
+      ptBR.library.removal.confirmDescriptionOther
     );
   });
 
@@ -146,7 +146,7 @@ describe('useI18n with a feature namespace', () => {
     expect(screen.getByTestId('mixed-text')).toHaveTextContent(
       [
         en.settings.tabs.general,
-        en.library.removal.confirmDescription,
+        en.library.removal.confirmDescriptionOther,
         en.github.createPr.pushError,
       ].join(' | ')
     );

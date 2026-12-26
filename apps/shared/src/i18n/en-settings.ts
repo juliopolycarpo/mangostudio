@@ -411,7 +411,8 @@ export const messages: FeatureMessages<'settings'> = {
       chatgptUsageUsed: '{percent}% used',
       chatgptUsageResets: 'resets in {time}',
       chatgptUsageLimitReached: 'Limit reached',
-      chatgptUsageResetCredits: '{count} reset credits',
+      chatgptUsageResetCreditsOne: '{count} reset credit',
+      chatgptUsageResetCreditsOther: '{count} reset credits',
       chatgptUsageResetCreditsNextExpiry: 'next expires in {time}',
       chatgptUsageCreditsBalance: 'Credits: {balance}',
       chatgptUsageCreditsUnlimited: 'Unlimited credits',
@@ -426,7 +427,9 @@ export const messages: FeatureMessages<'settings'> = {
       chatgptRedeemButton: 'Use a rate-limit reset',
       chatgptRedeeming: 'Redeeming…',
       chatgptRedeemConfirmTitle: 'Use a rate-limit reset?',
-      chatgptRedeemConfirmBody:
+      chatgptRedeemConfirmBodyOne:
+        'This spends your only reset credit to restore exhausted rate-limit windows. It cannot be undone.',
+      chatgptRedeemConfirmBodyOther:
         'This spends one of your {count} reset credits to restore exhausted rate-limit windows. It cannot be undone.',
       chatgptRedeemConfirmRestoresOne: 'Your last reset restored {count} window.',
       chatgptRedeemConfirmRestoresOther: 'Your last reset restored {count} windows.',
@@ -849,7 +852,8 @@ export const messages: FeatureMessages<'settings'> = {
       editButton: 'Edit',
       testButton: 'Test',
       testingButton: 'Testing…',
-      testSuccess: 'Connected — {count} tools available',
+      testSuccessOne: 'Connected — {count} tool available',
+      testSuccessOther: 'Connected — {count} tools available',
       testFailed: 'Connection failed',
       testFailedTitle: 'Could not connect to “{name}”',
       testFailedHint: 'Check its address and credentials, then test again.',

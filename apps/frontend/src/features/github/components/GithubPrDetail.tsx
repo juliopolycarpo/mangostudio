@@ -22,6 +22,7 @@ import {
 } from '@/features/chat/lib/composer-draft-store';
 import { githubMessages } from '@/features/github/github-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 
@@ -129,6 +130,7 @@ function DetailBody({
   readonly readForce: () => boolean;
 }) {
   const { t } = useI18n(githubMessages);
+  const plural = usePlural();
 
   if (query.isPending) {
     return <EmptyState icon={<Spinner />} title={t.github.loading} className="min-h-24 py-4" />;
@@ -152,11 +154,15 @@ function DetailBody({
           {formatMessage(t.github.row.number, { number: String(pr.number) })} {pr.title}
         </a>
         <p className="text-xs text-fg-muted">
-          {formatMessage(t.github.row.diffStat, {
-            additions: String(pr.additions),
-            deletions: String(pr.deletions),
-            files: String(pr.changedFiles),
-          })}
+          {plural(
+            { one: t.github.row.diffStatOne, other: t.github.row.diffStatOther },
+            pr.changedFiles,
+            {
+              additions: String(pr.additions),
+              deletions: String(pr.deletions),
+              files: String(pr.changedFiles),
+            }
+          )}
         </p>
         <p className="text-xs text-fg-muted">
           {t.github.mergeState[pr.mergeStateStatus]} · {t.github.mergeable[pr.mergeable]}

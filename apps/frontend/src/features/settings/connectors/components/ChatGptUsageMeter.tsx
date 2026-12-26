@@ -4,6 +4,7 @@ import type { Messages } from '@mangostudio/shared/i18n';
 import { Callout } from '@/components/ui/Callout';
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { cn } from '@/lib/utils';
 
@@ -106,14 +107,16 @@ function UsageWindowBar({
  */
 export function ChatGptUsageMeter({ usage }: { usage: ChatGptUsageSnapshot }) {
   const { t } = useI18n(settingsMessages);
+  const plural = usePlural();
   const s = t.settings.connectors;
   const now = Date.now();
 
   const footer: string[] = [];
   if (usage.resetCredits && usage.resetCredits.availableCount > 0) {
-    let line = formatMessage(s.chatgptUsageResetCredits, {
-      count: String(usage.resetCredits.availableCount),
-    });
+    let line = plural(
+      { one: s.chatgptUsageResetCreditsOne, other: s.chatgptUsageResetCreditsOther },
+      usage.resetCredits.availableCount
+    );
     if (usage.resetCredits.nextExpiresAt !== undefined && usage.resetCredits.nextExpiresAt > now) {
       line += ` · ${formatMessage(s.chatgptUsageResetCreditsNextExpiry, { time: formatCompactDuration(usage.resetCredits.nextExpiresAt - now) })}`;
     }

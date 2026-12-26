@@ -45,7 +45,7 @@ const ACTIONS: readonly FailingAction[] = [
     name: 'pull',
     hook: hooks.gitPull,
     label: 'The remote operation failed.',
-    act: (user) => click(user, 'button', 'Pull 1 commits'),
+    act: (user) => click(user, 'button', 'Pull 1 commit'),
   },
   {
     name: 'push',
