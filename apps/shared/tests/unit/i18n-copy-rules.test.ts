@@ -68,18 +68,22 @@ function singularPaths(path: string): string[] {
 }
 
 describe('counted nouns', () => {
-  it('has a singular form for each English text with a count and a plural', () => {
-    const entries = leaves(en as Tree);
-    const paths = new Set(entries.map(([path]) => path));
-    const offenders = entries
-      .filter(([path, value]) => {
-        if (path.endsWith('One') || NEVER_SHOWN_FOR_ONE.has(path)) return false;
-        const counts = /\{(?:count|files)\} (?!this\b)(?:[a-z-]+ )?[a-z]+s\b/.test(value);
-        return counts && !singularPaths(path).some((one) => one !== path && paths.has(one));
-      })
-      .map(([path]) => path);
-    expect(offenders).toEqual([]);
-  });
+  it.each(Object.entries(dictionaries))(
+    '%s: has a singular form for each count and plural',
+    (_locale, messages) => {
+      const entries = leaves(messages as Tree);
+      const paths = new Set(entries.map(([path]) => path));
+      const offenders = entries
+        .filter(([path, value]) => {
+          if (path.endsWith('One') || NEVER_SHOWN_FOR_ONE.has(path)) return false;
+          const counts =
+            /\{(?:count|files)\} (?!(?:this|mais)\b)(?:[\p{Ll}-]+ )?\p{Ll}+s(?!\p{L})/u.test(value);
+          return counts && !singularPaths(path).some((one) => one !== path && paths.has(one));
+        })
+        .map(([path]) => path);
+      expect(offenders).toEqual([]);
+    }
+  );
 });
 
 describe('dictionary parity', () => {
