@@ -19,7 +19,7 @@ import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
-import { hashPrefix } from '../format';
+import { hashPrefix, placeLabel } from '../format';
 import type { EditBase, ResolutionDetail } from '../propagation';
 import { libraryContentQueryOptions } from '../queries';
 import { InlineNote } from './InlineNote';
@@ -29,9 +29,10 @@ interface EditBoxProps {
   readonly text: string;
   readonly base: EditBase | undefined;
   readonly onEdit: (detail: ResolutionDetail) => void;
+  readonly environmentName?: (environmentId: string) => string;
 }
 
-export function EditBox({ entry, text, base, onEdit }: EditBoxProps) {
+export function EditBox({ entry, text, base, onEdit, environmentName }: EditBoxProps) {
   const { t } = useI18n(libraryMessages);
   const l = t.library.conflict.edit;
   const textareaId = useId();
@@ -96,7 +97,14 @@ export function EditBox({ entry, text, base, onEdit }: EditBoxProps) {
             value: group.contentHash,
             label: `${hashPrefix(group.contentHash)}…`,
             // The format too: the text is written as it is, whatever the destination reads.
-            description: `${group.locationIds.join(', ')} · ${group.formats.join(', ')}`,
+            description: [
+              group.placements
+                .map(({ environmentId, locationId }) =>
+                  placeLabel(environmentName, environmentId, locationId)
+                )
+                .join(', '),
+              group.formats.join(', '),
+            ].join(' · '),
           }))}
         />
       </div>

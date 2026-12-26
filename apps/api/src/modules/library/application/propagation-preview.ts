@@ -457,12 +457,10 @@ function buildSourceGroups(placed: readonly PlacedInstance[]): PropagationSource
       const source = ordered[0];
       return {
         contentHash,
-        locationIds: [...new Set(ordered.map((member) => member.instance.locationId))].sort(
-          compareText
-        ),
-        environmentIds: [...new Set(ordered.map((member) => member.environmentId))].sort(
-          compareText
-        ),
+        placements: ordered.map((member) => ({
+          environmentId: member.environmentId,
+          locationId: member.instance.locationId,
+        })),
         instanceCount: ordered.length,
         formats: [...new Set(ordered.map((member) => member.instance.format))].sort(compareText),
         newestModifiedAtMs: Math.max(...ordered.map((member) => member.instance.modifiedAtMs)),

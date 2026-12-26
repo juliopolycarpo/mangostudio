@@ -469,7 +469,18 @@ export const PropagationAdaptationSchema = Type.Object({
  */
 export const PropagationSourceGroupSchema = Type.Object({
   contentHash: Type.String({ minLength: 1 }),
-  locationIds: Type.Array(LibraryLocationIdSchema),
+  /**
+   * Every copy holding these bytes, ordered by machine then location. Divergence
+   * across machines reads exactly like divergence across locations: there is no
+   * canonical copy, and any machine's version can be the one the user picks. The
+   * two ids stay paired, because a location names a different file per machine.
+   */
+  placements: Type.Array(
+    Type.Object({
+      environmentId: LibraryEnvironmentIdSchema,
+      locationId: LibraryLocationIdSchema,
+    })
+  ),
   instanceCount: Type.Integer({ minimum: 1 }),
   /**
    * Formats the identical bytes are stored under. Normally one; two locations
@@ -482,12 +493,6 @@ export const PropagationSourceGroupSchema = Type.Object({
   contentLocationId: LibraryLocationIdSchema,
   /** Absolute path of that copy — the source an apply reads from. */
   contentPath: Type.String({ minLength: 1 }),
-  /**
-   * Machines holding these bytes. Divergence across machines reads exactly like
-   * divergence across locations: there is no canonical copy, and any machine's
-   * version can be the one the user picks.
-   */
-  environmentIds: Type.Array(LibraryEnvironmentIdSchema),
   /**
    * Machine `contentPath` is on. Load-bearing rather than decorative — the path
    * only means something on this machine, and reading it anywhere else would

@@ -212,7 +212,9 @@ function onlyEntry(taken: PropagationPreview): PropagationPreviewEntry {
 }
 
 function winnerFrom(entry: PropagationPreviewEntry, locationId: LibraryLocationId): string {
-  const group = entry.sourceGroups.find((candidate) => candidate.locationIds.includes(locationId));
+  const group = entry.sourceGroups.find((candidate) =>
+    candidate.placements.some((placed) => placed.locationId === locationId)
+  );
   if (!group) throw new Error(`No source group holds ${locationId}`);
   return group.contentHash;
 }

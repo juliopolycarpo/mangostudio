@@ -26,12 +26,12 @@ const divergent = preview([
     sourceGroups: [
       sourceGroup({
         contentHash: 'aaaaaaaa',
-        locationIds: ['claude-commands'],
+        placements: [{ environmentId: 'local', locationId: 'claude-commands' }],
         contentLocationId: 'claude-commands',
       }),
       sourceGroup({
         contentHash: 'bbbbbbbb',
-        locationIds: ['cursor-commands'],
+        placements: [{ environmentId: 'local', locationId: 'cursor-commands' }],
         contentLocationId: 'cursor-commands',
       }),
     ],

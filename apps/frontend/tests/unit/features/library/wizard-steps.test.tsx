@@ -32,7 +32,7 @@ const divergentPreview = preview([
       sourceGroup({
         contentHash: '7c21e8',
         instanceCount: 1,
-        locationIds: ['cursor-skills'],
+        placements: [{ environmentId: 'local', locationId: 'cursor-skills' }],
         contentLocationId: 'cursor-skills',
       }),
     ],

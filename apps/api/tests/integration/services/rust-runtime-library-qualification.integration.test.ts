@@ -187,7 +187,9 @@ const PROPAGATION: PropagationPreviewRequest = {
 /** Adopt the claude-skills copy everywhere the preview offers. */
 function adoptClaude(preview: PropagationPreview): PropagationDecision[] {
   return preview.entries.map((entry) => {
-    const winner = entry.sourceGroups.find((group) => group.locationIds.includes('claude-skills'));
+    const winner = entry.sourceGroups.find((group) =>
+      group.placements.some((placed) => placed.locationId === 'claude-skills')
+    );
     if (!winner) throw new Error('expected a source group holding claude-skills | received none');
     return {
       resourceKey: entry.resourceKey,

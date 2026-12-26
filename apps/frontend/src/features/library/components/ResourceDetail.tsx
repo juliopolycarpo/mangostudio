@@ -359,7 +359,7 @@ function contentGroupsOf(
     return [
       {
         contentHash: group.contentHash,
-        locationIds,
+        placements: locationIds.map((locationId) => ({ environmentId, locationId })),
         instanceCount: members.length,
         formats: [...new Set(members.map((instance) => instance.format))].sort(),
         newestModifiedAtMs: Math.max(...members.map((instance) => instance.modifiedAtMs)),
@@ -367,7 +367,6 @@ function contentGroupsOf(
         contentLocationId: locationIds[0],
         // The detail view describes one machine, so every group on it is that
         // machine's. The wizard is where copies from several machines meet.
-        environmentIds: [environmentId],
         contentEnvironmentId: environmentId,
         contentPath: members[0].path,
       },

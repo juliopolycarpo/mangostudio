@@ -15,7 +15,7 @@ import { useI18n } from '@/hooks/use-i18n';
 import { usePlural } from '@/hooks/use-plural';
 import { formatMessage, formatRelativeTime } from '@/lib/i18n-format';
 
-import { hashPrefix } from '../format';
+import { hashPrefix, placeLabel } from '../format';
 import { ChoiceRow } from './ChoiceRow';
 
 interface ContentGroupListProps {
@@ -27,9 +27,16 @@ interface ContentGroupListProps {
     readonly onSelect: (contentHash: string) => void;
   };
   readonly locationLabel?: (locationId: LibraryLocationId) => string;
+  /** Set when the versions can be on several machines; each place then names its own. */
+  readonly environmentName?: (environmentId: string) => string;
 }
 
-export function ContentGroupList({ groups, choice, locationLabel }: ContentGroupListProps) {
+export function ContentGroupList({
+  groups,
+  choice,
+  locationLabel,
+  environmentName,
+}: ContentGroupListProps) {
   const { t, locale } = useI18n(libraryMessages);
   const plural = usePlural();
   const l = t.library;
@@ -48,9 +55,9 @@ export function ContentGroupList({ groups, choice, locationLabel }: ContentGroup
   return (
     <ul className={choice ? 'space-y-1' : 'space-y-2'} data-testid="content-group-list">
       {groups.map((group) => {
-        const locations = group.locationIds
-          .map((locationId) => locationLabel?.(locationId) ?? locationId)
-          .join(', ');
+        const places = group.placements.map(({ environmentId, locationId }) =>
+          placeLabel(environmentName, environmentId, locationLabel?.(locationId) ?? locationId)
+        );
         const body = (
           <>
             <span className="flex flex-wrap items-baseline gap-x-2">
@@ -60,7 +67,15 @@ export function ContentGroupList({ groups, choice, locationLabel }: ContentGroup
               <span className="text-fg-muted text-xs">{metaOf(group)}</span>
             </span>
             <span className="mt-0.5 block break-all font-mono text-fg-muted text-micro">
-              {locations}
+              {/* One line per copy once the machine is named: a comma list of pairs
+                  does not read at phone width. */}
+              {environmentName
+                ? places.map((place) => (
+                    <span key={place} className="block">
+                      {place}
+                    </span>
+                  ))
+                : places.join(', ')}
             </span>
           </>
         );

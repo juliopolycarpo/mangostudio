@@ -439,3 +439,17 @@ export function groupResourcesByLocation(resources: readonly LibraryResource[]):
   }
   return [...groups].map(([locationId, grouped]) => ({ locationId, resources: grouped }));
 }
+
+/**
+ * A location or path, with the machine it is on in front when the caller has to
+ * tell machines apart. The same path exists on every one of them.
+ *
+ * // Usage: placeLabel(environmentName, 'box', '~/.claude/CLAUDE.md') // 'Build box · ~/.claude/CLAUDE.md'
+ */
+export function placeLabel(
+  environmentName: ((environmentId: string) => string) | undefined,
+  environmentId: string,
+  place: string
+): string {
+  return environmentName ? `${environmentName(environmentId)} · ${place}` : place;
+}

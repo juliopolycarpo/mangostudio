@@ -19,7 +19,7 @@ import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
-import { hashPrefix } from '../format';
+import { hashPrefix, placeLabel } from '../format';
 import {
   applySummary,
   effectiveStrategy,
@@ -37,6 +37,8 @@ import { InstanceDiff } from './InstanceDiff';
 interface ReviewStepProps {
   readonly preview: PropagationPreview;
   readonly draft: WizardDraft;
+  /** Set when the propagation spans several machines, so each write names its own. */
+  readonly environmentName?: (environmentId: string) => string;
   readonly onSelectStrategy: (
     resourceKey: string,
     environmentId: string,
@@ -66,6 +68,7 @@ const GROUP_ORDER: readonly ReviewGroup[] = ['overwrite', 'adapt', 'create', 'bl
 export function ReviewStep({
   preview,
   draft,
+  environmentName,
   onSelectStrategy,
   onToggleAcknowledged,
 }: ReviewStepProps) {
@@ -108,6 +111,7 @@ export function ReviewStep({
             rows={rows}
             preview={preview}
             draft={draft}
+            environmentName={environmentName}
             onSelectStrategy={onSelectStrategy}
             onToggleAcknowledged={onToggleAcknowledged}
           />
@@ -136,6 +140,7 @@ function ReviewGroupSection({
   rows,
   preview,
   draft,
+  environmentName,
   onSelectStrategy,
   onToggleAcknowledged,
 }: {
@@ -144,6 +149,7 @@ function ReviewGroupSection({
   readonly rows: readonly PlannedWrite[];
   readonly preview: PropagationPreview;
   readonly draft: WizardDraft;
+  readonly environmentName: ReviewStepProps['environmentName'];
   readonly onSelectStrategy: ReviewStepProps['onSelectStrategy'];
   readonly onToggleAcknowledged: ReviewStepProps['onToggleAcknowledged'];
 }) {
@@ -155,6 +161,7 @@ function ReviewGroupSection({
           write={write}
           preview={preview}
           draft={draft}
+          environmentName={environmentName}
           onSelectStrategy={onSelectStrategy}
           onToggleAcknowledged={onToggleAcknowledged}
         />
@@ -185,12 +192,14 @@ function ReviewRow({
   write,
   preview,
   draft,
+  environmentName,
   onSelectStrategy,
   onToggleAcknowledged,
 }: {
   readonly write: PlannedWrite;
   readonly preview: PropagationPreview;
   readonly draft: WizardDraft;
+  readonly environmentName: ReviewStepProps['environmentName'];
   readonly onSelectStrategy: ReviewStepProps['onSelectStrategy'];
   readonly onToggleAcknowledged: ReviewStepProps['onToggleAcknowledged'];
 }) {
@@ -217,7 +226,11 @@ function ReviewRow({
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="font-medium text-fg text-sm">{entry?.ref.slug ?? write.resourceKey}</span>
         <span className="min-w-0 break-all font-mono text-fg-muted text-micro">
-          {write.destination.path ?? write.locationId}
+          {placeLabel(
+            environmentName,
+            write.environmentId,
+            write.destination.path ?? write.locationId
+          )}
         </span>
       </div>
 
