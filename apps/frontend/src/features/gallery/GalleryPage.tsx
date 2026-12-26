@@ -48,7 +48,9 @@ export function GalleryPage() {
     sentinelRef: loadMoreRef,
     // A failed page waits for the retry below; asking again by itself would
     // repeat for as long as the end stays in view.
-    enabled: hasNextPage && !isFetchingNextPage && !isFetchNextPageError,
+    // A refresh under way is waited for: asking for a page would cancel it, and
+    // the image it was started for would stay missing.
+    enabled: hasNextPage && !isFetching && !isFetchNextPageError,
     loadedKey: data?.pages.length,
     onVisible: () => void fetchNextPage(),
   });

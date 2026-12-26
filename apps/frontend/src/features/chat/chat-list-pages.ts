@@ -46,16 +46,19 @@ export function flattenChatPages(cache: ChatListCache): ChatWithContext[] {
 export interface ChatPaging {
   /** A page follows the last one loaded. */
   readonly hasMore: boolean;
+  /** The next page may be asked for by itself: nothing is being read, and the last try did not fail. */
+  readonly canLoadMore: boolean;
   readonly isLoadingMore: boolean;
   /** The last request for another page failed; asking again is the reader's call. */
   readonly loadFailed: boolean;
-  /** Reads the next page; a no-op while one is already loading or none remains. */
+  /** Reads the next page; a no-op while the list is being read or none remains. */
   readonly loadMore: () => Promise<void>;
 }
 
 /** What a view holds before a list has loaded, and in tests: nothing more to read. */
 export const NO_MORE_CHATS: ChatPaging = {
   hasMore: false,
+  canLoadMore: false,
   isLoadingMore: false,
   loadFailed: false,
   loadMore: () => Promise.resolve(),
@@ -63,21 +66,24 @@ export const NO_MORE_CHATS: ChatPaging = {
 
 /**
  * The paging of an infinite chat query, read off its result. `loadMore` is a
- * no-op while a page is already loading: `fetchNextPage` cancels a read in
- * flight by default, so a second call would restart it instead of joining it.
+ * no-op while the list is being read: `fetchNextPage` cancels a read in flight
+ * by default. A page already loading would start over, and a refresh would be
+ * lost, with the stale list counting as fresh.
  */
 export function chatPagingOf(result: {
   hasNextPage: boolean;
+  isFetching: boolean;
   isFetchingNextPage: boolean;
   isFetchNextPageError: boolean;
   fetchNextPage: () => Promise<unknown>;
 }): ChatPaging {
   return {
     hasMore: result.hasNextPage,
+    canLoadMore: result.hasNextPage && !result.isFetching && !result.isFetchNextPageError,
     isLoadingMore: result.isFetchingNextPage,
     loadFailed: result.isFetchNextPageError,
     loadMore: async () => {
-      if (!result.hasNextPage || result.isFetchingNextPage) return;
+      if (!result.hasNextPage || result.isFetching) return;
       await result.fetchNextPage();
     },
   };

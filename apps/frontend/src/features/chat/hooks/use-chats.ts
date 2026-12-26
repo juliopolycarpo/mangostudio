@@ -30,6 +30,7 @@ export function useChats() {
     error: queryError,
     refetch,
     hasNextPage,
+    isFetching,
     isFetchingNextPage,
     isFetchNextPageError,
     fetchNextPage,
@@ -44,6 +45,7 @@ export function useChats() {
 
   const chatPaging = chatPagingOf({
     hasNextPage: hasNextPage === true,
+    isFetching: isFetching === true,
     isFetchingNextPage: isFetchingNextPage === true,
     isFetchNextPageError: isFetchNextPageError === true,
     fetchNextPage: fetchNextPage ?? (() => Promise.resolve()),

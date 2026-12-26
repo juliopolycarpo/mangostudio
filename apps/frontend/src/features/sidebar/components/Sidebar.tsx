@@ -331,12 +331,11 @@ export function Sidebar({
 
   // A failed page is not retried on its own, or a hub that refuses it would be
   // asked again by every effect run: the reader retries with the button below.
-  const canLoadMore = listPaging.hasMore && !listPaging.isLoadingMore && !listPaging.loadFailed;
   const listEndRef = useRef<HTMLDivElement>(null);
   useLoadMoreOnVisible({
     rootRef: listRef,
     sentinelRef: listEndRef,
-    enabled: canLoadMore,
+    enabled: listPaging.canLoadMore,
     loadedKey: source.length,
     onVisible: () => void listPaging.loadMore(),
   });

@@ -120,6 +120,22 @@ describe('GalleryPage', () => {
     });
   });
 
+  it('waits for a running refresh, which asking for the next page would cancel', () => {
+    const paged = {
+      data: { pages: [{ items: [TEST_ITEM], nextCursor: 'cursor-2' }], pageParams: [null] },
+      hasNextPage: true,
+    };
+    setGalleryState({ ...paged, isFetching: true });
+    const { rerender } = render(<GalleryPage />);
+    scrollToEnd();
+    expect(fetchNextPageMock).not.toHaveBeenCalled();
+
+    setGalleryState(paged);
+    rerender(<GalleryPage />);
+    scrollToEnd();
+    expect(fetchNextPageMock).toHaveBeenCalledTimes(1);
+  });
+
   it('requests the next gallery page when the sentinel becomes visible', () => {
     setGalleryState({
       data: { pages: [{ items: [TEST_ITEM], nextCursor: 'cursor-2' }], pageParams: [null] },
