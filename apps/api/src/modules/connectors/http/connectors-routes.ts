@@ -138,7 +138,7 @@ export const connectorRoutes = new Elysia()
     }
   )
 
-  .put(
+  .patch(
     '/connectors/:id/models',
     {
       params: t.Object({ id: t.String() }),
@@ -149,7 +149,7 @@ export const connectorRoutes = new Elysia()
         await updateConnectorModels(
           user?.id ?? '',
           params.id,
-          body.enabledModels,
+          body,
           headers[REALTIME_WRITER_ID_HEADER]
         );
         return { success: true as const };

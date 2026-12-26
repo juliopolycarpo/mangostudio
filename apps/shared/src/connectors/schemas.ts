@@ -23,8 +23,13 @@ export const AddConnectorBodySchema = Type.Object({
 
 export type AddConnectorBody = Static<typeof AddConnectorBodySchema>;
 
+/**
+ * One model of a connector switched on or off. A change and not the whole list, so
+ * a client with an old copy of the list cannot undo a switch made elsewhere.
+ */
 export const UpdateConnectorModelsBodySchema = Type.Object({
-  enabledModels: Type.Array(Type.String()),
+  modelId: Type.String({ minLength: 1 }),
+  enabled: Type.Boolean(),
 });
 
 export type UpdateConnectorModelsBody = Static<typeof UpdateConnectorModelsBodySchema>;

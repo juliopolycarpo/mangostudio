@@ -1,7 +1,8 @@
 /**
- * Use case: update the enabled-models list for a connector.
+ * Use case: switch one model of a connector on or off.
  */
 
+import type { UpdateConnectorModelsBody } from '@mangostudio/shared/connectors';
 import type { ProviderType } from '@mangostudio/shared/types';
 
 import { recalculateUnifiedCatalog } from '../../../services/providers/catalog';
@@ -9,35 +10,20 @@ import { invalidateProviderRuntimeCache } from '../../../services/providers/core
 import { publishModelCatalogInvalidation } from '../../../services/realtime/settings-invalidation';
 import {
   getSecretMetadataById,
-  upsertSecretMetadata,
+  switchConnectorModel,
 } from '../infrastructure/connector-repository';
 import { ConnectorNotFoundError } from './connector-errors';
 
 export async function updateConnectorModels(
   userId: string,
   id: string,
-  enabledModels: string[],
+  change: UpdateConnectorModelsBody,
   writerId?: string
 ): Promise<void> {
   const meta = await getSecretMetadataById(id, userId);
   if (!meta) throw new ConnectorNotFoundError();
 
-  await upsertSecretMetadata({
-    id: meta.id,
-    name: meta.name,
-    provider: meta.provider,
-    configured: Boolean(meta.configured),
-    source: meta.source,
-    maskedSuffix: meta.maskedSuffix ?? null,
-    updatedAt: Date.now(),
-    lastValidatedAt: meta.lastValidatedAt ?? null,
-    lastValidationError: meta.lastValidationError ?? null,
-    enabledModels,
-    userId: meta.userId,
-    baseUrl: meta.baseUrl ?? null,
-    organizationId: meta.organizationId ?? null,
-    projectId: meta.projectId ?? null,
-  });
+  await switchConnectorModel(meta.id, change, Date.now());
 
   // Every user runs on a shared connector (no owner), so its change reaches all of them.
   const affectedUserId = meta.userId ?? undefined;

@@ -453,9 +453,9 @@ async function enableModel(
 ): Promise<void> {
   const response = await app.handle(
     new Request(`http://localhost/settings/connectors/${connectorId}/models`, {
-      method: 'PUT',
+      method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabledModels: [modelId] }),
+      body: JSON.stringify({ modelId: modelId, enabled: true }),
     })
   );
   expect(response.status).toBe(200);

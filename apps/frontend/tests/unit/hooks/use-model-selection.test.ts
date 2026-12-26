@@ -16,9 +16,40 @@ void mock.module('../../../src/features/settings/connectors/api', () => ({
 const { useModelSelection } =
   await import('../../../src/features/settings/connectors/hooks/use-model-selection');
 
+/** The connector list the hook reads, standing in for `useConnectors`. */
+function renderSelection(
+  listed: Connector[],
+  reloadConnectors: () => Promise<Connector[]> = () => Promise.resolve(listed),
+  reloadModelCatalog: () => Promise<void> = () => Promise.resolve(),
+  onToggleError: (err: unknown) => void = jest.fn()
+) {
+  const recordModelSwitch = jest.fn((id: string, modelId: string, enabled: boolean) => {
+    for (const connector of list) {
+      if (connector.id !== id) continue;
+      connector.enabledModels = enabled
+        ? [...connector.enabledModels, modelId]
+        : connector.enabledModels.filter((model) => model !== modelId);
+    }
+  });
+  let list = listed;
+  const hook = renderHook(() =>
+    useModelSelection(
+      { connectors: list, reload: reloadConnectors, recordModelSwitch },
+      reloadModelCatalog,
+      onToggleError
+    )
+  );
+  /** The list as another tab left it, read again. */
+  const listChanged = (next: Connector[]) => {
+    list = next;
+    hook.rerender();
+  };
+  return { ...hook, listChanged };
+}
+
 function makeConnector(overrides: Partial<Connector> = {}): Connector {
   return {
-    id: 'conn-1',
+    id: 'c1',
     name: 'OpenAI',
     provider: 'openai',
     configured: true,
@@ -43,172 +74,103 @@ describe('useModelSelection', () => {
   });
 
   it('starts with no selected connector and empty search query', () => {
-    const { result } = renderHook(() => useModelSelection(jest.fn(), jest.fn(), jest.fn()));
+    const { result } = renderSelection([makeConnector()]);
 
     expect(result.current.selectedConnector).toBeNull();
     expect(result.current.modelSearchQuery).toBe('');
   });
 
-  it('opens modal for a connector and clears search', () => {
-    const { result } = renderHook(() => useModelSelection(jest.fn(), jest.fn(), jest.fn()));
+  it('opens and closes the dialog of a listed connector', () => {
+    const connector = makeConnector({ name: 'Test' });
+    const { result } = renderSelection([connector]);
 
-    act(() => {
-      result.current.openModals(makeConnector({ name: 'Test' }));
-    });
+    act(() => result.current.openModals(connector));
+    expect(result.current.selectedConnector).toEqual(connector);
 
-    expect(result.current.selectedConnector).toEqual(makeConnector({ name: 'Test' }));
-    expect(result.current.modelSearchQuery).toBe('');
-  });
-
-  it('closes modal and clears selected connector', () => {
-    const { result } = renderHook(() => useModelSelection(jest.fn(), jest.fn(), jest.fn()));
-
-    act(() => {
-      result.current.openModals(makeConnector());
-    });
-    act(() => {
-      result.current.closeModal();
-    });
-
+    act(() => result.current.closeModal());
     expect(result.current.selectedConnector).toBeNull();
   });
 
-  it('toggles a model on and persists', async () => {
-    const reloadConnectors = jest.fn().mockResolvedValue(undefined);
+  it('shows the list as it is now, not as it was when the dialog opened', () => {
+    const connector = makeConnector({ enabledModels: ['m1'] });
+    const { result, listChanged } = renderSelection([connector]);
+    act(() => result.current.openModals(connector));
+
+    act(() => listChanged([{ ...connector, enabledModels: ['m2'] }]));
+
+    expect(result.current.selectedConnector?.enabledModels).toEqual(['m2']);
+  });
+
+  it('saves only the model switched, and reads the lists again', async () => {
+    const connector = makeConnector({ enabledModels: ['m1', 'm2'] });
+    const reloadConnectors = jest.fn().mockResolvedValue([]);
     const reloadModelCatalog = jest.fn().mockResolvedValue(undefined);
     const onToggleError = jest.fn();
-    const connector = makeConnector({ id: 'c1', enabledModels: [] });
-
-    const { result } = renderHook(() =>
-      useModelSelection(reloadConnectors, reloadModelCatalog, onToggleError)
+    const { result } = renderSelection(
+      [connector],
+      reloadConnectors,
+      reloadModelCatalog,
+      onToggleError
     );
+    act(() => result.current.openModals(connector));
 
-    act(() => {
-      result.current.openModals(connector);
-    });
+    await act(() => result.current.handleToggleModel('m1', false));
 
-    await act(async () => {
-      await result.current.handleToggleModel('m1', true);
-    });
-
-    expect(result.current.selectedConnector?.enabledModels).toEqual(['m1']);
-    expect(mockUpdateConnectorModels).toHaveBeenCalledWith('c1', ['m1']);
+    expect(mockUpdateConnectorModels).toHaveBeenCalledWith('c1', { modelId: 'm1', enabled: false });
+    expect(result.current.selectedConnector?.enabledModels).toEqual(['m2']);
     expect(reloadConnectors).toHaveBeenCalled();
     expect(reloadModelCatalog).toHaveBeenCalled();
     expect(onToggleError).not.toHaveBeenCalled();
   });
 
-  it('toggles a model off and persists', async () => {
-    const reloadConnectors = jest.fn().mockResolvedValue(undefined);
-    const reloadModelCatalog = jest.fn().mockResolvedValue(undefined);
-    const connector = makeConnector({ id: 'c1', enabledModels: ['m1', 'm2'] });
-
-    const { result } = renderHook(() =>
-      useModelSelection(reloadConnectors, reloadModelCatalog, jest.fn())
-    );
-
-    act(() => {
-      result.current.openModals(connector);
-    });
-
-    await act(async () => {
-      await result.current.handleToggleModel('m1', false);
-    });
-
-    expect(result.current.selectedConnector?.enabledModels).toEqual(['m2']);
-    expect(mockUpdateConnectorModels).toHaveBeenCalledWith('c1', ['m2']);
-  });
-
   it('does nothing when toggling without a selected connector', async () => {
-    const { result } = renderHook(() => useModelSelection(jest.fn(), jest.fn(), jest.fn()));
+    const { result } = renderSelection([makeConnector()]);
 
-    await act(async () => {
-      await result.current.handleToggleModel('m1', true);
-    });
+    await act(() => result.current.handleToggleModel('m1', true));
 
     expect(mockUpdateConnectorModels).not.toHaveBeenCalled();
   });
 
-  it('reverts optimistic state and reports on update failure', async () => {
-    const reloadConnectors = jest.fn().mockResolvedValue(undefined);
-    const reloadModelCatalog = jest.fn().mockResolvedValue(undefined);
-    const onToggleError = jest.fn();
-    const failure = new Error('network down');
-    mockUpdateConnectorModels.mockRejectedValue(failure);
-
-    const { result } = renderHook(() =>
-      useModelSelection(reloadConnectors, reloadModelCatalog, onToggleError)
-    );
-
-    act(() => {
-      result.current.openModals(makeConnector({ id: 'c1', enabledModels: [] }));
-    });
-
-    await act(async () => {
-      await result.current.handleToggleModel('m1', true);
-    });
-
-    expect(result.current.selectedConnector?.enabledModels).toEqual([]);
-    expect(onToggleError).toHaveBeenCalledWith(failure);
-    expect(reloadConnectors).not.toHaveBeenCalled();
-    expect(reloadModelCatalog).not.toHaveBeenCalled();
-  });
-
-  it('keeps the toggle applied when the write persisted but a reload failed', async () => {
-    const reloadConnectors = jest.fn().mockResolvedValue(undefined);
+  it('keeps the switch applied when the write persisted but a reload failed', async () => {
+    const connector = makeConnector();
     const failure = new Error('catalog refresh failed');
-    const reloadModelCatalog = jest.fn().mockRejectedValue(failure);
     const onToggleError = jest.fn();
-    mockUpdateConnectorModels.mockResolvedValue(undefined);
-
-    const { result } = renderHook(() =>
-      useModelSelection(reloadConnectors, reloadModelCatalog, onToggleError)
+    const { result } = renderSelection(
+      [connector],
+      () => Promise.resolve([connector]),
+      () => Promise.reject(failure),
+      onToggleError
     );
+    act(() => result.current.openModals(connector));
 
-    act(() => {
-      result.current.openModals(makeConnector({ id: 'c1', enabledModels: [] }));
-    });
+    await act(() => result.current.handleToggleModel('m1', true));
 
-    await act(async () => {
-      await result.current.handleToggleModel('m1', true);
-    });
-
-    expect(mockUpdateConnectorModels).toHaveBeenCalledWith('c1', ['m1']);
     expect(result.current.selectedConnector?.enabledModels).toEqual(['m1']);
     expect(onToggleError).toHaveBeenCalledWith(failure);
   });
 
-  it('reverts only the failed toggle when a later toggle succeeded', async () => {
-    const reloadConnectors = jest.fn().mockResolvedValue(undefined);
-    const reloadModelCatalog = jest.fn().mockResolvedValue(undefined);
+  it('reverts only the failed switch while a later one stays', async () => {
+    const connector = makeConnector();
     const onToggleError = jest.fn();
     let rejectA!: (reason?: unknown) => void;
-    const pendingA = new Promise<void>((_resolve, reject) => {
-      rejectA = reject;
-    });
-
-    mockUpdateConnectorModels
-      .mockImplementationOnce(() => pendingA)
-      .mockResolvedValueOnce(undefined);
-
-    const { result } = renderHook(() =>
-      useModelSelection(reloadConnectors, reloadModelCatalog, onToggleError)
+    mockUpdateConnectorModels.mockImplementationOnce(
+      () => new Promise<void>((_resolve, reject) => (rejectA = reject))
     );
-
-    act(() => {
-      result.current.openModals(makeConnector({ id: 'c1', enabledModels: [] }));
-    });
+    const reloadModelCatalog = jest.fn().mockResolvedValue(undefined);
+    const { result } = renderSelection(
+      [connector],
+      () => Promise.resolve([connector]),
+      reloadModelCatalog,
+      onToggleError
+    );
+    act(() => result.current.openModals(connector));
 
     let toggleA!: Promise<void>;
     act(() => {
       toggleA = result.current.handleToggleModel('mA', true);
     });
-
-    await act(async () => {
-      await result.current.handleToggleModel('mB', true);
-    });
-
-    expect(result.current.selectedConnector?.enabledModels).toEqual(['mA', 'mB']);
+    await act(() => result.current.handleToggleModel('mB', true));
+    expect(result.current.selectedConnector?.enabledModels).toEqual(['mB', 'mA']);
 
     const failure = new Error('toggle A failed');
     await act(async () => {
@@ -217,7 +179,8 @@ describe('useModelSelection', () => {
     });
 
     expect(result.current.selectedConnector?.enabledModels).toEqual(['mB']);
-    expect(onToggleError).toHaveBeenCalledWith(failure);
     expect(onToggleError).toHaveBeenCalledTimes(1);
+    expect(onToggleError).toHaveBeenCalledWith(failure);
+    expect(reloadModelCatalog).toHaveBeenCalledTimes(1);
   });
 });

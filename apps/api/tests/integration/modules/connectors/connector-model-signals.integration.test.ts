@@ -104,7 +104,12 @@ describe('connector writes announce the model list', () => {
     const connector = await insertTestConnector(owner.id, { provider: 'openai' });
 
     const response = await connectorApp().handle(
-      jsonRequest(`/connectors/${connector.id}/models`, 'PUT', { enabledModels: [] }, WRITER)
+      jsonRequest(
+        `/connectors/${connector.id}/models`,
+        'PATCH',
+        { modelId: 'gpt-test', enabled: false },
+        WRITER
+      )
     );
 
     expect(response.status).toBe(200);
@@ -141,7 +146,7 @@ describe('connector writes announce the model list', () => {
     });
 
     const response = await connectorApp().handle(
-      jsonRequest(`/connectors/${id}/models`, 'PUT', { enabledModels: ['gpt-test'] })
+      jsonRequest(`/connectors/${id}/models`, 'PATCH', { modelId: 'gpt-test', enabled: true })
     );
 
     expect(response.status).toBe(200);

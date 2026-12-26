@@ -35,7 +35,8 @@ export function ConnectorsSettings({ modelCatalog, reloadModelCatalog }: Connect
   const { toast } = useToast();
   const s = t.settings.connectors;
 
-  const { connectors, status, reload: reloadConnectors } = useConnectors();
+  const connectorList = useConnectors();
+  const { connectors, status, reload: reloadConnectors } = connectorList;
   const usageAlerts = useChatGptUsageAlerts(connectors);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [connectorToDelete, setConnectorToDelete] = useState<Connector | null>(null);
@@ -60,7 +61,7 @@ export function ConnectorsSettings({ modelCatalog, reloadModelCatalog }: Connect
     onSuccess: handleAdded,
   });
 
-  const modelSelection = useModelSelection(reloadConnectors, reloadModelCatalog, (err) => {
+  const modelSelection = useModelSelection(connectorList, reloadModelCatalog, (err) => {
     console.error('[connectors] Failed to update models', err);
     toast(resolveApiErrorMessage(err, s.failedToUpdateModels), 'error');
   });

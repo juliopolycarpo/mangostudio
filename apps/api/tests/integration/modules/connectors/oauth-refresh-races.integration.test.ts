@@ -53,9 +53,14 @@ describe('a ChatGPT connector changed while its token is refreshed', () => {
     return getChatGptTokenService().forceRefreshTokens(connector);
   }
 
+  async function enableTwoModels(): Promise<void> {
+    await updateConnectorModels(userId, connectorId, { modelId: 'model-1', enabled: true });
+    await updateConnectorModels(userId, connectorId, { modelId: 'model-2', enabled: true });
+  }
+
   it('keeps the models enabled during a refresh that succeeds', async () => {
     const refresh = startRefresh();
-    await updateConnectorModels(userId, connectorId, ['model-1', 'model-2']);
+    await enableTwoModels();
     answerRefresh(Response.json(makeTokenEndpointResponse()));
     await refresh;
 
@@ -66,7 +71,7 @@ describe('a ChatGPT connector changed while its token is refreshed', () => {
 
   it('keeps the models enabled during a refresh that asks for a new sign-in', async () => {
     const refresh = startRefresh();
-    await updateConnectorModels(userId, connectorId, ['model-1', 'model-2']);
+    await enableTwoModels();
     answerRefresh(Response.json({ error: 'invalid_grant' }, { status: 400 }));
     await expect(refresh).rejects.toBeInstanceOf(ChatGptReauthRequiredError);
 
