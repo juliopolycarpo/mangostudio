@@ -186,6 +186,10 @@ impl Ledger {
             ReadObservation::WholeFile | ReadObservation::ByteView => ALL_LINES_VALID,
         };
         let line_numbers = self.line_numbers_for_observation(chat_id, path, sha256, observation);
+        let kept_window = self
+            .entry(chat_id, path)
+            .filter(|entry| entry.sha256 == *sha256)
+            .and_then(|entry| entry.later_window);
         let later_window = match (observation, line_numbers) {
             (ReadObservation::Window(range), LineNumbers::Unobserved) => {
                 Some((range.start_line, range.end_line))
@@ -195,6 +199,8 @@ impl Ledger {
             {
                 Some((range.start_line, range.end_line))
             }
+            // Lines that are still valid say nothing about the window read further down.
+            (ReadObservation::Window(_), LineNumbers::ValidThrough(_)) => kept_window,
             _ => None,
         };
         let complete = match observation {
@@ -1321,6 +1327,20 @@ mod tests {
                 "(lines {start}-{end} after reading 500-519)"
             );
         }
+
+        // Reading lines that never moved keeps the window further down.
+        ledger.record_read("chat", &file, b"v2", f64::NAN, window(1, 5, 1001));
+        assert!(
+            allowed(&ledger, 505, 506),
+            "(lines 505-506 after reading 500-519, then 1-5)"
+        );
+        // So does a read that carries the valid lines a little further.
+        ledger.record_read("chat", &file, b"v2", f64::NAN, window(8, 20, 1001));
+        assert!(
+            allowed(&ledger, 505, 506),
+            "(lines 505-506 after reading 8-20)"
+        );
+        assert!(allowed(&ledger, 15, 20), "lines 8-20 were just read");
 
         // An edit at line 510 that changes the line count moves the lines from there on.
         ledger.record_edit("chat", &file, b"v3", f64::NAN, 509);

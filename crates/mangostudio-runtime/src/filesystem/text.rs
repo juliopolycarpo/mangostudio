@@ -154,6 +154,8 @@ pub(super) fn replace_matches(
     (output, count, first_line)
 }
 
+const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
+
 /// Whether text from a tool call takes the CRLF endings of the file it edits.
 ///
 /// It does when every line break in `source` is CRLF and no text of the call
@@ -179,7 +181,8 @@ pub(super) fn follows_crlf<'a>(source: &[u8], call: impl IntoIterator<Item = &'a
         && call.into_iter().all(|text| !text.contains('\r'))
 }
 
-/// Splices an inclusive line range, preserving the original final newline.
+/// Splices an inclusive line range, preserving the original final newline and a leading
+/// byte-order mark, which `read_file` does not show.
 ///
 /// The new lines end in CRLF when [`follows_crlf`] says so, and otherwise as
 /// `replacement` has them. Kept lines never change.
@@ -189,15 +192,26 @@ pub(super) fn replace_range(source: &[u8], start: usize, end: usize, replacement
     } else {
         b"\n"
     };
+    let (mark, source, replacement) = match source.strip_prefix(UTF8_BOM) {
+        // Line 1 written back with a mark of its own must not end up with two.
+        Some(rest) if start == 1 => (
+            UTF8_BOM,
+            rest,
+            replacement.strip_prefix('\u{feff}').unwrap_or(replacement),
+        ),
+        Some(rest) => (UTF8_BOM, rest, replacement),
+        None => (&[][..], source, replacement),
+    };
     let source_lines = split_lines(source, ending);
     let replacements = split_lines(replacement.as_bytes(), b"\n");
+    // A file that holds only the mark has one line, and nothing is left without it.
     let lines: Vec<&[u8]> = source_lines[..start - 1]
         .iter()
         .chain(replacements.iter())
-        .chain(source_lines[end..].iter())
+        .chain(source_lines.get(end..).unwrap_or_default())
         .copied()
         .collect();
-    let mut output = lines.join(ending);
+    let mut output = [mark, &lines.join(ending)].concat();
     if !lines.is_empty() && source.last() == Some(&b'\n') {
         output.extend_from_slice(ending);
     }
@@ -298,6 +312,27 @@ mod tests {
         assert_eq!(replace_range(b"a\nb", 2, 2, "X\n"), b"a\nX");
         assert_eq!(replace_range(b"a\n", 1, 1, ""), b"");
         assert_eq!(split_lines(b"\n", b"\n"), vec![b"".as_slice()]);
+    }
+
+    /// Regression: the mark is part of line 1, so replacing that line removed it.
+    #[test]
+    fn range_splice_keeps_the_byte_order_mark() {
+        for (source, start, end, replacement, expected) in [
+            ("\u{feff}a\nb\n", 1, 1, "X", "\u{feff}X\nb\n"),
+            ("\u{feff}a\r\nb\r\n", 1, 1, "X", "\u{feff}X\r\nb\r\n"),
+            ("\u{feff}a\nb\n", 2, 2, "X", "\u{feff}a\nX\n"),
+            ("\u{feff}a\nb\n", 1, 2, "", "\u{feff}"),
+            ("\u{feff}a\n", 1, 1, "\u{feff}X", "\u{feff}X\n"),
+            ("\u{feff}", 1, 1, "X", "\u{feff}X"),
+            ("a\n", 1, 1, "X", "X\n"),
+        ] {
+            let actual = replace_range(source.as_bytes(), start, end, replacement);
+            assert_eq!(
+                String::from_utf8(actual).unwrap(),
+                expected,
+                "source {source:?}, lines {start}-{end}, replacement {replacement:?}"
+            );
+        }
     }
 
     #[test]

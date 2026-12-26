@@ -3142,8 +3142,6 @@ mod tests {
         assert_eq!(edit_match_count(b"x\nx\nx\n", b"x", false), 3);
     }
 
-    /// The TypeScript runtime rejected every out-of-range pair, including a
-    /// zero or fractional start, with one range message naming the file's size.
     /// The tool's refusal says to read the lines again, so doing that has to be enough.
     #[tokio::test]
     async fn lines_read_again_after_an_edit_can_be_replaced() {
@@ -3179,6 +3177,8 @@ mod tests {
         assert_eq!(text.lines().nth(50), Some("replaced"));
     }
 
+    /// The TypeScript runtime rejected every out-of-range pair, including a
+    /// zero or fractional start, with one range message naming the file's size.
     #[tokio::test]
     async fn replace_range_reports_every_invalid_range_like_typescript() {
         let (home, service) = fixture();
