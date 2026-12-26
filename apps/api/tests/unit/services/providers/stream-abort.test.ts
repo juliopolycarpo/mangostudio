@@ -14,6 +14,7 @@ import type { AgentEvent, AgentTurnRequest } from '../../../../src/services/prov
 import { ActivityInsertCapture } from '../../../support/activity-insert-capture';
 import { createAuthenticatedApiTestApp } from '../../../support/harness/create-api-test-app';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
+import { registryServing } from '../../../support/providers/registry-serving';
 import { makeStreamChatRow } from '../../../support/stream-chat-row';
 
 const mockModule = moduleMockerFor(import.meta.dir);
@@ -127,22 +128,21 @@ describe('respond-stream abort signal', () => {
     let receivedSignal: AbortSignal | undefined;
     let signalAbortedDuringStream = false;
 
-    await mockModule('../../../../src/services/providers/core/provider-registry', () => ({
-      getProviderForModel: () =>
-        Promise.resolve({
-          providerType: 'openai-compatible',
-          generateText: () => Promise.resolve({ text: '' }),
-          generateAgentTurnStream: async function* (
-            req: AgentTurnRequest
-          ): AsyncIterable<AgentEvent> {
-            await Promise.resolve();
-            receivedSignal = req.signal;
-            signalAbortedDuringStream = req.signal?.aborted ?? false;
-            yield { type: 'assistant_text_delta', text: 'hello' };
-            yield { type: 'turn_completed' };
-          },
-        }),
-    }));
+    await mockModule('../../../../src/services/providers/core/provider-registry', () =>
+      registryServing({
+        providerType: 'openai-compatible',
+        generateText: () => Promise.resolve({ text: '' }),
+        generateAgentTurnStream: async function* (
+          req: AgentTurnRequest
+        ): AsyncIterable<AgentEvent> {
+          await Promise.resolve();
+          receivedSignal = req.signal;
+          signalAbortedDuringStream = req.signal?.aborted ?? false;
+          yield { type: 'assistant_text_delta', text: 'hello' };
+          yield { type: 'turn_completed' };
+        },
+      })
+    );
 
     await mockModule('../../../../src/services/providers/catalog', () => ({
       getUnifiedModelCatalog: () => Promise.resolve({ textModels: [{ modelId: 'test-model' }] }),
@@ -173,25 +173,24 @@ describe('respond-stream abort signal', () => {
   it('stream cancel callback aborts the signal', async () => {
     const aborted: boolean[] = [];
 
-    await mockModule('../../../../src/services/providers/core/provider-registry', () => ({
-      getProviderForModel: () =>
-        Promise.resolve({
-          providerType: 'openai-compatible',
-          generateText: () => Promise.resolve({ text: '' }),
-          generateAgentTurnStream: async function* (
-            req: AgentTurnRequest
-          ): AsyncIterable<AgentEvent> {
-            await Promise.resolve();
-            // Yield slowly so there's time to cancel
-            for (let i = 0; i < 10; i++) {
-              aborted.push(req.signal?.aborted ?? false);
-              if (req.signal?.aborted) break;
-              yield { type: 'assistant_text_delta', text: `chunk-${i}` };
-            }
-            yield { type: 'turn_completed' };
-          },
-        }),
-    }));
+    await mockModule('../../../../src/services/providers/core/provider-registry', () =>
+      registryServing({
+        providerType: 'openai-compatible',
+        generateText: () => Promise.resolve({ text: '' }),
+        generateAgentTurnStream: async function* (
+          req: AgentTurnRequest
+        ): AsyncIterable<AgentEvent> {
+          await Promise.resolve();
+          // Yield slowly so there's time to cancel
+          for (let i = 0; i < 10; i++) {
+            aborted.push(req.signal?.aborted ?? false);
+            if (req.signal?.aborted) break;
+            yield { type: 'assistant_text_delta', text: `chunk-${i}` };
+          }
+          yield { type: 'turn_completed' };
+        },
+      })
+    );
 
     await mockModule('../../../../src/services/providers/catalog', () => ({
       getUnifiedModelCatalog: () => Promise.resolve({ textModels: [{ modelId: 'test-model' }] }),

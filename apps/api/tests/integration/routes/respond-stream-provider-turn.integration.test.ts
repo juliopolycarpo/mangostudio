@@ -25,6 +25,7 @@ import {
   KeyRejectingProviderFake,
   UPSTREAM_REJECTION_TEXT,
 } from '../../support/providers/key-rejecting-providers';
+import { registryServing } from '../../support/providers/registry-serving';
 import {
   buildRespondStreamRequest,
   createTestStreamDb,
@@ -108,10 +109,9 @@ async function mockAgentTurnProvider(
     listModels: () => Promise.resolve([]),
     healthcheck: () => Promise.resolve(),
   };
-  await mockModule('../../../src/services/providers/core/provider-registry', () => ({
-    getProvider: () => provider,
-    getProviderForModel: () => Promise.resolve(provider),
-  }));
+  await mockModule('../../../src/services/providers/core/provider-registry', () =>
+    registryServing(provider)
+  );
 }
 
 afterEach(() => {

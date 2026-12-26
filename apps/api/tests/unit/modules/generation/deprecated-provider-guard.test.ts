@@ -39,7 +39,8 @@ async function stubResolution(stub: CatalogStub): Promise<void> {
       Promise.resolve({ textModels: stub.textModels ?? [], imageModels: [] }),
   }));
   await mockModule('../../../../src/services/providers/core/provider-registry', () => ({
-    resolveProviderTypeForModel: () => Promise.resolve(stub.connectorProvider),
+    listProvidersEnablingModel: () =>
+      Promise.resolve(stub.connectorProvider ? [stub.connectorProvider] : []),
   }));
 }
 
@@ -114,7 +115,7 @@ describe('resolveModel deprecation guard', () => {
   });
 
   test('leaves a live provider alone', async () => {
-    await stubResolution({ cachedProvider: 'openai' });
+    await stubResolution({ cachedProvider: 'openai', connectorProvider: 'openai' });
     const { resolveModel } = await loadResolveModel();
 
     const resolved = await resolveModel({
@@ -132,20 +133,21 @@ describe('resolveModel deprecation guard', () => {
     ).toBeUndefined();
   });
 
-  test('leaves a model no connector claims to the caller that already handles it', async () => {
+  test('reports a model no connector has on as removed, not as deprecated', async () => {
     await stubResolution({});
     const { resolveModel } = await loadResolveModel();
 
-    // Not the guard's problem: an unroutable id fails later, where it always
-    // did. Refusing it here would report a deprecation that did not happen.
-    const resolved = await resolveModel({
+    const error = await resolveModel({
       requestedModel: 'some-unknown-model',
       userId: USER_ID,
       type: 'text',
-    });
+    }).catch((caught: unknown) => caught);
 
-    expect(resolved.modelId).toBe('some-unknown-model');
-    expect(resolved.providerType).toBeUndefined();
+    expect((error as NoModelAvailableError).details).toEqual({
+      reason: 'model-removed',
+      action: 'select-model',
+      modelId: 'some-unknown-model',
+    });
   });
 
   test('still reports a plain missing-model failure as not-configured', async () => {

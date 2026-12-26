@@ -397,7 +397,7 @@ function connectorRow(): SecretMetadataRow {
     updatedAt: Date.now(),
     lastValidatedAt: null,
     lastValidationError: null,
-    enabledModels: '[]',
+    enabledModels: '["gpt-5.5","gpt-5.4"]',
     userId: 'user-1',
     baseUrl: null,
   };

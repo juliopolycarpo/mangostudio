@@ -24,6 +24,7 @@ import type { Kysely } from 'kysely';
 import type { Database, McpServerSelect } from '../../../db/types';
 import { getMcpRuntimeStatus } from '../../../services/mcp/connection-manager';
 import type { McpBridgeServerSnapshot } from '../../../services/mcp/tool-bridge';
+import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { getRuntimeClient } from '../../../services/runtime-client/runtime-connection-manager';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';
@@ -37,7 +38,7 @@ import { shouldExposeDelegateTool } from './delegate-tool-availability';
 import { resolveEnvironmentDisplayName } from './environment-display-name';
 import { resolveAgentRuntime } from './resolve-agent-runtime';
 import type { ToolCapabilityCandidate } from './resolve-capability-candidates';
-import { getChatTurnProvider, resolveModel } from './resolve-model';
+import { resolveModel } from './resolve-model';
 import { resolveRunnerAgentProfile } from './resolve-runner-agent';
 import { selectTurnModel } from './select-turn-model';
 
@@ -78,7 +79,7 @@ export async function inspectChatCapabilities(
     userId: input.userId,
     type: 'text',
   });
-  const provider = await getChatTurnProvider(resolvedModel, input.userId);
+  const provider = await getProviderForResolvedModel(resolvedModel, input.userId);
   const [runtimeClient, environmentName] = await Promise.all([
     getRuntimeClient(input.userId, ownedChat.environmentId),
     resolveEnvironmentDisplayName(input.userId, ownedChat.environmentId),

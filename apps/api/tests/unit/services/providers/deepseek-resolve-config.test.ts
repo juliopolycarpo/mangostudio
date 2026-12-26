@@ -54,7 +54,7 @@ async function seedDeepSeekConnector(input: {
 }
 
 describe('DeepSeek resolveClientConfig enabledModels', () => {
-  it('allows any requested model when enabledModels is empty', async () => {
+  it('serves no model while every model of the connector is off', async () => {
     await seedDeepSeekConnector({
       id: ROW_EMPTY,
       name: 'default',
@@ -62,9 +62,9 @@ describe('DeepSeek resolveClientConfig enabledModels', () => {
       envVar: 'sk-deepseek-empty-enabled',
     });
 
-    await expect(resolveClientConfig(TEST_USER, 'deepseek-chat')).resolves.toMatchObject({
-      apiKey: 'sk-deepseek-empty-enabled',
-    });
+    await expect(resolveClientConfig(TEST_USER, 'deepseek-chat')).rejects.toThrow(
+      'No DeepSeek API key is configured for the requested model.'
+    );
   });
 
   it('selects the connector that explicitly enables the requested model', async () => {
@@ -86,7 +86,7 @@ describe('DeepSeek resolveClientConfig enabledModels', () => {
     });
   });
 
-  it('prefers the connector that enables the model over an earlier one without an allowlist', async () => {
+  it('prefers the connector that enables the model over an earlier one with every model off', async () => {
     process.env.DEEPSEEK_API_KEY_NEW = 'sk-deepseek-new';
     process.env.DEEPSEEK_API_KEY_CHAT = 'sk-deepseek-chat';
     await seedDeepSeekConnector({ id: ROW_EMPTY, name: 'new', enabledModels: [] });

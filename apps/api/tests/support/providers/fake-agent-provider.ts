@@ -16,6 +16,7 @@ import type {
   AgentEvent,
   AgentTurnRequest,
   AIProvider,
+  ModelInfo,
 } from '../../../src/services/providers/types';
 
 /** The events of one agent turn. `round` counts this provider's turns from 1. */
@@ -53,7 +54,7 @@ export class FakeAgentProvider implements AIProvider {
     return Promise.resolve({ text: '' });
   }
 
-  listModels(): Promise<[]> {
+  listModels(): Promise<ModelInfo[]> {
     return Promise.resolve([]);
   }
 

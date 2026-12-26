@@ -31,8 +31,8 @@ const secretService = createProviderSecretService({
 });
 
 /**
- * Key and base URL of the connector that serves `modelName`: one that enables it
- * by name first, then one with no model list.
+ * Key and base URL of the connector that serves `modelName`: one that has it
+ * switched on.
  */
 export async function resolveClientConfig(
   userId: string,

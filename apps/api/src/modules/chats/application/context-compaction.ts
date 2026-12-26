@@ -12,7 +12,7 @@ import { GenerationDeadlineError } from '../../../services/providers/core/genera
 import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { generateId } from '../../../utils/id';
 import { runTrackedReply } from '../../generation/application/reply-shutdown';
-import { getChatTurnProvider, resolveModel } from '../../generation/application/resolve-model';
+import { resolveModel } from '../../generation/application/resolve-model';
 import { resolveRunnerAgentProfile } from '../../generation/application/resolve-runner-agent';
 import { selectTurnModel } from '../../generation/application/select-turn-model';
 import { ProviderReplyError } from '../../generation/application/turn-failure';
@@ -241,7 +241,6 @@ async function resolveSummaryModel(
     userId: input.userId,
     type: 'text',
   });
-  await getChatTurnProvider(resolvedModel, input.userId);
   return { resolvedModel, agentModel: profile.model };
 }
 

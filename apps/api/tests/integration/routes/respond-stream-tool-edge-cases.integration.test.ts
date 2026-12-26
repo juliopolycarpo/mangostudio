@@ -6,6 +6,7 @@ import type { AgentTurnRequest } from '../../../src/services/providers/types';
 import { insertTestUser, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
+import { registryServing } from '../../support/providers/registry-serving';
 import {
   createTestStreamDb,
   makeAgentProfile,
@@ -94,38 +95,37 @@ describe('POST /respond/stream — tool execution edge cases', () => {
       };
     });
 
-    await mockModule('../../../src/services/providers/core/provider-registry', () => ({
-      getProviderForModel: () =>
-        Promise.resolve({
-          providerType: 'openai-compatible',
-          generateText: () => Promise.resolve({ text: '' }),
-          generateAgentTurnStream: async function* (req: AgentTurnRequest) {
-            await Promise.resolve();
-            iteration += 1;
-            if (iteration === 1) {
-              yield {
-                type: 'tool_call_started',
-                callId: 'time-1',
-                name: 'get_current_datetime',
-              };
-              yield {
-                type: 'tool_call_completed',
-                callId: 'time-1',
-                name: 'get_current_datetime',
-                arguments: '{}',
-              };
-              yield { type: 'turn_completed', providerState: null };
-              return;
-            }
-            const toolResult = req.toolResults?.[0];
+    await mockModule('../../../src/services/providers/core/provider-registry', () =>
+      registryServing({
+        providerType: 'openai-compatible',
+        generateText: () => Promise.resolve({ text: '' }),
+        generateAgentTurnStream: async function* (req: AgentTurnRequest) {
+          await Promise.resolve();
+          iteration += 1;
+          if (iteration === 1) {
             yield {
-              type: 'assistant_text_delta',
-              text: `Tool result: ${toolResult?.result ?? 'none'}`,
+              type: 'tool_call_started',
+              callId: 'time-1',
+              name: 'get_current_datetime',
+            };
+            yield {
+              type: 'tool_call_completed',
+              callId: 'time-1',
+              name: 'get_current_datetime',
+              arguments: '{}',
             };
             yield { type: 'turn_completed', providerState: null };
-          },
-        }),
-    }));
+            return;
+          }
+          const toolResult = req.toolResults?.[0];
+          yield {
+            type: 'assistant_text_delta',
+            text: `Tool result: ${toolResult?.result ?? 'none'}`,
+          };
+          yield { type: 'turn_completed', providerState: null };
+        },
+      })
+    );
 
     const dbMock = createTestStreamDb({ userId: TEST_USER.id, insertedMessages });
     await mockModule('../../../src/db/database', () => ({ getDb: () => dbMock }));
@@ -223,38 +223,37 @@ describe('POST /respond/stream — tool execution edge cases', () => {
       };
     });
 
-    await mockModule('../../../src/services/providers/core/provider-registry', () => ({
-      getProviderForModel: () =>
-        Promise.resolve({
-          providerType: 'openai-compatible',
-          generateText: () => Promise.resolve({ text: '' }),
-          generateAgentTurnStream: async function* (req: AgentTurnRequest) {
-            await Promise.resolve();
-            iteration += 1;
-            if (iteration === 1) {
-              yield {
-                type: 'tool_call_started',
-                callId: 'time-1',
-                name: 'get_current_datetime',
-              };
-              yield {
-                type: 'tool_call_completed',
-                callId: 'time-1',
-                name: 'get_current_datetime',
-                arguments: '{}',
-              };
-              yield { type: 'turn_completed', providerState: null };
-              return;
-            }
-            const toolResult = req.toolResults?.[0];
+    await mockModule('../../../src/services/providers/core/provider-registry', () =>
+      registryServing({
+        providerType: 'openai-compatible',
+        generateText: () => Promise.resolve({ text: '' }),
+        generateAgentTurnStream: async function* (req: AgentTurnRequest) {
+          await Promise.resolve();
+          iteration += 1;
+          if (iteration === 1) {
             yield {
-              type: 'assistant_text_delta',
-              text: `Tool result: ${toolResult?.result ?? 'none'}`,
+              type: 'tool_call_started',
+              callId: 'time-1',
+              name: 'get_current_datetime',
+            };
+            yield {
+              type: 'tool_call_completed',
+              callId: 'time-1',
+              name: 'get_current_datetime',
+              arguments: '{}',
             };
             yield { type: 'turn_completed', providerState: null };
-          },
-        }),
-    }));
+            return;
+          }
+          const toolResult = req.toolResults?.[0];
+          yield {
+            type: 'assistant_text_delta',
+            text: `Tool result: ${toolResult?.result ?? 'none'}`,
+          };
+          yield { type: 'turn_completed', providerState: null };
+        },
+      })
+    );
 
     const dbMock = createTestStreamDb({ userId: TEST_USER.id, insertedMessages });
     await mockModule('../../../src/db/database', () => ({ getDb: () => dbMock }));
@@ -375,33 +374,32 @@ describe('POST /respond/stream — tool execution edge cases', () => {
       };
     });
 
-    await mockModule('../../../src/services/providers/core/provider-registry', () => ({
-      getProviderForModel: () =>
-        Promise.resolve({
-          providerType: 'openai-compatible',
-          generateText: () => Promise.resolve({ text: '' }),
-          generateAgentTurnStream: async function* (req: AgentTurnRequest) {
-            await Promise.resolve();
-            if (!req.toolResults) {
-              yield {
-                type: 'tool_call_started',
-                callId: 'delegate-1',
-                name: 'delegate_to_agent',
-              };
-              yield {
-                type: 'tool_call_completed',
-                callId: 'delegate-1',
-                name: 'delegate_to_agent',
-                arguments: JSON.stringify({ agentId: 'user:explorer', task: 'Test abort.' }),
-              };
-              yield { type: 'turn_completed', providerState: null };
-              return;
-            }
-            yield { type: 'assistant_text_delta', text: 'OK' };
+    await mockModule('../../../src/services/providers/core/provider-registry', () =>
+      registryServing({
+        providerType: 'openai-compatible',
+        generateText: () => Promise.resolve({ text: '' }),
+        generateAgentTurnStream: async function* (req: AgentTurnRequest) {
+          await Promise.resolve();
+          if (!req.toolResults) {
+            yield {
+              type: 'tool_call_started',
+              callId: 'delegate-1',
+              name: 'delegate_to_agent',
+            };
+            yield {
+              type: 'tool_call_completed',
+              callId: 'delegate-1',
+              name: 'delegate_to_agent',
+              arguments: JSON.stringify({ agentId: 'user:explorer', task: 'Test abort.' }),
+            };
             yield { type: 'turn_completed', providerState: null };
-          },
-        }),
-    }));
+            return;
+          }
+          yield { type: 'assistant_text_delta', text: 'OK' };
+          yield { type: 'turn_completed', providerState: null };
+        },
+      })
+    );
 
     const dbMock = createTestStreamDb({ userId: TEST_USER.id });
     await mockModule('../../../src/db/database', () => ({ getDb: () => dbMock }));
