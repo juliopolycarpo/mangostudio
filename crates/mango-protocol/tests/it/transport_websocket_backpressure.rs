@@ -401,5 +401,15 @@ async fn two_frames_at_the_limit_in_a_row_reach_a_peer_that_is_reading() {
     );
 
     tx.close(close_codes::RELEASED, None).await;
-    let _ = tokio::time::timeout(Duration::from_secs(20), acceptor).await;
+    // `Sent` says only that the frame was queued. The writer task applies the same
+    // rule again, and only what the peer received shows that it let both through.
+    let received = tokio::time::timeout(Duration::from_secs(20), acceptor)
+        .await
+        .expect("the peer reads it all")
+        .expect("the acceptor task runs");
+    assert!(
+        received >= 2 * FRAME_LIMIT,
+        "expected both frames, at least {} bytes | received {received}",
+        2 * FRAME_LIMIT
+    );
 }
