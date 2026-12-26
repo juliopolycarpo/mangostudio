@@ -51,6 +51,8 @@ export {
   GitCommitQuerySchema,
   type GitCommitSummary,
   GitCommitSummarySchema,
+  type GitConflictKind,
+  GitConflictKindSchema,
   type GitDiffQuery,
   GitDiffQuerySchema,
   type GitDiffResponse,

@@ -96,6 +96,25 @@ export function DiffViewer({
     };
   }, [language, resolvedCodeTheme]);
 
+  const conflict = query.data?.conflict;
+  const emptyDiffTitle = () => {
+    // A conflict is compared with `HEAD` when it has the file, else with the incoming side.
+    if (conflict) {
+      return conflict === 'deleted-by-us' || conflict === 'added-by-them'
+        ? t.git.conflictDiff.sameAsTheirs
+        : t.git.conflictDiff.sameAsOurs;
+    }
+    // A pure rename or copy has a header and no hunk.
+    const unchanged = /^similarity index 100%\n(rename|copy) from /m.exec(query.data?.diff ?? '');
+    if (unchanged) {
+      return unchanged[1] === 'copy'
+        ? t.git.renameDiff.copiedUnchanged
+        : t.git.renameDiff.renamedUnchanged;
+    }
+    // Git names an untracked folder, with a trailing slash, and not the files in it.
+    return selection.path.endsWith('/') ? t.git.newFolder : t.git.diff.empty;
+  };
+
   // The titled region and the back control are `DiffViewerFrame`'s, drawn by
   // `LazyDiffViewer` before this chunk loads; this is only what goes inside it.
   return (
@@ -103,6 +122,11 @@ export function DiffViewer({
       {query.error ? (
         <div className="p-3">
           <Callout tone="danger" title={t.git.diff.loadError} />
+        </div>
+      ) : null}
+      {conflict ? (
+        <div className="p-3">
+          <Callout tone="warning" title={t.git.conflictDiff[conflict]} />
         </div>
       ) : null}
       {query.isLoading ? (
@@ -114,12 +138,14 @@ export function DiffViewer({
           className="min-h-32"
         />
       ) : hunks.length === 0 ? (
-        <EmptyState
-          icon={<FileDiff size={ICON_LG} />}
-          // Git names an untracked folder, with a trailing slash, and not the files in it.
-          title={selection.path.endsWith('/') ? t.git.newFolder : t.git.diff.empty}
-          className="min-h-32"
-        />
+        // Neither side of `both-deleted` has a file, and the notice above says so.
+        conflict === 'both-deleted' ? null : (
+          <EmptyState
+            icon={<FileDiff size={ICON_LG} />}
+            title={emptyDiffTitle()}
+            className="min-h-32"
+          />
+        )
       ) : (
         <div
           className={cn('@container max-h-[34rem] bg-canvas font-mono text-xs', DIFF_SCROLL_CLASS)}

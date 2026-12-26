@@ -7,6 +7,26 @@ import type { FeatureMessages } from './types';
  */
 export const messages: FeatureMessages<'git'> = {
   git: {
+    renameDiff: {
+      renamedUnchanged: 'Renamed without changes to its content.',
+      copiedUnchanged: 'Copied without changes to its content.',
+    },
+    conflictDiff: {
+      'both-modified': 'Conflict: both sides changed this file.',
+      'both-added': 'Conflict: both sides added this file.',
+      'deleted-by-us':
+        'Conflict: the current side (HEAD) deleted this file and the incoming side changed it.',
+      'deleted-by-them':
+        'Conflict: the incoming side deleted this file and the current side (HEAD) changed it.',
+      'added-by-us':
+        'Conflict: only the current side (HEAD) added a file here. This happens when both sides rename the same file.',
+      'added-by-them':
+        'Conflict: only the incoming side added a file here. This happens when both sides rename the same file.',
+      'both-deleted':
+        'Conflict: neither side kept a file at this path. This happens when both sides rename the same file.',
+      sameAsOurs: 'The file on disk is the same as on the current side (HEAD).',
+      sameAsTheirs: 'The file on disk is the same as on the incoming side.',
+    },
     loading: 'Reading repository…',
     loadError: 'The repository state could not be read.',
     unavailableTitle: 'Git is unavailable',

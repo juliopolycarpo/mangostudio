@@ -799,6 +799,74 @@ describe('GitPanel', () => {
     expect(additionNumber?.previousElementSibling).toHaveClass('@max-sm:hidden');
   });
 
+  it('asks for the diff of a renamed file with the path it came from', async () => {
+    const user = userEvent.setup();
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [{ path: 'src/new.ts', oldPath: 'src/old.ts', status: 'renamed' }],
+        unstaged: [],
+        untracked: [],
+        conflicted: [],
+        clean: false,
+      },
+    });
+    hooks.historyPages = [
+      {
+        commits: [
+          {
+            hash: '1234567890abcdef',
+            shortHash: '1234567',
+            subject: 'Move a file',
+            author: 'Mango Maintainer',
+            authoredAt: '2026-07-21T12:00:00.000Z',
+            refs: [],
+            changedFiles: 1,
+            additions: 0,
+            deletions: 0,
+          },
+        ],
+      },
+    ];
+    hooks.commitDetails = {
+      commit: hooks.historyPages[0]?.commits[0] as never,
+      files: [
+        {
+          path: 'src/moved.ts',
+          oldPath: 'src/before.ts',
+          status: 'renamed',
+          additions: 0,
+          deletions: 0,
+        },
+      ],
+    };
+
+    render(<Panel />);
+    await user.click(screen.getByRole('button', { name: 'View diff for src/new.ts' }));
+    await waitFor(() =>
+      expect(hooks.diffInput).toMatchObject({
+        path: 'src/new.ts',
+        oldPath: 'src/old.ts',
+        staged: true,
+      })
+    );
+    expect(screen.getByRole('region', { name: 'View diff for src/new.ts' })).toHaveTextContent(
+      'old.ts'
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Close diff' }));
+    await user.click(screen.getByRole('tab', { name: 'History' }));
+    await user.click(screen.getByRole('button', { name: /Move a file/ }));
+    await user.click(screen.getByRole('button', { name: /src\/moved\.ts/ }));
+    await waitFor(() =>
+      expect(hooks.diffInput).toMatchObject({
+        path: 'src/moved.ts',
+        oldPath: 'src/before.ts',
+        commit: '1234567890abcdef',
+      })
+    );
+  });
+
   it('navigates commit history and opens a commit file diff', async () => {
     const user = userEvent.setup();
     const commit = {
