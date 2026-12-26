@@ -6,6 +6,7 @@ import { Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
 
@@ -15,12 +16,13 @@ import { InlineNote } from './InlineNote';
 /** Each destination an undo left alone, and why. */
 export function UndoSkipped({ skipped }: { readonly skipped: PropagationUndo['skipped'] }) {
   const { t } = useI18n(libraryMessages);
+  const plural = usePlural();
   const l = t.library.result;
   if (skipped.length === 0) return null;
   return (
     <>
       <InlineNote tone="info">
-        {formatMessage(l.undoSkipped, { count: String(skipped.length) })}
+        {plural({ one: l.undoSkippedOne, other: l.undoSkippedOther }, skipped.length)}
       </InlineNote>
       <ul className="space-y-0.5">
         {skipped.map(({ destinationPath, reason, reasonPaths = [], detail = '' }) => (

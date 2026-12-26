@@ -31,6 +31,7 @@ import { useToolIdentities } from '@/features/environments/identity/use-tool-ide
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { toolTitle } from '@/features/settings/tools/lib/tool-text';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { cn } from '@/lib/utils';
 
@@ -92,6 +93,7 @@ export interface CapabilityPanelProps {
 
 export function CapabilityPanel({ capabilities, labels }: CapabilityPanelProps) {
   const { t } = useI18n(settingsMessages);
+  const plural = usePlural();
   const builtinTools = capabilities.tools.filter((tool) => tool.source === 'builtin');
   const mcpToolsByServer = new Map<string, CapabilityToolEntry[]>();
   for (const tool of capabilities.tools) {
@@ -134,11 +136,10 @@ export function CapabilityPanel({ capabilities, labels }: CapabilityPanelProps) 
 
       <CapabilitySection
         heading={labels.mcpSection}
-        countLabel={formatMessage(labels.toolCount, {
-          count: String(
-            capabilities.mcpServers.reduce((total, server) => total + server.effectiveToolCount, 0)
-          ),
-        })}
+        countLabel={plural(
+          { one: labels.toolCountOne, other: labels.toolCountOther },
+          capabilities.mcpServers.reduce((total, server) => total + server.effectiveToolCount, 0)
+        )}
         manageLabel={labels.manageMcp}
         manageTo="/settings/mcp"
         managesAgent={

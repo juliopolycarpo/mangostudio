@@ -19,6 +19,7 @@ import { Toggle } from '@/components/ui/Toggle';
 import { EnvironmentScopeNotice } from '@/features/environments/components/EnvironmentScopeNotice';
 import { useEnvironmentScope } from '@/features/environments/use-environment-scope';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
@@ -92,6 +93,7 @@ function LocationRow({
   readonly onChange: (enabled: boolean) => void;
 }) {
   const { t } = useI18n(libraryMessages);
+  const plural = usePlural();
   const l = t.library;
   const { status } = location;
 
@@ -99,7 +101,7 @@ function LocationRow({
     <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
       <div className="min-w-0 space-y-0.5">
         <p className="truncate font-mono text-fg text-xs">{status.path ?? status.id}</p>
-        <p className="text-fg-muted text-xs">{describeStatus(l, status)}</p>
+        <p className="text-fg-muted text-xs">{describeStatus(l, status, plural)}</p>
       </div>
 
       {location.locked ? (
@@ -131,7 +133,11 @@ function LocationRow({
  * there is anything in it. `unsupported` comes first because a location with no
  * path on this platform can never answer any of the other questions.
  */
-function describeStatus(l: Messages['library'], status: LibraryLocationStatus): string {
+function describeStatus(
+  l: Messages['library'],
+  status: LibraryLocationStatus,
+  plural: ReturnType<typeof usePlural>
+): string {
   const targets = status.targetIds.map((targetId) => l.targets[targetId]).join(', ');
   if (status.path === null) return `${targets} · ${l.locationSettings.unsupported}`;
   if (!status.exists) return `${targets} · ${l.locationSettings.missing}`;
@@ -139,6 +145,9 @@ function describeStatus(l: Messages['library'], status: LibraryLocationStatus): 
   const entries =
     status.entryCount === undefined
       ? null
-      : formatMessage(l.locationSettings.entries, { count: String(status.entryCount) });
+      : plural(
+          { one: l.locationSettings.entriesOne, other: l.locationSettings.entriesOther },
+          status.entryCount
+        );
   return [targets, entries, access].filter(Boolean).join(' · ');
 }

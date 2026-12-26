@@ -8,6 +8,7 @@ import { Callout } from '@/components/ui/Callout';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { ApiError, cn, resolveApiErrorMessage } from '@/lib/utils';
@@ -49,6 +50,7 @@ export function RemoteActions({
   readonly onFailureChange: (failure: unknown) => void;
 }) {
   const { t } = useI18n(gitMessages);
+  const plural = usePlural();
   const { toast } = useToast();
   const labels = t.git.remote;
   const targetLabels = t.git.pushTarget;
@@ -111,15 +113,19 @@ export function RemoteActions({
   // Zero as well: a target without a record of the branch has no number to show.
   const pushCount = (pushTarget ? pushTarget.unpushed : branch.ahead) || undefined;
   const pushLabel = () => {
-    const count = String(pushCount);
     if (pushTarget) {
-      const template = pushCount ? targetLabels.pushCount : targetLabels.push;
-      return formatMessage(template, { count, remote: pushTarget.remote });
+      const { remote } = pushTarget;
+      if (!pushCount) return formatMessage(targetLabels.push, { remote });
+      return plural(
+        { one: targetLabels.pushCountOne, other: targetLabels.pushCountOther },
+        pushCount,
+        { remote }
+      );
     }
-    if (pushCount) return formatMessage(labels.push, { count });
+    if (pushCount) return plural({ one: labels.pushOne, other: labels.pushOther }, pushCount);
     return branch.upstreamGone ? targetLabels.publishAgain : labels.publish;
   };
-  const pullLabel = formatMessage(labels.pull, { count: String(branch.behind) });
+  const pullLabel = plural({ one: labels.pullOne, other: labels.pullOther }, branch.behind);
 
   return (
     <>

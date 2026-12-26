@@ -18,7 +18,7 @@ import type { PropagationPreview, PropagationPreviewEntry } from '@mangostudio/s
 import { Badge } from '@/components/ui/Badge';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
-import { formatMessage } from '@/lib/i18n-format';
+import { usePlural } from '@/hooks/use-plural';
 
 import { type ResolutionDetail, resolutionFor, type WizardDraft } from '../propagation';
 import { ChoiceRow } from './ChoiceRow';
@@ -47,6 +47,7 @@ export function ConflictStep({
   onResolve,
 }: ConflictStepProps) {
   const { t } = useI18n(libraryMessages);
+  const plural = usePlural();
   const l = t.library;
   const divergent = preview.entries.filter((entry) => entry.requiresWinnerSelection);
 
@@ -56,7 +57,10 @@ export function ConflictStep({
         <p className="text-fg-muted text-sm">{l.conflict.description}</p>
         {unresolved.length > 0 && (
           <InlineNote tone="warning" data-testid="unresolved-count">
-            {formatMessage(l.conflict.unresolved, { count: String(unresolved.length) })}
+            {plural(
+              { one: l.conflict.unresolvedOne, other: l.conflict.unresolvedOther },
+              unresolved.length
+            )}
           </InlineNote>
         )}
       </div>

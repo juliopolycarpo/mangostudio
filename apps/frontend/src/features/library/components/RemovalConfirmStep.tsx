@@ -58,7 +58,10 @@ export function RemovalConfirmStep({
   return (
     <div className="space-y-4" data-testid="removal-confirm-step">
       <p className="text-fg text-sm">
-        {formatMessage(l.removal.confirmDescription, { count: String(planned.length) })}
+        {plural(
+          { one: l.removal.confirmDescriptionOne, other: l.removal.confirmDescriptionOther },
+          planned.length
+        )}
       </p>
 
       <ul className="space-y-2">

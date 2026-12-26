@@ -28,6 +28,7 @@ import { useToolIdentities } from '@/features/environments/identity/use-tool-ide
 import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
@@ -65,6 +66,7 @@ const STATUS_PRESENTATION: Record<McpServerStatus, StatusPresentation> = {
 
 export function McpServerCard({ server, onEdit, onDelete }: McpServerCardProps) {
   const { t } = useI18n(settingsMessages);
+  const plural = usePlural();
   const { toast } = useToast();
   const s = t.settings.mcp;
 
@@ -122,7 +124,10 @@ export function McpServerCard({ server, onEdit, onDelete }: McpServerCardProps) 
     ? testResult.ok
       ? {
           ok: true,
-          message: formatMessage(s.testSuccess, { count: String(testResult.tools?.length ?? 0) }),
+          message: plural(
+            { one: s.testSuccessOne, other: s.testSuccessOther },
+            testResult.tools?.length ?? 0
+          ),
         }
       : { ok: false, message: testResult.error ?? s.testFailed }
     : null;

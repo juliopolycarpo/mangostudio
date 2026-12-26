@@ -202,7 +202,7 @@ describe('BackupList', () => {
       `${en.library.kinds.skill} gh, ${en.library.kinds.skill} release`
     );
     expect(within(rowFor(LEGACY_ID)).getByTestId('backup-contents')).toHaveTextContent(
-      en.library.backups.contentsUnknown.replace('{count}', '3')
+      en.library.backups.contentsUnknownOther.replace('{count}', '3')
     );
   });
 
@@ -286,7 +286,7 @@ describe('BackupList', () => {
 
     await waitFor(() => {
       expect(within(rowFor(REMOVAL_ID)).getByTestId('restore-backup-result')).toHaveTextContent(
-        en.library.result.undoSkipped.replace('{count}', '1')
+        en.library.result.undoSkippedOne.replace('{count}', '1')
       );
       expect(within(rowFor(REMOVAL_ID)).getByTestId('restore-backup-result')).toHaveTextContent(
         en.library.result.undoSkipReason['location-unreadable'].replace(
