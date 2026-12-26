@@ -5,6 +5,7 @@ import { ERROR_CODES } from '@mangostudio/shared/errors';
 import {
   type GitCommitDetailsResponse,
   type GitCommitFile,
+  type GitCommitSummary,
   type GitDiffResponse,
   type GitHeadMessageResponse,
   type GitHistoryResponse,
@@ -16,7 +17,12 @@ import { resolvePathThroughExistingAncestor } from '../../../lib/path-containmen
 import { resolveContainedPath as resolvePathInside } from '../../../utils/paths';
 import { parseCommitterIdentity } from '../domain/commit-command';
 import { hasOurVersion, parseConflictKind } from '../domain/conflict-parser';
-import { GIT_LOG_FORMAT, parseCommitFiles, parseHistoryLog } from '../domain/history-parser';
+import {
+  GIT_LOG_FORMAT,
+  parseCommitFiles,
+  parseHistoryLog,
+  parseShortStats,
+} from '../domain/history-parser';
 import {
   GitPathValidationError,
   resolveContainedPath,
@@ -27,6 +33,15 @@ import { getRepoStatus } from './git-status-service';
 import { GitWriteError, mapWriteFailure, requireRepoRoot } from './git-write-service';
 
 const HISTORY_PAGE_SIZE = 20;
+/**
+ * Git shows a merge commit as no change, or as a combined diff of the conflicts.
+ * These make `log` and `show` compare it with its first parent: what the merge
+ * brought into the branch. `--diff-merges=first-parent` says the same but needs
+ * Git 2.31. The config stops a user's `log.diffMerges` redefining `-m`, and
+ * `--root` overrides `log.showRoot=false`.
+ */
+const FIRST_PARENT_CONFIG = ['-c', 'log.diffMerges=separate'] as const;
+const FIRST_PARENT_DIFF = ['-m', '--first-parent', '--root'] as const;
 const BINARY_DIFF_PATTERN = /^Binary files |^GIT binary patch$/m;
 /** What `git diff` prints for an unmerged path: a combined diff, or only its name. */
 const UNMERGED_DIFF_PATTERN = /^(?:diff --(?:cc|combined) |\* Unmerged path )/;
@@ -45,6 +60,7 @@ export async function listHistory(
         'log',
         `--format=${GIT_LOG_FORMAT}`,
         '--numstat',
+        '--root',
         `--max-count=${HISTORY_PAGE_SIZE + 1}`,
         `--skip=${offset}`,
       ],
@@ -53,13 +69,44 @@ export async function listHistory(
     const commits = parseHistoryLog(result.stdout);
     const hasMore = commits.length > HISTORY_PAGE_SIZE;
     return {
-      commits: commits.slice(0, HISTORY_PAGE_SIZE),
+      commits: await withMergeStats(root, commits.slice(0, HISTORY_PAGE_SIZE), signal, selection),
       ...(hasMore ? { nextCursor: String(offset + HISTORY_PAGE_SIZE) } : {}),
     };
   } catch (error) {
     if (isEmptyHistory(error)) return { commits: [] };
     return mapWriteFailure(error, 'Reading history');
   }
+}
+
+/**
+ * Fills in the totals of the merge commits of a history page. `--first-parent`
+ * on the listing itself would hide the commits that came in through a merge, so
+ * the merges are asked for again by hash, and only when some commit on the page
+ * showed no file. `--shortstat` stays one line per merge however large it is.
+ */
+async function withMergeStats(
+  root: string,
+  commits: GitCommitSummary[],
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
+): Promise<GitCommitSummary[]> {
+  const unchanged = commits.filter((commit) => commit.changedFiles === 0);
+  if (unchanged.length === 0) return commits;
+  const result = await runGit(
+    [
+      ...FIRST_PARENT_CONFIG,
+      'log',
+      '--no-walk=unsorted',
+      '--merges',
+      ...FIRST_PARENT_DIFF,
+      '--shortstat',
+      '--format=%x1e%H',
+      ...unchanged.map((commit) => commit.hash),
+    ],
+    { cwd: root, signal, ...selection }
+  );
+  const stats = parseShortStats(result.stdout);
+  return commits.map((commit) => ({ ...commit, ...stats.get(commit.hash) }));
 }
 
 /**
@@ -124,6 +171,21 @@ export async function getCommitDetails(
 ): Promise<GitCommitDetailsResponse> {
   try {
     const root = await requireRepoRoot(workdir, signal, selection);
+    const listFiles = (format: '--name-status' | '--numstat') =>
+      runGit(
+        [
+          ...FIRST_PARENT_CONFIG,
+          'show',
+          ...FIRST_PARENT_DIFF,
+          '--format=',
+          format,
+          '-z',
+          '-M',
+          '-C',
+          hash,
+        ],
+        { cwd: root, signal, ...selection }
+      );
     const [summaryResult, nameStatusResult, numstatResult] = await Promise.all([
       // `-s` suppresses the diff, so the totals come from `sumCommitFiles`.
       runGit(['show', '-s', `--format=${GIT_LOG_FORMAT}`, hash], {
@@ -131,15 +193,8 @@ export async function getCommitDetails(
         signal,
         ...selection,
       }),
-      runGit(
-        ['diff-tree', '--root', '--no-commit-id', '--name-status', '-r', '-z', '-M', '-C', hash],
-        { cwd: root, signal, ...selection }
-      ),
-      runGit(['diff-tree', '--root', '--no-commit-id', '--numstat', '-r', '-z', '-M', '-C', hash], {
-        cwd: root,
-        signal,
-        ...selection,
-      }),
+      listFiles('--name-status'),
+      listFiles('--numstat'),
     ]);
     const commit = parseHistoryLog(summaryResult.stdout)[0];
     if (!commit) throw new GitWriteError('Commit not found.', 404, ERROR_CODES.NOT_FOUND);
@@ -178,7 +233,9 @@ export async function getFileDiff(
       diff = (
         await runGit(
           [
+            ...FIRST_PARENT_CONFIG,
             'show',
+            ...FIRST_PARENT_DIFF,
             '--format=',
             '--no-ext-diff',
             '--no-color',

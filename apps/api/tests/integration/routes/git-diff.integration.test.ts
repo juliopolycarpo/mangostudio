@@ -2,7 +2,13 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { type GitDiffResponse, GitDiffResponseSchema, parseGitDiff } from '@mangostudio/shared/git';
+import {
+  GitCommitDetailsResponseSchema,
+  GitDiffResponseSchema,
+  GitHistoryResponseSchema,
+  parseGitDiff,
+} from '@mangostudio/shared/git';
+import type { Static, TSchema } from 'typebox';
 import Value from 'typebox/value';
 
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
@@ -33,22 +39,32 @@ async function commitAll(workdir: string, message: string): Promise<void> {
   await runFixtureGit(workdir, ['commit', '-m', message]);
 }
 
-/** A Git route reader for a chat bound to `workdir`, checking the diff contract. */
-async function diffReader(workdir: string) {
+/** Reads the Git routes of a chat bound to `workdir`, checking each response contract. */
+async function gitReader(workdir: string) {
   const user = await insertTestUser();
   const chat = await insertTestChat(user.id, { workdir });
   const authenticated = createAuthenticatedApiTestApp(user, gitRoutes);
   restoreAuth = authenticated.restore;
-  return async (query: Record<string, string>): Promise<GitDiffResponse> => {
-    const url = new URL('http://localhost/git/diff');
+  async function read<Schema extends TSchema>(
+    route: 'diff' | 'commit' | 'history',
+    schema: Schema,
+    query: Record<string, string>
+  ): Promise<Static<Schema>> {
+    const url = new URL(`http://localhost/git/${route}`);
     for (const [key, value] of Object.entries({ chatId: chat.id, ...query })) {
       url.searchParams.set(key, value);
     }
     const response = await authenticated.app.handle(new Request(url.toString()));
-    const body = (await response.json()) as GitDiffResponse;
-    expect(response.status, `(diff ${query.path}): ${JSON.stringify(body)}`).toBe(200);
-    expect(Value.Check(GitDiffResponseSchema, body)).toBe(true);
-    return body;
+    const body: unknown = await response.json();
+    const failure = `(${route} ${JSON.stringify(query)}): ${JSON.stringify(body)}`;
+    expect(response.status, failure).toBe(200);
+    expect(Value.Check(schema, body), failure).toBe(true);
+    return body as Static<Schema>;
+  }
+  return {
+    diff: (query: Record<string, string>) => read('diff', GitDiffResponseSchema, query),
+    commit: (hash: string) => read('commit', GitCommitDetailsResponseSchema, { hash }),
+    history: () => read('history', GitHistoryResponseSchema, {}),
   };
 }
 
@@ -99,7 +115,7 @@ describe('Git diff route: conflicted files', () => {
       await runFixtureGit(workdir, ['rm', '-q', 'our-delete.txt']);
       await commitAll(workdir, 'delete ours');
       await expect(runFixtureGit(workdir, ['merge', 'other'])).rejects.toThrow('received 1');
-      const diffOf = await diffReader(workdir);
+      const { diff: diffOf } = await gitReader(workdir);
 
       const both = await diffOf({ path: 'both.txt' });
       expect(both.conflict).toBe('both-modified');
@@ -135,6 +151,84 @@ describe('Git diff route: conflicted files', () => {
       expect(changedLines((await diffOf({ path: 'our-delete.txt' })).diff)).toEqual([
         '-changed there',
         '+resolved by hand',
+      ]);
+    },
+    GIT_DIFF_TIMEOUT_MS
+  );
+});
+
+describe('Git history and commit routes: merge commits', () => {
+  it.skipIf(!hasGit)(
+    'counts and lists what each merge brought into the branch',
+    async () => {
+      const workdir = await createRepo({ 'base.txt': 'base\n', 'shared.txt': 'base\n' });
+      // The user's own settings must not redefine `-m` or hide the root commit.
+      await runFixtureGit(workdir, ['config', 'log.diffMerges', 'cc']);
+      await runFixtureGit(workdir, ['config', 'log.showRoot', 'false']);
+      await runFixtureGit(workdir, ['switch', '-c', 'feature']);
+      await writeFile(join(workdir, 'feature.txt'), 'one\ntwo\n');
+      await writeFile(join(workdir, 'shared.txt'), 'feature\n');
+      await commitAll(workdir, 'feature');
+      await runFixtureGit(workdir, ['switch', 'main']);
+      await writeFile(join(workdir, 'main.txt'), 'main\n');
+      await writeFile(join(workdir, 'shared.txt'), 'main\n');
+      await commitAll(workdir, 'main work');
+      await expect(runFixtureGit(workdir, ['merge', 'feature'])).rejects.toThrow('received 1');
+      await writeFile(join(workdir, 'shared.txt'), 'both\n');
+      await commitAll(workdir, 'resolved merge');
+      await runFixtureGit(workdir, ['switch', '-c', 'side']);
+      await writeFile(join(workdir, 'side.txt'), 'side\n');
+      await commitAll(workdir, 'side work');
+      await runFixtureGit(workdir, ['switch', 'main']);
+      await runFixtureGit(workdir, ['merge', '--no-ff', '-m', 'clean merge', 'side']);
+      await runFixtureGit(workdir, ['commit', '--allow-empty', '-m', 'empty']);
+      await runFixtureGit(workdir, ['switch', '-c', 'ignored']);
+      await writeFile(join(workdir, 'ignored.txt'), 'ignored\n');
+      await commitAll(workdir, 'ignored work');
+      await runFixtureGit(workdir, ['switch', 'main']);
+      await runFixtureGit(workdir, ['merge', '-s', 'ours', '-m', 'ours merge', 'ignored']);
+      const reader = await gitReader(workdir);
+
+      const { commits } = await reader.history();
+      const totals = Object.fromEntries(
+        commits.map((commit) => [
+          commit.subject,
+          [commit.changedFiles, commit.additions, commit.deletions],
+        ])
+      );
+      expect(totals).toEqual({
+        initial: [2, 2, 0],
+        feature: [2, 3, 1],
+        'main work': [2, 2, 1],
+        'resolved merge': [2, 3, 1],
+        'side work': [1, 1, 0],
+        'clean merge': [1, 1, 0],
+        empty: [0, 0, 0],
+        'ignored work': [1, 1, 0],
+        'ours merge': [0, 0, 0],
+      });
+
+      for (const commit of commits) {
+        const details = await reader.commit(commit.hash);
+        expect(
+          [details.commit.changedFiles, details.commit.additions, details.commit.deletions],
+          `(details of ${commit.subject}): expected the totals the history lists`
+        ).toEqual(totals[commit.subject]);
+      }
+
+      const merge = commits.find((commit) => commit.subject === 'resolved merge');
+      const hash = merge?.hash ?? '';
+      expect((await reader.commit(hash)).files.map((file) => file.path)).toEqual([
+        'feature.txt',
+        'shared.txt',
+      ]);
+      expect(changedLines((await reader.diff({ path: 'shared.txt', commit: hash })).diff)).toEqual([
+        '-main',
+        '+both',
+      ]);
+      const root = commits.find((commit) => commit.subject === 'initial')?.hash ?? '';
+      expect(changedLines((await reader.diff({ path: 'base.txt', commit: root })).diff)).toEqual([
+        '+base',
       ]);
     },
     GIT_DIFF_TIMEOUT_MS

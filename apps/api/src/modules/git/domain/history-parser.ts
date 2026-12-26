@@ -29,6 +29,36 @@ export function parseHistoryLog(output: string): GitCommitSummary[] {
     });
 }
 
+/**
+ * Reads the totals of `git log --shortstat --format=%x1e%H`, one record per
+ * commit, keyed by hash. Git translates the sentence, so only the numbers and
+ * the `(+)` / `(-)` marks are read. A commit that changed nothing has no line.
+ *
+ * @example
+ * parseShortStats('\x1eabc\n\n 2 files changed, 1 deletion(-)\n').get('abc');
+ * // { changedFiles: 2, additions: 0, deletions: 1 }
+ */
+export function parseShortStats(output: string) {
+  return new Map(
+    output
+      .split(RECORD_SEPARATOR)
+      .filter(Boolean)
+      .map((record) => {
+        const [hash = '', ...lines] = record.split(/\r?\n/);
+        const summary = lines.join('\n');
+        const count = (pattern: RegExp) => Number(pattern.exec(summary)?.[1] ?? 0);
+        return [
+          hash,
+          {
+            changedFiles: count(/(\d+)/),
+            additions: count(/(\d+)[^,\n]*\(\+\)/),
+            deletions: count(/(\d+)[^,\n]*\(-\)/),
+          },
+        ] as const;
+      })
+  );
+}
+
 export function parseCommitFiles(nameStatus: string, numstat: string): GitCommitFile[] {
   const stats = parseNumstat(numstat);
   const fields = nameStatus.split('\0');
