@@ -242,7 +242,7 @@ async function resolveSummaryModel(
     type: 'text',
   });
   await getChatTurnProvider(resolvedModel, input.userId);
-  return resolvedModel;
+  return { resolvedModel, agentModel: profile.model };
 }
 
 export async function compactChatUseCase(
@@ -251,7 +251,7 @@ export async function compactChatUseCase(
 ): Promise<ContextCompactionResponse> {
   const chat = await loadOwnedChat(input.chatId, input.userId, db);
   assertCompactable(chat);
-  const resolvedModel = await resolveSummaryModel(chat, input, db);
+  const { resolvedModel } = await resolveSummaryModel(chat, input, db);
   const boundary = await readCompactionBoundary(input.chatId, db);
   const summary = await generateSummary({
     modelName: resolvedModel.modelId,
@@ -280,7 +280,7 @@ export async function summarizeToNewChatUseCase(
 ): Promise<ContextCompactionResponse> {
   const sourceChat = await loadOwnedChat(input.chatId, input.userId, db);
   assertCompactable(sourceChat);
-  const resolvedModel = await resolveSummaryModel(sourceChat, input, db);
+  const { resolvedModel, agentModel } = await resolveSummaryModel(sourceChat, input, db);
   // The new chat would start without the rest of the answer. The boundary itself
   // is not needed: the summary goes to a chat that holds nothing else.
   await readCompactionBoundary(input.chatId, db);
@@ -308,9 +308,12 @@ export async function summarizeToNewChatUseCase(
     {
       // The new chat holds only the summary, so it cannot tell which model the
       // conversation was on. Without this it would move to the first available.
+      // A model of the agent's stays the agent's: stored here, it would outrank it.
       textModel:
         sourceChat.textModel ??
-        (sourceChat.model ? undefined : await findLastUsedTextModel(input.chatId, db)),
+        (sourceChat.model || agentModel
+          ? undefined
+          : await findLastUsedTextModel(input.chatId, db)),
       imageModel: sourceChat.imageModel ?? undefined,
       runner: sourceChat.runner,
       workdir: sourceChat.workdir,
