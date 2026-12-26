@@ -3,7 +3,8 @@
  * and a footer that keeps one shape on every step.
  *
  * The footer keeps the primary action where it was: notes (why Continue is out
- * of reach, what failed) on the left, the actions right-aligned at natural width
+ * of reach, what failed) on the left, on a row of their own on a narrow screen,
+ * the actions right-aligned at natural width
  * — the quiet ones first, the primary last. There is no close button on the
  * title line: every step's footer already has a way out (Cancel, or Done once
  * the work is finished), and the title-line X is for a dialog with no Cancel.
@@ -86,7 +87,9 @@ export function WizardFrame({
       }
       footer={
         <>
-          <div className="min-w-0 flex-1 space-y-1">{notes}</div>
+          <div className="min-w-0 basis-full space-y-1 empty:hidden sm:flex-1 sm:basis-0">
+            {notes}
+          </div>
           <div className="ml-auto flex items-center gap-2">{actions}</div>
         </>
       }
