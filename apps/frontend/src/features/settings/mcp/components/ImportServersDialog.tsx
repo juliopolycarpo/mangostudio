@@ -6,7 +6,7 @@ import type {
   McpPortabilityPreviewEntry,
   PreviewMcpPortabilityImportBody,
 } from '@mangostudio/shared/mcp';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 
 import { SettingsField } from '@/components/settings/SettingsField';
 import { SettingsSegmented } from '@/components/settings/SettingsSegmented';
@@ -451,11 +451,13 @@ function PreviewStep({
               entry.conflicts
                 .filter((candidate) => candidate.serverId === state.targetServerId)
                 .map((candidate) => (
-                  <ReplacementPlacementNote
-                    key={candidate.serverId}
-                    environmentId={candidate.environmentId}
-                    switchedOn={entry.enabled ?? candidate.enabled}
-                  />
+                  <Fragment key={candidate.serverId}>
+                    <ReplacementPlacementNote
+                      environmentId={candidate.environmentId}
+                      switchedOn={entry.enabled ?? candidate.enabled}
+                    />
+                    <RemovedSecretsWarning candidate={candidate} />
+                  </Fragment>
                 ))}
 
             {(state.decision === 'add' || state.decision === 'copy') && entry.enabled === false && (
@@ -541,6 +543,28 @@ function ReplacementPlacementNote({
     <StatusNote tone="info">
       {formatMessage(switchedOn ? s.replacementStaysOn : s.replacementStaysOff, { environment })}
     </StatusNote>
+  );
+}
+
+/** The stored secrets this replacement deletes, by name. */
+function RemovedSecretsWarning({
+  candidate: { removedSecretEnvNames, removedHeaderNames },
+}: {
+  candidate: McpPortabilityPreviewEntry['conflicts'][number];
+}) {
+  const { t } = useI18n(settingsMessages);
+  const s = t.settings.mcp.portability;
+  if (removedSecretEnvNames.length === 0 && removedHeaderNames.length === 0) return null;
+  return (
+    <Callout tone="warning" title={s.removedSecretsTitle} className="break-words">
+      {removedSecretEnvNames.length > 0 && (
+        <p>{formatMessage(s.removedSecretEnvNames, { names: removedSecretEnvNames.join(', ') })}</p>
+      )}
+      {removedHeaderNames.length > 0 && (
+        <p>{formatMessage(s.removedHeaderNames, { names: removedHeaderNames.join(', ') })}</p>
+      )}
+      <p>{s.removedSecretsHint}</p>
+    </Callout>
   );
 }
 

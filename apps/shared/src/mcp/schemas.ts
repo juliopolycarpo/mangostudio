@@ -292,6 +292,12 @@ export const McpPortabilityConflictCandidateSchema = Type.Object({
   environmentId: Type.String({ minLength: 1 }),
   /** Whether it is switched on; a replacement keeps this unless the source states its own. */
   enabled: Type.Boolean(),
+  /**
+   * Names of the secret environment variables and headers of this server that a replacement
+   * deletes, because the source does not carry them. Names only; values are write-only.
+   */
+  removedSecretEnvNames: Type.Array(Type.String()),
+  removedHeaderNames: Type.Array(Type.String()),
   replaceBlockedBySlug: Type.Optional(
     Type.Object({
       slug: Type.String({ minLength: 1 }),
