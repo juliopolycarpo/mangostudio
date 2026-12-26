@@ -32,6 +32,10 @@ import {
   createMockSecretStore,
   type InMemorySecretStore,
 } from '../support/mocks/mock-secret-store';
+import {
+  installRecordingRealtimeBus,
+  restoreRealtimeBus,
+} from '../support/mocks/recording-realtime-bus';
 
 interface TestHarness {
   readonly user: UserFixture;
@@ -87,7 +91,13 @@ describe('ChatGPT connector lifecycle E2E', () => {
     );
     restoreAuth = restore;
 
+    const signals = installRecordingRealtimeBus();
     const connectorId = await connectChatGpt(app);
+    expect(signals.published).toContainEqual({
+      userId: harness.user.id,
+      message: { type: 'invalidate', topic: 'settings', scopes: ['models'] },
+    });
+    restoreRealtimeBus();
     await assertConnectorListed(app, connectorId, { needsReauth: false });
     await assertModelsListed(app, 'gpt-5.5');
     await enableModel(app, connectorId, 'gpt-5.5');

@@ -15,20 +15,27 @@ import type {
 import type { RemovalResponse } from '@mangostudio/shared/secrets';
 
 import { client } from '@/lib/api-client';
+import { tabWriterHeaders } from '@/lib/realtime/writer-id';
 import { unwrapApi } from '@/lib/utils';
 
 export function addConnector(
   body: Parameters<typeof client.api.settings.connectors.post>[0]
 ): Promise<Connector> {
-  return unwrapApi(client.api.settings.connectors.post(body));
+  return unwrapApi(client.api.settings.connectors.post(body, { headers: tabWriterHeaders() }));
 }
 
 export function deleteConnector(id: string): Promise<RemovalResponse> {
-  return unwrapApi(client.api.settings.connectors({ id }).delete());
+  return unwrapApi(
+    client.api.settings.connectors({ id }).delete(undefined, { headers: tabWriterHeaders() })
+  );
 }
 
 export async function updateConnectorModels(id: string, enabledModels: string[]): Promise<void> {
-  await unwrapApi(client.api.settings.connectors({ id }).models.put({ enabledModels }));
+  await unwrapApi(
+    client.api.settings
+      .connectors({ id })
+      .models.put({ enabledModels }, { headers: tabWriterHeaders() })
+  );
 }
 
 export function startChatGptOAuth(body: StartChatGptOAuthBody): Promise<StartChatGptOAuthResponse> {

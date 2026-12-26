@@ -34,6 +34,21 @@ describe('createRealtimeBus', () => {
     expect(userB).toEqual([]);
   });
 
+  it('delivers a broadcast once to every subscribed user', () => {
+    const bus = createRealtimeBus();
+    const received: string[] = [];
+    bus.subscribe('user-a', () => {
+      received.push('user-a');
+    });
+    bus.subscribe('user-b', () => {
+      received.push('user-b');
+    });
+
+    bus.broadcast({ type: 'invalidate', topic: SETTINGS_TOPIC, scopes: ['models'] });
+
+    expect(received).toEqual(['user-a', 'user-b']);
+  });
+
   it('stops delivery after unsubscribe', () => {
     const bus = createRealtimeBus();
     const received: RealtimeInvalidateEvent[] = [];

@@ -8,7 +8,7 @@ import { useCallback } from 'react';
 import { client } from '@/lib/api-client';
 import { unwrapApi } from '@/lib/utils';
 
-const connectorKeys = {
+export const connectorKeys = {
   status: ['connector-status'] as const,
 };
 

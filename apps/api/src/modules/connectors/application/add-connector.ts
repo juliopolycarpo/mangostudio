@@ -14,6 +14,7 @@ import {
   runExclusiveConfigFileWork,
   runExclusiveEnvironmentKeyWork,
 } from '../../../services/providers/core/secret-service';
+import { publishModelCatalogInvalidation } from '../../../services/realtime/settings-invalidation';
 import { maskSecret } from '../../../utils/secrets';
 import { toConnector } from '../domain/connector';
 import {
@@ -40,7 +41,11 @@ export class ConnectorValidationError extends Error {
   }
 }
 
-export async function addConnector(userId: string, body: AddConnectorBody): Promise<Connector> {
+export async function addConnector(
+  userId: string,
+  body: AddConnectorBody,
+  writerId?: string
+): Promise<Connector> {
   const provider = body.provider ?? 'gemini';
   const apiKey = body.apiKey.trim();
 
@@ -142,6 +147,7 @@ export async function addConnector(userId: string, body: AddConnectorBody): Prom
 
   invalidateProviderModelCache(provider, userId);
   invalidateUnifiedCatalog(userId);
+  publishModelCatalogInvalidation(userId, writerId);
 
   const meta = await getSecretMetadataById(id, userId);
   if (!meta) throw new Error(`Connector ${id} not found after upsert`);

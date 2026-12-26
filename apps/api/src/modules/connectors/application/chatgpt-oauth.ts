@@ -20,6 +20,7 @@ import { getConfig } from '../../../lib/config';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { invalidateUnifiedCatalog } from '../../../services/providers/catalog';
 import { invalidateProviderModelCache } from '../../../services/providers/core/provider-registry';
+import { publishModelCatalogInvalidation } from '../../../services/realtime/settings-invalidation';
 import { upsertSecretMetadata } from '../../../services/secret-store/metadata';
 import { parseStringArray } from '../../../utils/json';
 import { maskSecret } from '../../../utils/secrets';
@@ -101,6 +102,8 @@ async function completeSession(
 
   invalidateProviderModelCache('chatgpt', session.userId);
   invalidateUnifiedCatalog(session.userId);
+  // No writer id: the browser lands here from ChatGPT, not from a tab's request.
+  publishModelCatalogInvalidation(session.userId);
 
   session.status = 'completed';
   session.connectorId = connectorId;

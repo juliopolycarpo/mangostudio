@@ -6,6 +6,7 @@ import type { ProviderType } from '@mangostudio/shared/types';
 
 import { recalculateUnifiedCatalog } from '../../../services/providers/catalog';
 import { invalidateProviderRuntimeCache } from '../../../services/providers/core/provider-registry';
+import { publishModelCatalogInvalidation } from '../../../services/realtime/settings-invalidation';
 import {
   getSecretMetadataById,
   upsertSecretMetadata,
@@ -15,7 +16,8 @@ import { ConnectorNotFoundError } from './connector-errors';
 export async function updateConnectorModels(
   userId: string,
   id: string,
-  enabledModels: string[]
+  enabledModels: string[],
+  writerId?: string
 ): Promise<void> {
   const meta = await getSecretMetadataById(id, userId);
   if (!meta) throw new ConnectorNotFoundError();
@@ -41,4 +43,5 @@ export async function updateConnectorModels(
   const affectedUserId = meta.userId ?? undefined;
   recalculateUnifiedCatalog(affectedUserId);
   invalidateProviderRuntimeCache(meta.provider as ProviderType, affectedUserId);
+  publishModelCatalogInvalidation(affectedUserId, writerId);
 }

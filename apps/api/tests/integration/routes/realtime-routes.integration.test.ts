@@ -841,6 +841,7 @@ describe('realtime WebSocket subscriptions', () => {
     let activeListeners = 0;
     const trackingBus: RealtimeBus = {
       publish: underlyingBus.publish,
+      broadcast: underlyingBus.broadcast,
       subscribe(userId, listener) {
         activeListeners += 1;
         const unsubscribe = underlyingBus.subscribe(userId, listener);

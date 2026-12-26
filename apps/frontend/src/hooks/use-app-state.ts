@@ -6,6 +6,7 @@ import { useChats } from '@/features/chat/hooks/use-chats';
 import { useComposerThinking } from '@/features/chat/hooks/use-composer-thinking';
 import { useOptimisticMessages } from '@/features/generation/hooks/use-optimistic-messages';
 import { useTextGeneration } from '@/features/generation/hooks/use-text-generation';
+import { useSettingsRealtimeInvalidation } from '@/features/settings/hooks/use-settings-realtime';
 
 import { useActiveChatModel } from './use-active-chat-model';
 import { useChatContextSync } from './use-chat-context-sync';
@@ -17,6 +18,8 @@ import { useModelCatalog } from './use-model-catalog';
 import { useRunnerSelection } from './use-runner-selection';
 
 export function useAppState() {
+  // What another tab saves in Settings changes what this one offers, on any page.
+  useSettingsRealtimeInvalidation();
   const chats = useChats();
   const catalog = useModelCatalog();
   const settings = useGlobalSettings();

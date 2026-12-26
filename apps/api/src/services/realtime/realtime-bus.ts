@@ -16,6 +16,8 @@ type RealtimeUnsubscribe = () => void;
 
 export interface RealtimeBus {
   publish(userId: string, event: RealtimeInvalidateEvent): void;
+  /** For a change that every account shares, such as a connector with no owner. */
+  broadcast(event: RealtimeInvalidateEvent): void;
   subscribe(userId: string, listener: RealtimeInvalidateListener): RealtimeUnsubscribe;
 }
 
@@ -43,21 +45,27 @@ export function createRealtimeBus(): RealtimeBus {
     });
   }
 
-  return {
-    publish(userId, event) {
-      const listeners = listenersByUser.get(userId);
-      if (!listeners || listeners.size === 0) {
-        return;
-      }
-      for (const listener of listeners) {
-        try {
-          void Promise.resolve(listener(event)).catch((error) => {
-            logListenerFailure(userId, event, error);
-          });
-        } catch (error) {
+  function publish(userId: string, event: RealtimeInvalidateEvent): void {
+    const listeners = listenersByUser.get(userId);
+    if (!listeners || listeners.size === 0) {
+      return;
+    }
+    for (const listener of listeners) {
+      try {
+        void Promise.resolve(listener(event)).catch((error) => {
           logListenerFailure(userId, event, error);
-        }
+        });
+      } catch (error) {
+        logListenerFailure(userId, event, error);
       }
+    }
+  }
+
+  return {
+    publish,
+
+    broadcast(event) {
+      for (const userId of listenersByUser.keys()) publish(userId, event);
     },
 
     subscribe(userId, listener) {

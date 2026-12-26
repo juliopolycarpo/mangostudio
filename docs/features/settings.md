@@ -275,7 +275,8 @@ All settings queries use 30-second `staleTime` in TanStack Query. Mutations auto
 
 ## The same form in two tabs
 
-A saved change is announced to the user's other tabs, which refetch that section.
+A saved change is announced to the user's other tabs, which refetch that section whichever page they
+are on. An open chat offers a new agent, and drops a model that was switched off, without a reload.
 
 - **Agents and MCP servers** save the whole form, so a save names the `revision` it was made on and
   the hub refuses an old one with 409 `CONFLICT`. A form with nothing unsaved shows the newer version.
@@ -284,6 +285,7 @@ A saved change is announced to the user's other tabs, which refetch that section
 - **Provider and tool settings** save by themselves and have no save button to refuse. They send only
   the fields the user edited, and the hub merges them, so tabs that edit different fields both keep
   their change. When both edit the same field, the last save wins.
+- **Connectors** and their enabled models are announced too, and other tabs read the model list again.
 - **Skills** have one switch per skill. A skill switch is not announced to other tabs.
 
 ## Migration: localStorage → Database
