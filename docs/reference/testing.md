@@ -2624,25 +2624,16 @@ are unchanged. The composite keeps both stable:
 - The prefix is `v0-rust-profile-<sha256>` over the root `[profile.*]` tables and
   `[workspace.package].rust-version`, comments and blank lines dropped. A profile edit starts a new
   generation, because rust-cache's own key ignores `[profile.*]` and would restore artifacts built
-  under the old profile. A dependency bump, a member edit or a comment does not. The retired prefix
-  was `v0-rust-<sha256 of Cargo.toml>`, which every dependency bump rotated, so a pull request
-  after one found nothing to restore.
+  under the old profile. A dependency bump, a member edit or a comment does not.
 - The environment hash covers `rustc -vV` of every installed toolchain, including the runner
   image's preinstalled `stable`, which moves with image updates. Before the cache step the
   composite installs the toolchain `rust-toolchain.toml` pins, uninstalls every other one and makes
   the pinned one the default. A job that needs another (the fuzz nightly) names it in
   `keep-toolchains`; it must already be installed.
 
-The retired prefixes' entries stay recognizable to the cleanup: `v0-rust-<sha256 of Cargo.toml>` and
-the bare `v0-rust-fuzz-` keys rust-cache wrote under its default prefix before the fuzz job moved
-to the composite. The first main run that saves a profile-generation entry for a family, runner
-and archive version lets the cleanup delete that family's remaining entries of either retired
-prefix, whatever their environment hash:
-pruning the image's toolchain moved every environment hash at once, so the ordinary rule, which
-keeps one entry per environment, would never pair them. Before each deletion the
-script audits active main writers and fetches the complete listing again; a
-detected writer, changed generation or lost replacement defers cleanup until a
-later writer's completion. So does a trigger that is running again, or a writer
+Before each deletion the script audits active main writers and fetches the
+complete listing again; a detected writer, changed generation or lost
+replacement defers cleanup until a later writer's completion. So does a trigger that is running again, or a writer
 listing whose entries still disagree with GitHub's count after three reads. The audit checks pre-start statuses before running
 and rejects duplicate run IDs within each paginated status listing. Separate
 status queries and cache deletion are not atomic: a newly starting or moving

@@ -327,9 +327,6 @@ use. `scripts/ci/rust-cache-cleanup.ts` owns the `fuzz` family like every other 
 `Protocol Fuzz` is a registered cache writer, so a lockfile change that keeps the compiler hash
 lets it delete the superseded entry. Its identity includes the compiler hash, so it does not pair
 the old generation with the new one after a nightly bump; that entry ages out as described above.
-The cleanup also retires the three `v0-rust-fuzz-<os>-<arch>-<env>-<lock>` entries rust-cache
-wrote under its default prefix, before the fuzz job moved to `.github/actions/rust-cache`, once the
-first profile-prefix fuzz entry exists.
 
 A bug either layer finds becomes an `n_` or `i_` case under `spec/fixtures/1/` (see "The fixture
 corpus" above for the naming convention and which files are generated) plus the fix, with a
