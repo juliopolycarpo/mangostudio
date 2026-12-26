@@ -51,11 +51,15 @@ export function ElicitationCard({ part }: ElicitationCardProps) {
   );
   const [optimisticStatus, setOptimisticStatus] = useState<McpElicitationStatus | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Whether `values` are what was sent from here. They are stored nowhere, so a reload, a
+  // remount or an answer from another page leaves only the server's defaults.
+  const [sentFromHere, setSentFromHere] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The server part is authoritative: any terminal status streamed or
   // refetched into the prop wins over local submission state.
   const status = part.status !== 'pending' ? part.status : (optimisticStatus ?? 'pending');
   const interactive = status === 'pending';
+  const showsValues = interactive || (status === 'accepted' && sentFromHere);
   // Answered, declined or cancelled, here or elsewhere: the typed values are spent.
   useEffect(() => {
     if (!interactive) discardUnsentDraft(draftKey);
@@ -87,12 +91,15 @@ export function ElicitationCard({ part }: ElicitationCardProps) {
     if (!interactive || submitting) return;
     setSubmitting(true);
     setError(null);
+    // Set before the request: the streamed status can arrive ahead of its response.
+    setSentFromHere(body.action === 'accept');
     try {
       const result = await respondMcpElicitation(part.elicitationId, body);
       // Also here: the card may be gone, and its effect with it.
       discardUnsentDraft(draftKey);
       setOptimisticStatus(result.status);
     } catch (respondError) {
+      setSentFromHere(false);
       if (respondError instanceof McpElicitationGoneError) {
         // Stale card: the server already resolved this elicitation. Refetch
         // the owning messages so the persisted terminal state (if any)
@@ -136,19 +143,37 @@ export function ElicitationCard({ part }: ElicitationCardProps) {
           void respond({ action: 'accept', content: buildContent(part.fields, values) });
         }}
       >
-        {part.fields.map((field) => (
-          <FieldEditor
-            key={field.name}
-            field={field}
-            value={values[field.name]}
-            interactive={interactive}
-            multiSelectHint={multiSelectHint(field, labels)}
-            requiredHint={labels.requiredHint}
-            booleanTrue={labels.booleanTrue}
-            booleanFalse={labels.booleanFalse}
-            onChange={(value) => setField(field.name, value)}
-          />
-        ))}
+        {!showsValues && (
+          <>
+            {part.fields.length > 0 && (
+              <ul className="space-y-1">
+                {part.fields.map((field) => (
+                  <li key={field.name} className="font-medium text-fg">
+                    {field.title ?? field.name}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {status === 'accepted' && (
+              <p className="text-xs text-fg-muted">{labels.answersNotKept}</p>
+            )}
+          </>
+        )}
+
+        {showsValues &&
+          part.fields.map((field) => (
+            <FieldEditor
+              key={field.name}
+              field={field}
+              value={values[field.name]}
+              interactive={interactive}
+              multiSelectHint={multiSelectHint(field, labels)}
+              requiredHint={labels.requiredHint}
+              booleanTrue={labels.booleanTrue}
+              booleanFalse={labels.booleanFalse}
+              onChange={(value) => setField(field.name, value)}
+            />
+          ))}
 
         {interactive && error && <Callout tone="danger" title={error} />}
 

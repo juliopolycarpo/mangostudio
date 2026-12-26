@@ -263,6 +263,7 @@ export const messages: CoreMessages = {
       booleanTrue: 'Yes',
       booleanFalse: 'No',
       submitError: 'Could not send your response. Try again.',
+      answersNotKept: 'Answers are not kept after they are sent.',
     },
     todo: {
       title: 'Task list',

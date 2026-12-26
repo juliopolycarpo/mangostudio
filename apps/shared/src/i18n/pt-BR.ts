@@ -253,6 +253,7 @@ export const messages = {
       booleanTrue: 'Sim',
       booleanFalse: 'Não',
       submitError: 'Não foi possível enviar sua resposta. Tente de novo.',
+      answersNotKept: 'As respostas não são guardadas depois do envio.',
     },
     todo: {
       title: 'Lista de tarefas',

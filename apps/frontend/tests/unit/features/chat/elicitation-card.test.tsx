@@ -110,6 +110,56 @@ describe('ElicitationCard', () => {
     expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull();
   });
 
+  const withDefaults: ElicitationPart['fields'] = [
+    {
+      name: 'region',
+      title: 'Region',
+      required: true,
+      kind: 'enum',
+      default: 'us',
+      options: [
+        { value: 'us', label: 'US' },
+        { value: 'eu', label: 'EU' },
+      ],
+    },
+    { name: 'production', title: 'Production', required: true, kind: 'boolean' },
+  ];
+
+  /** The labels of every option and toggle the card draws: none, once it holds no answers. */
+  const drawnChoices = () =>
+    screen.queryAllByRole('button').map((button) => button.textContent ?? '');
+
+  it('shows no values for a form it did not send, only the field names', () => {
+    render(<ElicitationCard part={makePart({ status: 'accepted', fields: withDefaults })} />);
+
+    expect(screen.getByText('Region')).toBeInTheDocument();
+    expect(screen.getByText('Production')).toBeInTheDocument();
+    expect(drawnChoices(), 'expected no default shown as an answer').toEqual([]);
+    expect(screen.getByText('Answers are not kept after they are sent.')).toBeInTheDocument();
+  });
+
+  it('keeps what it sent on screen until it is remounted', async () => {
+    respondMock.mockResolvedValueOnce({ ok: true, status: 'accepted' });
+    const part = makePart({ elicitationId: 'elicit-sent', fields: withDefaults });
+    const first = render(<ElicitationCard part={part} />);
+    fireEvent.click(screen.getByRole('button', { name: 'EU' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+
+    await waitFor(() => expect(screen.getByText('Responded')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'EU' })).toHaveAttribute('aria-pressed', 'true');
+
+    first.unmount();
+    render(<ElicitationCard part={{ ...part, status: 'accepted' }} />);
+    expect(drawnChoices()).toEqual([]);
+  });
+
+  it('claims no lost answers for a form nobody answered', () => {
+    render(<ElicitationCard part={makePart({ status: 'declined', fields: withDefaults })} />);
+
+    expect(drawnChoices()).toEqual([]);
+    expect(screen.queryByText('Answers are not kept after they are sent.')).toBeNull();
+  });
+
   it('reconciles a stale 404 without showing the generic submit error', async () => {
     respondMock.mockRejectedValueOnce(new McpElicitationGoneError('gone'));
     render(<ElicitationCard part={makePart()} />);
