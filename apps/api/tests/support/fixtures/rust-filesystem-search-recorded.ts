@@ -120,9 +120,21 @@ const RECORDED_GLOB_PATTERNS: readonly RecordedGlobPattern[] = [
   { pattern: 'nested', visible: ['nested'], withDotfiles: ['nested'] },
   { pattern: 'nested/', visible: ['nested'], withDotfiles: ['nested'] },
   {
+    // Not as recorded: Bun matched this against the first component only. A leading `!` now
+    // excludes what the rest matches against the whole path, so nested entries stay.
     pattern: '!*.ts',
-    visible: ['a*b.txt', 'binary.txt', 'a.txt', 'nested'],
-    withDotfiles: ['a*b.txt', 'binary.txt', '.dot.txt', 'a.txt', '.hidden', 'nested'],
+    visible: ['a*b.txt', 'binary.txt', 'a.txt', 'nested', 'nested/c.txt'],
+    withDotfiles: [
+      'a*b.txt',
+      'binary.txt',
+      '.dot.txt',
+      'a.txt',
+      '.hidden',
+      'nested',
+      'nested/c.txt',
+      '.hidden/.secret.txt',
+      '.hidden/secret.txt',
+    ],
   },
   {
     pattern: '../outside/*.txt',

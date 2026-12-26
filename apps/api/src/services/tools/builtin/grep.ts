@@ -86,7 +86,7 @@ const definition = {
       glob: {
         type: 'string',
         description:
-          'Glob filter applied to directory searches. Without a slash it matches file names at any depth ("*.ts"); with one it matches paths relative to the searched folder ("src/**/*.tsx", "./*.ts" for that folder only). Ignored when path is a single file. Omit or pass null for no filter.',
+          'Glob filter applied to directory searches. Without a slash it matches file names at any depth ("*.ts"); with one it matches paths relative to the searched folder ("src/**/*.tsx", "./*.ts" for that folder only). A leading ! excludes what the rest matches ("!**/*.test.ts", "!dist/**"). Ignored when path is a single file. Omit or pass null for no filter.',
       },
       caseInsensitive: {
         type: 'boolean',
