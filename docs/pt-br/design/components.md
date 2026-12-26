@@ -754,6 +754,9 @@ Send não, para o teclado virtual continuar fechado): a próxima mensagem é dig
 a segura até a resposta terminar. Ela fica `disabled` só para
 um runner que não pode iniciar um turno, e `readOnly` enquanto um steer está a caminho.
 
+Um chat escolhido por teclado ou leitor de tela, na barra lateral ou na paleta de comandos, põe o
+foco na caixa. Um ponteiro mantém o lugar onde estava, e uma tela de toque não abre o teclado.
+
 ### `ComposerPopover`
 
 A superfície que todo menu sobre o composer usa (os menus de modelo, de permissão, de MCP e de

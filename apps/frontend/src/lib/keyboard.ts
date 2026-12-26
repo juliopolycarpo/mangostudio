@@ -19,6 +19,22 @@ export function commandPaletteShortcutHint(): string {
   return modChordHint('K');
 }
 
+/** How a control was activated. */
+export interface Activation {
+  /** By Enter or Space, or by a screen reader, rather than by a pointer. */
+  readonly byKeyboard: boolean;
+}
+
+/** A click no pointer made: a browser counts no presses for it. */
+export function activationOf(click: { readonly detail: number }): Activation {
+  return { byKeyboard: click.detail === 0 };
+}
+
+/** True on a touch screen, where focusing a text field brings up the on-screen keyboard. */
+export function hasTouchPointer(): boolean {
+  return window.matchMedia('(pointer: coarse)').matches;
+}
+
 /**
  * True when a keydown belongs to an IME that is composing text, such as the
  * Enter that accepts a suggestion. A field that acts on Enter or Escape has to

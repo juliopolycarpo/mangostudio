@@ -365,7 +365,7 @@ describe('sidebar behaviors that must survive the overhaul', () => {
   it('selects a chat on row click', () => {
     const { props } = renderSidebar();
     fireEvent.click(screen.getByRole('button', { name: 'sse-soak load test' }));
-    expect(props.onSelectChat).toHaveBeenCalledWith('c2');
+    expect(props.onSelectChat).toHaveBeenCalledWith('c2', { byKeyboard: true });
   });
 
   /**

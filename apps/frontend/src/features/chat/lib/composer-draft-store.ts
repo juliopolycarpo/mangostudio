@@ -126,14 +126,31 @@ export function subscribeComposerDrafts(listener: () => void): () => void {
  * only the first — stealing focus every time the user changes conversation
  * would fight anyone navigating with the keyboard.
  */
-const focusListeners = new Set<() => void>();
+/** Answers whether it took the focus: a disabled box cannot. */
+type ComposerFocusListener = () => boolean;
+
+const focusListeners = new Set<ComposerFocusListener>();
+/** A request no composer could take yet, and what had focus then. */
+let unansweredFocusRequest: { readonly from: Element | null } | null = null;
 
 export function requestComposerFocus(): void {
-  for (const listener of focusListeners) listener();
+  const from = document.activeElement;
+  let answered = false;
+  for (const listener of focusListeners) answered = listener() || answered;
+  unansweredFocusRequest = answered ? null : { from };
 }
 
-export function onComposerFocusRequest(listener: () => void): () => void {
+/** Subscribe again whenever the composer becomes able to take focus. */
+export function onComposerFocusRequest(listener: ComposerFocusListener): () => void {
   focusListeners.add(listener);
+  // A composer that is ready late takes the focus only from where it was left: somebody who
+  // has moved on to another control keeps their place.
+  const waiting = unansweredFocusRequest;
+  if (waiting) {
+    const active = document.activeElement;
+    const movedOn = active && active !== document.body && active !== waiting.from;
+    if (movedOn || listener()) unansweredFocusRequest = null;
+  }
   return () => {
     focusListeners.delete(listener);
   };
@@ -144,5 +161,6 @@ export function resetComposerDraftsForTest(): void {
   drafts.clear();
   listeners.clear();
   focusListeners.clear();
+  unansweredFocusRequest = null;
   sentAttachmentListeners.clear();
 }

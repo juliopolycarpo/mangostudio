@@ -3,10 +3,11 @@ import { describe, expect, it, jest } from 'bun:test';
 import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
 import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 import { en } from '@mangostudio/shared/i18n';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { InputBar } from '../../../src/features/chat/components/InputBar';
+import { requestComposerFocus } from '../../../src/features/chat/lib/composer-draft-store';
 import { externalAgentDescriptor } from '../../support/fixtures/external-agent-descriptor';
 import { render } from '../../support/harness/render';
 import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
@@ -287,6 +288,23 @@ describe('InputBar — an external runner that cannot host a turn', () => {
     });
 
     expect(screen.getByRole('textbox')).toBeDisabled();
+  });
+
+  // A cold page asks for focus before discovery has answered, when a disabled box cannot take it.
+  it('takes the focus it was asked for once it can, from where it was asked', () => {
+    const row = document.body.appendChild(document.createElement('button'));
+    row.focus();
+    const { rerender, props } = renderInputBar({
+      runner: EXTERNAL_RUNNER,
+      externalDescriptor: undefined,
+    });
+    act(() => requestComposerFocus());
+
+    rerender(<InputBar {...props} externalDescriptor={externalAgentDescriptor()} />);
+
+    const focused = document.activeElement?.tagName;
+    expect(focused, `expected focus: TEXTAREA | received: ${focused}`).toBe('TEXTAREA');
+    row.remove();
   });
 
   it('leaves the composer alone when the agent can host a turn', async () => {

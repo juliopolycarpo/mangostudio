@@ -14,6 +14,7 @@ import type { CommandItem } from '@/features/command-palette/lib/command-item';
 import { chatSearchText } from '@/features/sidebar/lib/filter-chats';
 import { runnerBadge, type RunnerBadgeLabels } from '@/features/sidebar/lib/runner-badge';
 import { formatRelativeTime } from '@/lib/i18n-format';
+import type { Activation } from '@/lib/keyboard';
 import { workdirBasename } from '@/lib/paths';
 
 export interface SessionCommandParams {
@@ -24,7 +25,7 @@ export interface SessionCommandParams {
   readonly locale: string;
   /** Passed in rather than read, so the relative times a test asserts are fixed. */
   readonly nowMs: number;
-  readonly onSelect: (chatId: string) => void;
+  readonly onSelect: (chatId: string, activation?: Activation) => void;
 }
 
 export function sessionCommands({
@@ -49,7 +50,7 @@ export function sessionCommands({
         keywords: chatSearchText(chat, () => badge.label),
         icon: MessageSquare,
         badge,
-        run: () => onSelect(chat.id),
+        run: (activation) => onSelect(chat.id, activation),
       };
     });
 }

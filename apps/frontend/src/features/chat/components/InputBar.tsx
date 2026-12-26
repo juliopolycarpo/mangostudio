@@ -26,7 +26,7 @@ import { externalAgentSelectable } from '@/features/external-agents/useExternalA
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
-import { isComposingKey } from '@/lib/keyboard';
+import { hasTouchPointer, isComposingKey } from '@/lib/keyboard';
 import { resolveApiErrorMessage } from '@/lib/utils';
 import { steerExternalTurn } from '@/services/external-agent-service';
 
@@ -207,10 +207,6 @@ export function InputBar({
 
   useAutoGrow(textareaRef, prompt);
 
-  // The hub's prompt starters fill the composer from outside it; this is the
-  // second half of that gesture.
-  useEffect(() => onComposerFocusRequest(() => textareaRef.current?.focus()), []);
-
   /**
    * A persisted external runner that cannot start a turn right now.
    *
@@ -237,6 +233,18 @@ export function InputBar({
     (!externalDescriptor ||
       !externalAgentSelectable(externalDescriptor) ||
       externalUnavailableReason === 'disclosure-required');
+  // The hub's prompt starters and a chat chosen by keyboard ask for the cursor from outside.
+  // Subscribing again once the box unblocks answers a request made while it could not.
+  useEffect(
+    () =>
+      onComposerFocusRequest(() => {
+        if (externalRunnerBlocked) return false;
+        textareaRef.current?.focus();
+        return true;
+      }),
+    [externalRunnerBlocked]
+  );
+
   // A file still on its way would miss this message and go out with the next one.
   // Steering is unaffected: it sends text only and leaves the files for later.
   const uploadHoldsSend = uploads.uploading.length > 0;
@@ -472,7 +480,7 @@ export function InputBar({
    * Enter needs none of this, because the focus is already in the box.
    */
   const focusBoxAfterClick = () => {
-    if (!window.matchMedia('(pointer: coarse)').matches) textareaRef.current?.focus();
+    if (!hasTouchPointer()) textareaRef.current?.focus();
   };
 
   const handleSubmit = (e: { preventDefault: () => void }) => {
@@ -873,6 +881,8 @@ export function InputBar({
                   size="sm"
                   disabled={disabled || cannotSubmit || !prompt.trim()}
                   aria-describedby={uploadHoldsSend ? uploadHoldId : undefined}
+                  // The words are not drawn below `sm`, and an icon names nothing.
+                  aria-label={t.chat.input.send}
                   className="shrink-0"
                 >
                   <span className="hidden sm:inline">{t.chat.input.send}</span>

@@ -134,9 +134,9 @@ export function useCommandRegistry(onRun: () => void, query = ''): CommandRegist
       untitledLabel: t.chat.untitled,
       locale,
       nowMs,
-      onSelect: (chatId) => {
+      onSelect: (chatId, activation) => {
         onRun();
-        appRef.current.handleSelectChat(chatId);
+        appRef.current.handleSelectChat(chatId, activation);
       },
     });
 

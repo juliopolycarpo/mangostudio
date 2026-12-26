@@ -309,9 +309,9 @@ describe('useCommandRegistry', () => {
       rerender(<Probe app={replacement} onRun={onRun} seen={seen} />);
     });
 
-    await seen.items.find((item) => item.id === 'session:c1')?.run();
+    await seen.items.find((item) => item.id === 'session:c1')?.run({ byKeyboard: true });
 
-    expect(replacement.handleSelectChat).toHaveBeenCalledWith('c1');
+    expect(replacement.handleSelectChat).toHaveBeenCalledWith('c1', { byKeyboard: true });
     expect(onRun).toHaveBeenCalledTimes(1);
     scenario.restore();
   });
