@@ -21,6 +21,11 @@ interface EnvironmentSelectorProps {
   locked?: boolean;
   /** The control is merely off. It fades, as any disabled control does. */
   disabled?: boolean;
+  /**
+   * The host gives the chip a line of its own on a phone. It takes that line only
+   * once the listing offers a choice, so the page below does not move for nothing.
+   */
+  ownPhoneRow?: boolean;
   onEnvironmentChange: (environmentId: string) => void | Promise<void>;
 }
 
@@ -40,6 +45,7 @@ export function EnvironmentSelector({
   environmentId,
   locked = false,
   disabled = false,
+  ownPhoneRow = false,
   onEnvironmentChange,
 }: EnvironmentSelectorProps) {
   const { t } = useI18n();
@@ -73,8 +79,12 @@ export function EnvironmentSelector({
   );
 
   return (
-    // On a phone the header gives it a line of its own, which one machine does not earn.
-    <div className={cn('flex min-w-0 items-center max-sm:pb-2', onlyChoice && 'max-sm:hidden')}>
+    <div
+      className={cn(
+        'flex min-w-0 items-center',
+        ownPhoneRow && (unavailable || onlyChoice ? 'max-sm:hidden' : 'max-sm:pb-2')
+      )}
+    >
       <span id={statusId} className="sr-only">
         {statusLabel}
       </span>
