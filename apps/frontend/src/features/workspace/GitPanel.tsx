@@ -7,6 +7,7 @@ import type {
 } from '@mangostudio/shared/git';
 import type { GithubContext } from '@mangostudio/shared/github';
 import type { Messages } from '@mangostudio/shared/i18n';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Archive,
@@ -53,11 +54,12 @@ import type { DiffSelection } from './DiffViewer';
 import { readGitPanelPrefs, writeGitPanelPrefs } from './git-panel-prefs';
 import {
   type GitDiscardSelection,
+  invalidateAllGitScopes,
   useDiscardPaths,
   useGitRealtimeInvalidation,
   useGitState,
-  useGitWorktrees,
   useInitRepo,
+  useReadGitAgainOnOpen,
   useStagePaths,
   useUnstagePaths,
 } from './hooks/use-git-state';
@@ -104,15 +106,20 @@ export function GitPanel({ chatId }: GitPanelProps) {
   const [prefs, setPrefs] = useState(readGitPanelPrefs);
   const amend = useAmendMode(chatId);
   const isRepo = stateQuery.data?.state === 'repo';
-  // Read here as well as by the worktree section below: both observe one cache
-  // entry, and the header's refresh is the only refresh the panel has.
-  const worktreesQuery = useGitWorktrees(chatId, isRepo);
-  const isFetching = stateQuery.isFetching || githubQuery.isFetching || worktreesQuery.isFetching;
+  // After the queries above, so their first read is under way and is joined.
+  useReadGitAgainOnOpen(chatId);
+  const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
+  const isFetching = refreshing || stateQuery.isFetching || githubQuery.isFetching;
 
+  // Everything the panel shows: an open history or diff and the branch list too.
   const refresh = async () => {
-    const requests: Array<Promise<unknown>> = [stateQuery.refetch()];
-    if (isRepo) requests.push(githubQuery.refetch(), worktreesQuery.refetch());
-    await Promise.all(requests);
+    setRefreshing(true);
+    try {
+      await invalidateAllGitScopes(queryClient, chatId);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const togglePrune = () => {

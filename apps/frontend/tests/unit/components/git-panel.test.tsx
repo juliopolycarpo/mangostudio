@@ -678,14 +678,11 @@ describe('GitPanel', () => {
     });
   });
 
-  // One refresh, in the rail header beside the collapse chevron, and it reads
-  // everything the panel shows: the repository, GitHub and the worktrees.
-  it('refreshes the repository, GitHub and the worktrees from the one header button', async () => {
+  // One refresh, in the rail header beside the collapse chevron. What it reads
+  // again is covered with the real hooks in git-panel-reads-again.test.tsx.
+  it('refreshes the chat’s Git reads from the one header button', async () => {
     const user = userEvent.setup();
     hooks.data = repoState();
-    hooks.refetch.mockResolvedValue(undefined);
-    hooks.githubRefetch.mockResolvedValue(undefined);
-    hooks.worktreesRefetch.mockResolvedValue(undefined);
 
     render(<Panel />);
 
@@ -693,9 +690,7 @@ describe('GitPanel', () => {
     const header = screen.getByRole('banner');
     await user.click(within(header).getByRole('button', { name: 'Refresh repository state' }));
 
-    expect(hooks.refetch).toHaveBeenCalledTimes(1);
-    expect(hooks.githubRefetch).toHaveBeenCalledTimes(1);
-    expect(hooks.worktreesRefetch).toHaveBeenCalledTimes(1);
+    expect(hooks.refreshAll).toHaveBeenCalledWith('chat-1');
     // The overflow menu holds the panel's settings, not a second Refresh.
     await user.click(within(header).getByRole('button', { name: 'More repository actions' }));
     expect(screen.queryByRole('menuitem', { name: 'Refresh' })).toBeNull();

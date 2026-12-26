@@ -29,6 +29,7 @@ import {
   repoTopic,
 } from '@mangostudio/shared/realtime';
 import {
+  type InvalidateOptions,
   type QueryClient,
   queryOptions,
   useInfiniteQuery,
@@ -177,6 +178,28 @@ export function invalidateAllGitScopes(queryClient: QueryClient, chatId: string)
 }
 
 /**
+ * Reads the repository again every time the Repository panel opens. Git work in
+ * the app's terminal or an editor announces nothing, so what is cached may
+ * describe the repository as it was before. Slices with no reader yet (history,
+ * a diff, stashes) are only marked, and read when they are next shown.
+ *
+ * GitHub is left out: a terminal does not move it often enough to ask it on
+ * every open. A read already under way is joined, not restarted, since each
+ * request counts against the hub's limit.
+ */
+export function useReadGitAgainOnOpen(chatId: string): void {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    void invalidateChatGitScopes(
+      queryClient,
+      chatId,
+      GIT_SCOPES.filter((scope) => scope !== 'github'),
+      { cancelRefetch: false }
+    );
+  }, [queryClient, chatId]);
+}
+
+/**
  * Refetches exactly the Git slices a write can have changed.
  *
  * Exported for writes that live outside this module but move the same refs —
@@ -227,13 +250,14 @@ function invalidateGithubPanelForScopes(
 async function invalidateChatGitScopes(
   queryClient: QueryClient,
   chatId: string,
-  scopes: readonly GitScope[]
+  scopes: readonly GitScope[],
+  options?: InvalidateOptions
 ): Promise<void> {
   const keys = chatGitScopeKeys(chatId);
   await Promise.all(
     scopes
       .flatMap((scope) => keys[scope])
-      .map((queryKey) => queryClient.invalidateQueries({ queryKey }))
+      .map((queryKey) => queryClient.invalidateQueries({ queryKey }, options))
   );
 }
 
@@ -784,19 +808,15 @@ export function useGitHeadMessage(chatId: string, enabled: boolean) {
  * Every worktree of the chat's repository.
  *
  * No polling: worktrees change through this panel or through a terminal, and
- * the panel's manual refresh plus the `branches` invalidation cover both. The
- * stale window matches the rest of the panel's reads.
- *
- * `enabled` is for a caller that holds the query before it knows there is a
- * repository to ask about (the panel header, which refreshes it).
+ * the panel's reread on open, its Refresh and the `branches` invalidation cover
+ * both. The stale window matches the rest of the panel's reads.
  *
  * @example
  * const { data } = useGitWorktrees(chatId); // data?.worktrees
  */
-export function useGitWorktrees(chatId: string, enabled = true) {
+export function useGitWorktrees(chatId: string) {
   return useQuery({
     queryKey: gitWorktreeKeys.detail(chatId),
-    enabled,
     queryFn: (): Promise<GitWorktreeListResponse> =>
       unwrapApi(client.api.git.worktrees.get({ query: { chatId } })),
     staleTime: 30_000,
