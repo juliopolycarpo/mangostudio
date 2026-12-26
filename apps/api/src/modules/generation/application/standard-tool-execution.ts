@@ -498,12 +498,14 @@ async function executeMcpToolCall(
   elicitationParts?: McpElicitationPart[];
 }> {
   const elicitationParts: McpElicitationPart[] = [];
+  let openForms = 0;
   bindElicitationSink(
     context.userId,
     prepared.target.server.id,
     callId,
     (part) => {
       elicitationParts.push(part);
+      openForms += 1;
       setTurnWait(context.chatId, part.elicitationId, true);
       // The call is now blocked on user input; it resumes when the
       // elicitation reaches a terminal status.
@@ -511,7 +513,9 @@ async function executeMcpToolCall(
       context.onEvent?.({ type: 'mcp_elicitation', part });
     },
     (statusEvent) => {
-      lifecycle.transition('running');
+      openForms -= 1;
+      // Another of the call's forms may still be waiting.
+      if (openForms === 0) lifecycle.transition('running');
       setTurnWait(context.chatId, statusEvent.elicitationId, false);
       context.onEvent?.({ type: 'mcp_elicitation_status', ...statusEvent });
     }

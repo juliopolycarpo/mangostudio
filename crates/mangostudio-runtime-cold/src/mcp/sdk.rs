@@ -35,6 +35,7 @@ use super::client::{
 use super::content;
 use super::elicitation_order::{ObservedLines, SchemaOrder};
 use super::elicitation_schema::flatten_elicitation_schema;
+use super::form_clock::{self, Expired, FORM_WAIT_LIMIT, FormGate};
 use super::http::{
     HttpError, McpHttp, endpoint_url, header_map, http_client, session_survives,
     should_fall_back_to_sse, shown_address,
@@ -70,6 +71,7 @@ type SdkService = RunningService<RoleClient, Handler>;
 struct ActiveCall {
     id: String,
     cancel: CancellationToken,
+    forms: FormGate,
 }
 
 type Active = Arc<std::sync::Mutex<Option<ActiveCall>>>;
@@ -121,6 +123,8 @@ impl ClientHandler for Handler {
         };
         let schema = serde_json::to_value(&requested_schema).unwrap_or(Value::Null);
         let cancel = active.cancel.child_token();
+        // Stops the call's time limit for as long as the question is out.
+        let mut form = active.forms.open();
         let mut answer = (self.hooks.elicit)(ElicitationRequest {
             tool_call_id: active.id,
             message,
@@ -136,6 +140,9 @@ impl ClientHandler for Handler {
                 answer.await
             }
         };
+        if !matches!(answer.action, ElicitationAction::Cancel) {
+            form.answered();
+        }
         Ok(elicit_result(answer))
     }
 
@@ -571,11 +578,12 @@ impl McpClient for SdkClient {
             let request = ClientRequest::CallToolRequest(CallToolRequest::new(params));
             // The service's FIFO gate runs one call per session at a time, so the active call is
             // unambiguous; it is cleared on every exit path by the guard below.
-            let _active = ActiveGuard::set(&self.active, tool_call_id, &options.cancel);
+            let forms = FormGate::default();
+            let _active = ActiveGuard::set(&self.active, tool_call_id, &options.cancel, &forms);
             // Anything but a well-formed tool result is a failed call, as the TypeScript SDK's
             // result validation makes it; the result's content is then normalized, not trusted.
             let ServerResult::CallToolResult(result) =
-                request_once(&self.peer, request, &options).await?
+                request_with_forms(&self.peer, request, &options, &forms).await?
             else {
                 return Err(unexpected("tools/call"));
             };
@@ -698,13 +706,19 @@ impl McpClient for SdkClient {
 struct ActiveGuard<'a>(&'a Active);
 
 impl<'a> ActiveGuard<'a> {
-    fn set(active: &'a Active, id: Option<String>, cancel: &CancellationToken) -> Self {
+    fn set(
+        active: &'a Active,
+        id: Option<String>,
+        cancel: &CancellationToken,
+        forms: &FormGate,
+    ) -> Self {
         let id = id
             .map(|id| id.trim().to_owned())
             .filter(|id| !id.is_empty());
         *lock(active) = id.map(|id| ActiveCall {
             id,
             cancel: cancel.clone(),
+            forms: forms.clone(),
         });
         Self(active)
     }
@@ -799,6 +813,17 @@ async fn request_once(
     request: ClientRequest,
     options: &RequestOptions,
 ) -> Result<ServerResult, McpFailure> {
+    // Only a tool call can raise a form, so this gate never opens.
+    request_with_forms(peer, request, options, &FormGate::default()).await
+}
+
+/// [`request_once`] for a request whose time limit stops while `forms` has a form open.
+async fn request_with_forms(
+    peer: &Peer<RoleClient>,
+    request: ClientRequest,
+    options: &RequestOptions,
+    forms: &FormGate,
+) -> Result<ServerResult, McpFailure> {
     if options.cancel.is_cancelled() {
         return Err(McpFailure::cancelled("the MCP request was cancelled"));
     }
@@ -814,17 +839,32 @@ async fn request_once(
             "cancelled",
             McpFailure::cancelled("the MCP request was cancelled"),
         ),
-        reply = tokio::time::timeout(options.timeout, handle.await_response()) => match reply {
+        reply = form_clock::within(
+            handle.await_response(),
+            options.timeout,
+            FORM_WAIT_LIMIT,
+            forms,
+        ) => match reply {
             Ok(reply) => return reply.map_err(service_failure),
-            Err(_) => (
-                "request timeout",
-                McpFailure::call(CallFailure::Timeout, "MCP error -32001: Request timed out"),
-            ),
+            Err(expired) => ("request timeout", timed_out(&expired)),
         },
     };
     let notice = CancelledNotificationParam::new(Some(id), Some(reason.to_owned()));
     let _ = tokio::time::timeout(CANCEL_NOTICE_TIMEOUT, notifier.notify_cancelled(notice)).await;
     Err(failure)
+}
+
+/// The failure of a request that ran out of the limit `expired` names.
+fn timed_out(expired: &Expired) -> McpFailure {
+    let message = match expired {
+        Expired::Call => "MCP error -32001: Request timed out".to_owned(),
+        Expired::Form => format!(
+            "MCP error -32001: Request timed out: the server's form had no answer within {} \
+             minutes",
+            FORM_WAIT_LIMIT.as_secs() / 60
+        ),
+    };
+    McpFailure::call(CallFailure::Timeout, message)
 }
 
 /// Maps an SDK failure onto the hub's classification, with the TypeScript SDK's message text.
@@ -1451,6 +1491,39 @@ mod tests {
                     json!({ "name": "tier", "required": true, "kind": "enum", "options": [{ "value": "free", "label": "Free" }, { "value": "pro", "label": "Pro" }] })
                 ],
             )]
+        );
+        client.close().await.expect("closes");
+    }
+
+    #[tokio::test]
+    async fn a_question_that_waits_past_the_call_limit_still_gets_its_answer_through() {
+        let (config, _log, _dir) = logged_fixture("elicit-slow");
+        let limit = Duration::from_millis(500);
+        let (mut hooks, _log) = recording(accept_pro());
+        hooks.elicit = Arc::new(move |_request: ElicitationRequest| {
+            Box::pin(async move {
+                tokio::time::sleep(limit * 3).await;
+                accept_pro()
+            }) as super::super::client::ElicitFuture
+        });
+        let client = connected_with(&config, hooks).await;
+        let result = client
+            .call_tool(
+                "ask".into(),
+                Map::new(),
+                Some("call-slow".into()),
+                RequestOptions {
+                    timeout: limit,
+                    cancel: CancellationToken::new(),
+                },
+            )
+            .await
+            .unwrap_or_else(|failure| {
+                panic!("expected the answer to reach the server | received {failure:?}")
+            });
+        assert_eq!(
+            result["contentText"],
+            json!(r#"{"action":"accept","content":{"tier":"pro"}}"#)
         );
         client.close().await.expect("closes");
     }

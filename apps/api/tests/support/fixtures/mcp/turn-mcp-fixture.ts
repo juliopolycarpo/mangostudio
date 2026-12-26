@@ -146,6 +146,11 @@ function createTurnMcpServer(
         inputSchema: { type: 'object' as const, properties: {} },
       },
       {
+        name: 'elicit-two',
+        description: 'Requests two forms at once and answers once both are settled.',
+        inputSchema: { type: 'object' as const, properties: {} },
+      },
+      {
         name: 'fail-after-elicit',
         description: 'Fails while a form elicitation remains pending.',
         inputSchema: { type: 'object' as const, properties: {} },
@@ -254,6 +259,18 @@ function createTurnMcpServer(
       const key = request.params.arguments?.key;
       await controls.waitForRelease(typeof key === 'string' ? key : 'default');
       return { content: [{ type: 'text', text: `released:${String(key)}` }] };
+    }
+    if (name === 'elicit-two') {
+      const ask = (message: string) =>
+        server.elicitInput(
+          { mode: 'form', message, requestedSchema: { type: 'object', properties: {} } },
+          // The SDK server's own default would give the person a minute.
+          { timeout: 120_000 }
+        );
+      const answers = await Promise.all([ask('First form'), ask('Second form')]);
+      return {
+        content: [{ type: 'text', text: answers.map((answer) => answer.action).join(',') }],
+      };
     }
     if (name === 'elicit') {
       const response = await server.elicitInput({

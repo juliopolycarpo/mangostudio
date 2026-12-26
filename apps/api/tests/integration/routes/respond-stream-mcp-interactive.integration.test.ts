@@ -269,68 +269,56 @@ describe('POST /respond/stream — interactive MCP end to end', () => {
     }
   );
 
-  it('distinguishes elicitation timeout from an explicit turn abort', async () => {
+  it('does not run the tool limit while forms wait for the person', async () => {
     await getDb()
       .updateTable('mcp_servers')
       // The row timeout also bounds the relay spawn and initialize (the Rust
-      // runtime counts it at connect), so it must outlast a stdio start-up
-      // while still expiring long before anyone answers the elicitation.
+      // runtime counts it at connect), so it must outlast a stdio start-up.
       .set({ timeoutMs: 1_000 })
       .where('id', '=', serverId)
       .execute();
-    installProvider([{ callId: 'timeout-call', name: `mcp__${SERVER_SLUG}__elicit` }]);
+    const provider = installProvider([
+      { callId: 'slow-call', name: `mcp__${SERVER_SLUG}__elicit-two` },
+    ]);
     const { recorder } = await startStream();
-    await recorder.readUntil((event) => event.type === 'mcp_elicitation_request');
-    const events = await recorder.finish();
+    const ids: string[] = [];
+    for (const message of ['First form', 'Second form']) {
+      const event = await recorder.readUntil(
+        (candidate) => candidate.type === 'mcp_elicitation_request' && candidate.message === message
+      );
+      ids.push(String(event.elicitationId));
+    }
 
+    // Past the row limit and past the hub's own deadline for it, which is 5s later.
+    await Bun.sleep(6_500);
+    for (const id of ids) {
+      const response = await respondToElicitation(id, 'accept');
+      expect(response.status, `form ${id}: expected it to still be waiting`).toBe(200);
+      await recorder.readUntil(
+        (candidate) => candidate.type === 'mcp_elicitation_status' && candidate.elicitationId === id
+      );
+      expect(
+        executionStatuses(recorder.events, 'slow-call').at(-1)?.status,
+        `after answering ${ids.indexOf(id) + 1} of 2 forms`
+      ).toBe(id === ids[0] ? 'awaiting_user' : 'running');
+    }
+
+    const events = await recorder.finish();
     assertPublicStreamSchema(events);
-    expect(eventTypes(events)).toEqual([
-      'user_message_id',
-      'assistant_message_id',
-      'tool_call_started',
-      'tool_call_completed',
-      'context_info',
-      'tool_execution',
-      'tool_execution',
-      'tool_execution',
-      'mcp_elicitation_request',
-      'tool_execution',
-      'mcp_elicitation_status',
-      'tool_execution',
-      'tool_result',
-      'text',
-      'context_info',
-      'done',
+    expect(executionStatuses(events, 'slow-call').map(({ status }) => status)).toEqual([
+      'queued',
+      'running',
+      // One wait for both forms: answering the first leaves the second open.
+      'awaiting_user',
+      'running',
+      'succeeded',
     ]);
-    expect(executionStatuses(events, 'timeout-call')).toEqual([
-      { status: 'queued', reasonCode: undefined },
-      { status: 'running', reasonCode: undefined },
-      { status: 'awaiting_user', reasonCode: undefined },
-      { status: 'running', reasonCode: undefined },
-      { status: 'timed_out', reasonCode: 'timeout' },
-    ]);
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        type: 'mcp_elicitation_status',
-        status: 'cancelled',
-        reason: 'tool_timeout',
-      })
-    );
-    expect(events).toContainEqual(
-      expect.objectContaining({ type: 'tool_result', callId: 'timeout-call', isError: true })
-    );
-    const persisted = assistantParts(await reloadMessages());
-    expect(persisted).toContainEqual(
-      expect.objectContaining({
-        type: 'tool_call',
-        toolCallId: 'timeout-call',
-        execution: expect.objectContaining({ status: 'timed_out', reasonCode: 'timeout' }),
-      })
-    );
-    expect(persisted).toContainEqual(
-      expect.objectContaining({ type: 'mcp_elicitation', status: 'cancelled' })
-    );
-  });
+    expect(provider.requests[1]?.toolResults?.[0]).toMatchObject({
+      callId: 'slow-call',
+      isError: false,
+      result: expect.stringContaining('accept,accept'),
+    });
+  }, 30_000);
 
   it('reports a failed tool when cancelling its pending elicitation', async () => {
     const provider = installProvider([
