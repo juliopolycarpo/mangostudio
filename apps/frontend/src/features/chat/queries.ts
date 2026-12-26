@@ -20,7 +20,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { invalidateAllGitScopes } from '@/features/workspace/hooks/use-git-state';
 import { client } from '@/lib/api-client';
@@ -539,4 +539,29 @@ export function useRunningReplyId(chatId: string | null, isStreamedHere: boolean
     refetchOnWindowFocus: (query) => (isFollowing(query) ? 'always' : false),
   });
   return chatId ? (data ?? null) : null;
+}
+
+/**
+ * Reads the open transcript when its turn starts or stops waiting for the
+ * person, so a page that does not stream the reply shows the approval or the
+ * question at once, and takes it away once it is answered elsewhere. A wait
+ * changes no chat, so the `chats` topic says nothing about it.
+ *
+ * @example
+ * useTranscriptFollowsWaits(chatId, activity.get(chatId) === 'waiting', isStreamedHere);
+ */
+export function useTranscriptFollowsWaits(
+  chatId: string | null,
+  isWaiting: boolean,
+  isStreamedHere: boolean
+): void {
+  const queryClient = useQueryClient();
+  const seen = useRef({ chatId, isWaiting: false });
+  useEffect(() => {
+    // A chat just opened counts as not waiting before: its cached rows may predate the wait.
+    const wasWaiting = seen.current.chatId === chatId && seen.current.isWaiting;
+    seen.current = { chatId, isWaiting };
+    if (!chatId || isStreamedHere || wasWaiting === isWaiting) return;
+    void queryClient.invalidateQueries({ queryKey: messageKeys.list(chatId), exact: true });
+  }, [chatId, isWaiting, isStreamedHere, queryClient]);
 }

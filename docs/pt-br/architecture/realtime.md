@@ -133,7 +133,8 @@ cada uma respondida com o que a aba já tinha. A API o publica por
 `persistTextTurnStart` e a retomada de um turno anunciam um início; a criação, a
 edição e a exclusão de chat, que não mexem nessa coluna, publicam por conta própria.
 A reversão dos arquivos de um turno também, porque uma página relê os todos e os
-botões de reverter nos mesmos frames. `chat-list-signal-boundary.test.ts` garante as
+botões de reverter nos mesmos frames, e um direcionamento depois de gravado, porque uma página
+que não transmite o turno não tem outro meio de saber do texto. `chat-list-signal-boundary.test.ts` garante as
 duas regras.
 
 `chat-activity` significa que a resposta de `GET /api/chats/activity` mudou: um turno ativo
@@ -143,7 +144,9 @@ de turnos ativos
 (`apps/api/src/modules/generation/application/active-turn-registry.ts`) publica por
 `publishChatActivityInvalidation`, então um turno que termina de qualquer forma o anuncia e leva
 suas esperas junto. A barra lateral lê a lista de novo a cada quadro e depois de cada `subscribed`,
-o que cobre um reinício do hub.
+o que cobre um reinício do hub. Quando o chat aberto começa ou deixa de esperar ali, uma página
+que não transmite a resposta dele lê essa transcrição de novo, e a aprovação ou a pergunta aparece
+na hora.
 
 `repo:<key>` é o equivalente, no escopo do repositório, de `git:<chatId>`. Uma
 escrita de git ou GitHub publica os mesmos escopos nos dois: o frame por chat

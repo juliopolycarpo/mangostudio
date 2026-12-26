@@ -550,6 +550,31 @@ describe('external turn controller', () => {
     }
   });
 
+  it('tells pages that do not stream the turn about a steered message', async () => {
+    const bus = installRecordingRealtimeBus();
+    try {
+      const { runtime, controller } = harness();
+      const running = startTurn(controller);
+      await waitForTurnStart(runtime);
+      const before = bus.chatListFramesFor(userId).length;
+
+      await controller.steer({
+        userId,
+        chatId,
+        clientMessageId: 'steer-1',
+        text: 'also check the tests',
+      });
+
+      const announced = bus.chatListFramesFor(userId).length - before;
+      expect(announced, `expected chats frames for the steer: 1 | received: ${announced}`).toBe(1);
+
+      runtime.emit({ type: 'completed' });
+      await running;
+    } finally {
+      restoreRealtimeBus();
+    }
+  });
+
   /**
    * The hub-side half of surviving a reload before this chat's own first turn
    * re-announces its catalog: whatever the last turn against this
