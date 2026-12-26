@@ -70,136 +70,9 @@ describe('Rust cache generation selection', () => {
     expect(plan.map(({ entry }) => entry.id)).not.toContain(NEW.id);
   });
 
-  test('retires a dead root-manifest prefix only inside the same explicit family', () => {
+  test('retires another profile digest only inside the same explicit family', () => {
     const deadPrefix = changedEntry(OLD, { key: OLD.key.replace(/[a-f0-9]{64}/, 'f'.repeat(64)) });
     expect(ids([NEW, deadPrefix])).toEqual([OLD.id]);
-  });
-
-  // The profile generation changes the prefix and, by pruning the image's toolchain, every
-  // environment hash with it. Those entries never share an environment with the manifest
-  // generation, so only the platform-level rule below can retire the old ones.
-  describe('retired manifest generation', () => {
-    const PROFILE_DIGEST = 'c'.repeat(64);
-    const MANIFEST_DIGEST = /^v0-rust-[a-f0-9]{64}-/;
-    /** The profile-generation successor of a captured entry, under a new environment hash. */
-    function profileEntry(base: RustCacheEntry, changes: Partial<RustCacheEntry> = {}) {
-      return changedEntry(base, {
-        key: base.key
-          .replace(MANIFEST_DIGEST, `v0-rust-profile-${PROFILE_DIGEST}-`)
-          .replace(/-[a-f0-9]{8}-[a-f0-9]{8}$/, '-0e0e0e0e-d21022ad'),
-        created_at: '2026-11-28T00:00:00Z',
-        ...changes,
-      });
-    }
-
-    test('reads both prefix shapes as the same family and tells them apart', () => {
-      const manifest = parseRustCacheKey(NEW.key);
-      const profile = parseRustCacheKey(profileEntry(NEW, { id: 9 }).key);
-      expect(manifest?.generation, `received: ${JSON.stringify(manifest)}`).toBe('manifest');
-      expect(profile?.generation, `received: ${JSON.stringify(profile)}`).toBe('profile');
-      expect(profile?.family).toBe(manifest?.family);
-      // A profile prefix whose digest is not 64-hex is not a key the cleanup may touch.
-      expect(parseRustCacheKey(profileEntry(NEW).key.replace(PROFILE_DIGEST, 'c'.repeat(63)))).toBe(
-        undefined
-      );
-    });
-
-    test('deletes every manifest-generation entry of a family that has a profile entry', () => {
-      const successor = profileEntry(NEW, { id: 9 });
-      const plan = selectRustCacheDeletions([successor, NEW, OLD]);
-      expect(
-        plan.map(({ entry, replacement }) => [entry.id, replacement.id]),
-        'expected both manifest entries retired once, OLD under its own newer generation'
-      ).toEqual([
-        [OLD.id, NEW.id],
-        [NEW.id, 9],
-      ]);
-      expect(plan.map(({ entry }) => entry.id)).not.toContain(9);
-    });
-
-    test('retires the light and the shipping environments of one family together', () => {
-      const lightOld = changedEntry(OLD, { id: 2, key: OLD.key.replace('b9e20461', '1234abcd') });
-      const successor = profileEntry(NEW, { id: 9 });
-      expect(ids([successor, NEW, lightOld]).sort()).toEqual([2, NEW.id].sort());
-    });
-
-    // Documents the limit of the rule: nothing in a key names the profile, so one new entry
-    // retires the old entries of both.
-    test('the family does not separate light from shipping, so one new entry retires both', () => {
-      const shipping = NEW;
-      const light = changedEntry(OLD, { id: 2, key: OLD.key.replace('b9e20461', '1234abcd') });
-      const parsed = [shipping, light].map((entry) => parseRustCacheKey(entry.key));
-      expect(parsed[0]?.family, 'expected one family for both profiles').toBe(parsed[1]?.family);
-      expect(parsed[0]?.environment, 'expected the environment hash to differ').not.toBe(
-        parsed[1]?.environment
-      );
-      // Only a light entry exists in the new generation; the old shipping entry still goes.
-      const newLight = profileEntry(light, { id: 9 });
-      expect(
-        ids([newLight, shipping, light]).sort(),
-        `expected the old shipping and light entries retired | received: ${ids([newLight, shipping, light])}`
-      ).toEqual([2, NEW.id].sort());
-    });
-
-    test('an un-rebased pull request loses its old entry once the family has a new one', () => {
-      // The old entry is the only one a PR on an older workflow revision can restore.
-      expect(ids([NEW]), 'expected it to stay while the family has no new entry').toEqual([]);
-      expect(
-        ids([NEW, profileEntry(NEW, { id: 9 })]),
-        'expected it retired as soon as the family has a new-generation entry'
-      ).toEqual([NEW.id]);
-    });
-
-    test('keeps a manifest entry until a profile entry exists for its family', () => {
-      const otherFamily = profileEntry(
-        changedEntry(NEW, { key: NEW.key.replace('runtime-build-linux-arm64', 'workspace') }),
-        { id: 9 }
-      );
-      expect(ids([otherFamily, NEW])).toEqual([]);
-    });
-
-    test.each([
-      { label: 'runner OS', from: '-Linux-', to: '-Darwin-' },
-      { label: 'runner architecture', from: '-Linux-x64-', to: '-Linux-arm64-' },
-    ])('keeps a manifest entry when the profile entry has another $label', ({ from, to }) => {
-      const successor = profileEntry(NEW, { id: 9 });
-      const elsewhere = changedEntry(successor, { key: successor.key.replace(from, to) });
-      expect(ids([elsewhere, NEW])).toEqual([]);
-    });
-
-    test.each([
-      { label: 'archive version', change: { version: 'a'.repeat(64) } },
-      { label: 'pull request ref', change: { ref: 'refs/pull/9/merge' } },
-      { label: 'zero size', change: { size_in_bytes: 0 } },
-    ])('ignores a profile entry with another $label as the replacement', ({ change }) => {
-      expect(ids([profileEntry(NEW, { id: 9, ...change }), NEW])).toEqual([]);
-    });
-
-    test('a newer manifest entry never retires the profile entry that has its environment', () => {
-      const profile = profileEntry(NEW, { id: 9 });
-      // An older workflow revision finishing late writes a manifest entry in the same environment.
-      const late = changedEntry(OLD, {
-        id: 10,
-        key: OLD.key.replace('f6a2f3f2', 'd21022ad').replace('b9e20461', '0e0e0e0e'),
-        created_at: '2026-11-29T00:00:00Z',
-      });
-      expect(ids([profile, late])).toEqual([10]);
-    });
-
-    test('chooses the newest profile entry as the replacement', () => {
-      const older = profileEntry(NEW, { id: 9, created_at: '2026-11-27T00:00:00Z' });
-      const newer = profileEntry(NEW, {
-        id: 11,
-        key: profileEntry(NEW).key.replace('d21022ad', '0b0b0b0b'),
-        created_at: '2026-11-29T00:00:00Z',
-      });
-      const plan = selectRustCacheDeletions([older, newer, NEW]);
-      // The older profile entry shares the newer one's environment, so the ordinary rule retires it.
-      expect(plan.map(({ entry, replacement }) => [entry.id, replacement.id])).toEqual([
-        [9, 11],
-        [NEW.id, 11],
-      ]);
-    });
   });
 
   test('requires a positive committed archive size and distinct immutable IDs', () => {
@@ -208,7 +81,7 @@ describe('Rust cache generation selection', () => {
     expect(ids([OLD, changedEntry(NEW, { id: OLD.id })])).toEqual([]);
   });
 
-  test('keeps sole entries, non-Rust families, a lone retired fuzz key and unknown future families', () => {
+  test('keeps sole entries, non-Rust families, keys of no known shape and unknown future families', () => {
     const fuzz = changedEntry(OLD, { id: 2, key: 'v0-rust-fuzz-Linux-x64-12345678-87654321' });
     const future = changedEntry(OLD, {
       id: 3,
@@ -275,57 +148,28 @@ describe('Rust cache generation selection', () => {
   });
 });
 
-describe('retired fuzz keys and the Rust grammar', () => {
-  const profile = `v0-rust-profile-${'1'.repeat(64)}-fuzz-Linux-x64-8272a5e9-aaaa1111`;
-  const bare = (environment: string, lock: string) =>
-    `v0-rust-fuzz-Linux-x64-${environment}-${lock}`;
+describe('the Rust key grammar', () => {
+  const key = `v0-rust-profile-${'1'.repeat(64)}-fuzz-Linux-x64-8272a5e9-aaaa1111`;
 
-  test('reads the bare fuzz key and the profile fuzz key as the fuzz family', () => {
-    expect(parseRustCacheKey(bare('382b4d60', '96e3044c'))).toEqual({
-      generation: 'bare',
+  test('reads the family, runner and environment of a key', () => {
+    expect(parseRustCacheKey(key)).toEqual({
       family: 'fuzz',
       os: 'Linux',
       arch: 'x64',
-      environment: '382b4d60',
+      environment: '8272a5e9',
     });
-    expect(parseRustCacheKey(profile)).toMatchObject({ generation: 'profile', family: 'fuzz' });
   });
 
   test.each([
-    'v0-rust-workspace-Linux-x64-382b4d60-96e3044c',
-    'v0-rust-fuzz-Linux-x64-382b4d60',
-    'v0-rust-fuzz-Linux-x64-382B4D60-96e3044c',
-    'v0-rust-fuzz-extra-Linux-x64-382b4d60-96e3044c',
-  ])('does not read %p as a Rust cache key', (key) => {
-    expect(parseRustCacheKey(key)).toBeUndefined();
-  });
-
-  test('retires every bare fuzz key once a profile fuzz entry exists, whatever its environment', () => {
-    const olds = [
-      changedEntry(OLD, { id: 11, key: bare('31d23444', '072a1532') }),
-      changedEntry(OLD, { id: 12, key: bare('382b4d60', '96e3044c') }),
-      changedEntry(OLD, { id: 13, key: bare('c730b669', '96e3044c') }),
-    ];
-    const successor = changedEntry(NEW, { id: 14, key: profile });
-    expect(
-      selectRustCacheDeletions([...olds, successor])
-        .map((plan) => plan.entry.id)
-        .sort()
-    ).toEqual([11, 12, 13]);
-    // Until the first profile fuzz entry is saved the bare ones are the only fuzz caches.
-    expect(selectRustCacheDeletions(olds)).toEqual([]);
-  });
-
-  test('keeps a bare fuzz key when the profile successor has another archive version', () => {
-    const old = changedEntry(OLD, { id: 11, key: bare('31d23444', '072a1532') });
-    const successor = changedEntry(NEW, { id: 14, key: profile, version: 'e'.repeat(64) });
-    expect(selectRustCacheDeletions([old, successor])).toEqual([]);
-  });
-
-  test('prunes superseded profile fuzz entries of the same compiler hash like any family', () => {
-    const older = changedEntry(OLD, { id: 15, key: profile.replace('aaaa1111', 'bbbb2222') });
-    const newer = changedEntry(NEW, { id: 16, key: profile });
-    expect(selectRustCacheDeletions([older, newer]).map((plan) => plan.entry.id)).toEqual([15]);
+    { label: 'no profile digest', other: key.replace(/profile-1+-/, '') },
+    { label: 'a digest of another length', other: key.replace('11-', '1-') },
+    { label: 'upper-case hashes', other: key.toUpperCase() },
+    { label: 'an unknown family', other: key.replace('fuzz', 'fuzz-extra') },
+    { label: 'no dependency hash', other: key.replace('-aaaa1111', '') },
+  ])('does not read a key with $label', ({ other }) => {
+    expect(parseRustCacheKey(other), `(rust cache key): expected no match for ${other}`).toBe(
+      undefined
+    );
   });
 });
 

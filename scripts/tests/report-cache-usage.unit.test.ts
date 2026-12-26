@@ -26,7 +26,7 @@ const makeDir = useScratchDirs();
 
 const scopedKey = (family: string) => `Linux-X64-v1-${family}-main-check-bun-revision`;
 const rustKey = (family: string) =>
-  `v0-rust-${'a'.repeat(64)}-${family}-Linux-x64-12345678-87654321`;
+  `v0-rust-profile-${'a'.repeat(64)}-${family}-Linux-x64-12345678-87654321`;
 const cache = (id: number, size = 1024, key = scopedKey('bun')) => ({
   id,
   key,
@@ -147,7 +147,7 @@ describe('complete cache inventory', () => {
     // Light and shipping runtime-build entries share a family and runner and
     // differ only in rust-cache's environment hash.
     const runtime = (environment: string) =>
-      `v0-rust-${'a'.repeat(64)}-runtime-build-linux-x64-Linux-x64-${environment}-87654321`;
+      `v0-rust-profile-${'a'.repeat(64)}-runtime-build-linux-x64-Linux-x64-${environment}-87654321`;
     const api = new SnapshotCacheApi([
       page([
         cache(1, 300, runtime('11111111')),
@@ -174,7 +174,7 @@ describe('complete cache inventory', () => {
 
   test('one environment per runner is not split even when runners differ', () => {
     const key = (runner: string, environment: string) =>
-      `v0-rust-${'a'.repeat(64)}-workspace-${runner}-${environment}-87654321`;
+      `v0-rust-profile-${'a'.repeat(64)}-workspace-${runner}-${environment}-87654321`;
     const entries = [
       { id: 1, key: key('Linux-x64', '11111111'), sizeInBytes: 10 },
       { id: 2, key: key('Windows_NT-x64', '22222222'), sizeInBytes: 20 },
