@@ -237,7 +237,10 @@ export function createUnifiedModelCatalogService(
     const unlisted = describeUnlistedModels(enabled, fullCatalog);
     const unlistedIds = new Set(unlisted.map((m) => m.modelId));
     const allModels = [...fullCatalog.filter((m) => !unlistedIds.has(m.modelId)), ...unlisted];
-    const enabledModels = allModels.filter((m) => enabled.has(m.modelId));
+    // By provider too: another one can list the same id with the model switched off.
+    const enabledModels = allModels.filter(
+      (m) => m.provider !== undefined && enabled.get(m.modelId)?.has(m.provider)
+    );
 
     const next: ModelCatalogResponse = {
       ...snap,
