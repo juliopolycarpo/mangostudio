@@ -25,6 +25,7 @@ import type { Kysely } from 'kysely';
 import type { Database } from '../../../db/types';
 import { publishChatListInvalidation } from '../../../services/realtime/chat-list-invalidation';
 import { generateId } from '../../../utils/id';
+import { getAgentProfile } from '../../agents/application/agent-settings-service';
 import { AgentSettingsError } from '../../agents/domain/agent-profile';
 import { getOwnedChat, type OwnedChatRecord } from '../../chats/infrastructure/chat-repository';
 import { publishGitTurnCompletionInvalidation } from '../../git/application/git-realtime-service';
@@ -32,7 +33,6 @@ import { messagePartsOrEmpty } from '../../messages/infrastructure/message-parts
 import { clearProviderCursor } from '../../messages/infrastructure/provider-cursor';
 import { finalizeCheckpointedAiResponse } from '../infrastructure/conversation-persistence';
 import { ActiveTurnConflictError, findActiveTurnByChat } from './active-turn-registry';
-import { resolveRunnerAgentProfile } from './resolve-runner-agent';
 import { resolveTurnToolRuntime, type TurnToolRuntime } from './resolve-turn-context';
 import { executeStandardToolCallsWithProgress } from './standard-tool-execution';
 import {
@@ -298,20 +298,11 @@ async function resolveRuntime(
   db: Kysely<Database>
 ): Promise<TurnToolRuntime> {
   try {
-    const agent = await resolveRunnerAgentProfile({
-      db,
-      userId,
-      runner: chat.runner,
-      agentId: checkpoint.agentId,
-    });
+    // The call runs again under the tool policy of the agent that made it. A turn may fall
+    // back to Default when that agent is gone; a re-run may not, as Default can allow more.
+    const profile = await getAgentProfile(db, userId, checkpoint.agentId);
     return await resolveTurnToolRuntime(
-      {
-        chat,
-        userId,
-        agentId: agent.agentId,
-        profile: agent.profile,
-        provider: checkpoint.provider,
-      },
+      { chat, userId, agentId: profile.id, profile, provider: checkpoint.provider },
       db
     );
   } catch (error) {

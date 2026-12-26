@@ -124,6 +124,48 @@ describe('POST /respond/stream — agent resolution', () => {
     expect(response.status).not.toBe(404);
   });
 
+  // The page always sends the chat's stored agent, so naming it is not an override.
+  it("falls back to Default when the request names the chat's own deleted agent", async () => {
+    const requestedAgentIds: string[] = [];
+    await mockVerifiedChatOwnership(null, { kind: 'mangostudio', agentId: 'user:deleted' });
+    mockAgentSettings(() => ({
+      getAgentProfile: (_db: unknown, _userId: string, agentId: string) => {
+        requestedAgentIds.push(agentId);
+        if (agentId !== 'default') {
+          return Promise.reject(new AgentSettingsError('Agent not found.', 404, 'NOT_FOUND'));
+        }
+        return Promise.resolve({ id: 'default' });
+      },
+    }));
+
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(
+      buildRespondStreamRequest({ chatId: 'chat-1', prompt: 'Hello', agentId: 'user:deleted' })
+    );
+
+    expect(requestedAgentIds).toEqual(['user:deleted', 'default']);
+    expect(response.status).not.toBe(404);
+  });
+
+  it('returns 404 for a missing agent other than the one stored on the chat', async () => {
+    await mockVerifiedChatOwnership(null, { kind: 'mangostudio', agentId: 'user:deleted' });
+    mockAgentSettings(() => ({
+      getAgentProfile: () =>
+        Promise.reject(new AgentSettingsError('Agent not found.', 404, 'NOT_FOUND')),
+    }));
+
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(
+      buildRespondStreamRequest({ chatId: 'chat-1', prompt: 'Hello', agentId: 'user:other' })
+    );
+
+    expect(response.status).toBe(404);
+  });
+
   it('sends the selected agent system prompt to the provider', async () => {
     let capturedSystemPrompt: string | undefined;
     let capturedPrompt: string | undefined;

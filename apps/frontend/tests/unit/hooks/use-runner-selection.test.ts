@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { UpdateChatBody } from '@mangostudio/shared/chat';
 import { en } from '@mangostudio/shared/i18n';
@@ -8,11 +8,18 @@ import type { ChatWithContext } from '../../../src/features/chat/queries';
 import { ApiError } from '../../../src/lib/utils';
 import { act, renderHook, screen, waitFor } from '../../support/harness/render';
 
+const BUILT_IN_AGENTS = [
+  { id: 'default', name: 'Default' },
+  { id: 'explore', name: 'Explore' },
+];
+/** What the faked agent list answers. */
+let listedAgents = BUILT_IN_AGENTS;
+
 void mock.module('../../../src/features/settings/agents/queries', () => ({
   agentSettingsKeys: { all: ['agent-settings'] },
   agentSettingsListQueryOptions: () => ({
     queryKey: ['agent-settings', 'test'],
-    queryFn: () => Promise.resolve({ agents: [] }),
+    queryFn: () => Promise.resolve({ agents: listedAgents }),
   }),
 }));
 
@@ -810,5 +817,47 @@ describe('useRunnerSelection stored selection', () => {
 
     expect(await mayRun).toBe(true);
     expect(stored.record.runnerPermissions).toEqual(READ_ONLY);
+  });
+});
+
+describe('useRunnerSelection with a deleted agent', () => {
+  const chat: ChatWithContext = {
+    ...CHAT,
+    runner: { kind: 'mangostudio', agentId: 'user:writer' },
+  };
+  const write = jest.fn(() => Promise.resolve());
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    listedAgents = BUILT_IN_AGENTS.filter((agent) => agent.id === 'default');
+  });
+
+  afterEach(() => {
+    listedAgents = BUILT_IN_AGENTS;
+  });
+
+  it('shows Default, names the stored agent to the hub and writes nothing', async () => {
+    const { result } = renderHook(() =>
+      useRunnerSelection({
+        currentChatId: chat.id,
+        currentChat: chat,
+        currentChatHasTurns: true,
+        defaultWorkdir: '',
+        updateChat: fakeUpdateChat({
+          updateChatRunner: write,
+          updateChatRunnerPermissions: write,
+          updateChatWorkdir: write,
+        }),
+        addRecentWorkdir: jest.fn(),
+      })
+    );
+
+    // Until the list answers, nothing says the agent is gone.
+    expect(result.current.selectedAgentId).toBe('user:writer');
+    await waitFor(() => expect(result.current.selectedAgentId).toBe('default'));
+    expect(result.current.runner).toEqual({ kind: 'mangostudio', agentId: 'default' });
+    expect(result.current.selectedAgent?.name).toBe('Default');
+    expect(result.current.turnAgentId).toBe('user:writer');
+    expect(write).not.toHaveBeenCalled();
   });
 });

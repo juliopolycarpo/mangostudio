@@ -32,21 +32,23 @@ function isMissingAgent(err: unknown): boolean {
  * deliberately carries a dangling `user:<slug>` selection through, and a user
  * can delete an agent a chat is bound to at any time. The chat is still usable,
  * so a missing referent degrades to `default` rather than making every turn in
- * that chat fail with 404 until someone repicks an agent.
+ * that chat fail with 404. The page sends the chat's stored agent with every
+ * turn, so a request that names it degrades the same way.
  *
- * An explicitly requested agent is a different case: the caller named an id
- * that does not exist, and that is a 404 worth reporting.
+ * Any other requested agent is an override: the caller named an id that does
+ * not exist, and that is a 404 worth reporting.
  */
 export async function resolveRunnerAgentProfile(
   input: ResolveRunnerAgentInput
 ): Promise<ResolvedRunnerAgent> {
-  const agentId = resolveRunnerAgentId(input.runner, input.agentId);
+  const storedAgentId = resolveRunnerAgentId(input.runner);
+  const agentId = input.agentId ?? storedAgentId;
 
   try {
     const profile = await getAgentProfile(input.db, input.userId, agentId);
     return { agentId: profile.id, profile };
   } catch (err) {
-    if (input.agentId || agentId === 'default' || !isMissingAgent(err)) throw err;
+    if (agentId !== storedAgentId || agentId === 'default' || !isMissingAgent(err)) throw err;
 
     console.warn(
       `[resolve-runner-agent] chat runner names missing agent '${agentId}'; falling back to 'default'`

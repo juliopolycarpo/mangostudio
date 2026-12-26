@@ -818,7 +818,8 @@ export const messages = {
       deleteError: 'Falha ao excluir agente',
       previewError: 'Falha ao pré-visualizar agente',
       deleteTitle: 'Excluir este agente?',
-      deleteDescription: 'Este agente em Markdown será removido do disco.',
+      deleteDescription:
+        'Este agente em Markdown será removido do disco. Os chats que o usam continuam com o Default.',
       deleteConfirm: 'Excluir agente',
       sectionIdentity: 'Identidade',
       sectionBehavior: 'Comportamento',
