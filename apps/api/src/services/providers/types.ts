@@ -257,7 +257,8 @@ export interface AIProvider {
   listModels(userId: string): Promise<ModelInfo[]>;
   /**
    * Whether the list `listModels` last returned is a stand-in for a failed or
-   * partial listing. The catalog then lists again soon instead of keeping it.
+   * partial listing that another try may complete, so not after a rejected key.
+   * The catalog then lists again soon instead of keeping it.
    */
   isModelListIncomplete?(userId: string): boolean;
   /**
