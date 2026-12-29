@@ -14,7 +14,7 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 
 import {
@@ -27,6 +27,7 @@ import Value from 'typebox/value';
 
 import { getConfigEnvFilePath, type MangoConfig } from '../lib/config';
 import { resolveLegacyAtomicWritePath } from '../lib/path-containment';
+import { isInside } from '../utils/paths';
 import { type ArchiveMember, writeArchive } from './archive-writer';
 import { acquireCaptureLock } from './capture-lock';
 import { BACKUP_EXCLUSIONS, redactBackupDatabase } from './privacy';
@@ -153,11 +154,6 @@ function unreadable(path: string, error: unknown): unknown {
 function check(signal?: AbortSignal): void {
   signal?.throwIfAborted();
 }
-function inside(parent: string, child: string): boolean {
-  const path = relative(parent, child);
-  return path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
-}
-
 async function realpathIfPresent(path: string): Promise<string | undefined> {
   try {
     return await realpath(path);
@@ -425,7 +421,7 @@ export async function captureBackup(
     // destinations that differ from the current filesystem paths.
     ...configuredPaths.map(resolveLegacyAtomicWritePath),
   ]);
-  if ([...managedPaths].some((path) => inside(output, path))) {
+  if ([...managedPaths].some((path) => isInside(output, path))) {
     throw new Error(
       `Backup destination overlaps a managed configuration or secret path: ${output}. Choose another path.`
     );
@@ -487,17 +483,17 @@ export async function captureBackup(
   for (const [index, root] of locations.entries()) {
     const overlap = locations
       .slice(0, index)
-      .find((other) => inside(root.path, other.path) || inside(other.path, root.path));
+      .find((other) => isInside(root.path, other.path) || isInside(other.path, root.path));
     if (overlap) {
       throw new Error(
         `Configured backup roots overlap: ${overlap.id} and ${root.id}. Configure separate folders: ${overlap.path} and ${root.path}.`
       );
     }
     if (
-      inside(root.path, output) ||
-      inside(output, root.path) ||
-      inside(root.path, databasePath) ||
-      inside(root.path, configurationPath)
+      isInside(root.path, output) ||
+      isInside(output, root.path) ||
+      isInside(root.path, databasePath) ||
+      isInside(root.path, configurationPath)
     ) {
       throw refusal(
         root.id,
@@ -595,7 +591,7 @@ export async function captureBackup(
         return;
       }
       const canonicalPath = await realpath(path);
-      if (!inside(root, canonicalPath)) {
+      if (!isInside(root, canonicalPath)) {
         throw refusal(prefix, 'it moved out of its folder during the backup.', STOP_WRITERS);
       }
       if (meta.isFile() && managedPaths.has(canonicalPath)) {

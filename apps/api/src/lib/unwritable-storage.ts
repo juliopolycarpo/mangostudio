@@ -4,9 +4,10 @@
  * filesystem or SQLite error.
  */
 
-import { dirname, isAbsolute, relative } from 'node:path';
+import { dirname } from 'node:path';
 
 import { CliError } from '../cli/errors';
+import { isInside } from '../utils/paths';
 import { getHomeMangoDir } from './config';
 
 const DENIED_CODES: ReadonlySet<string> = new Set(['EACCES', 'EPERM', 'EROFS']);
@@ -16,11 +17,6 @@ export function isSqliteNotWritable(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const { code } = error as NodeJS.ErrnoException;
   return code !== undefined && /^SQLITE_(READONLY|CANTOPEN)/.test(code);
-}
-
-function isWithin(folder: string, path: string): boolean {
-  const way = relative(folder, path);
-  return !way.startsWith('..') && !isAbsolute(way);
 }
 
 /**
@@ -44,7 +40,7 @@ export function unwritableStorageMessage(
   if (!(error instanceof Error)) return null;
   const { code, path } = error as NodeJS.ErrnoException;
   if (code === undefined || !DENIED_CODES.has(code) || path === undefined) return null;
-  if (!isWithin(homeDir, path) && !isWithin(databaseDir, path)) return null;
+  if (!isInside(homeDir, path) && !isInside(databaseDir, path)) return null;
   return `MangoStudio could not write ${path}. Make ${dirname(path)} writable by your user account, then start it again.`;
 }
 

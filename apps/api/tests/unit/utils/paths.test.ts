@@ -1,7 +1,22 @@
 import { describe, expect, it } from 'bun:test';
 import { posix, win32 } from 'node:path';
 
-import { resolveContainedPath } from '../../../src/utils/paths';
+import { isInside, resolveContainedPath } from '../../../src/utils/paths';
+
+describe('isInside', () => {
+  it.each([
+    ['/srv/data', true],
+    ['/srv/data/..old/b', true],
+    ['/srv', false],
+    ['/srv/data-other', false],
+  ])('POSIX: %j under /srv/data is %j', (child, expected) => {
+    expect(isInside('/srv/data', child, posix)).toBe(expected);
+  });
+
+  it('counts another Windows drive as outside', () => {
+    expect(isInside('C:\\data', 'D:\\data\\a', win32)).toBe(false);
+  });
+});
 
 describe('resolveContainedPath', () => {
   it.each([
