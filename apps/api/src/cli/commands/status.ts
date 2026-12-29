@@ -63,6 +63,9 @@ export async function runStatus(
       return;
     }
     d.log('MangoStudio is not running.');
+    // The likely reason, when a service gave up: the hub refuses to start with such a file.
+    const problem = d.configProblem();
+    if (problem !== undefined) d.log(`  Config:  ${problem}`);
     return;
   }
 

@@ -82,9 +82,26 @@ describe('runStatus', () => {
       probeHealth: healthy,
       log,
       now: () => 0,
+      configProblem: () => undefined,
     });
 
     expect(lines).toEqual(['MangoStudio is not running.']);
+  });
+
+  it('says why the hub is not running when its configuration cannot be loaded', async () => {
+    const { lines, log } = capture();
+
+    await runStatus(TEXT, {
+      readState: () => Promise.resolve(null),
+      controller: new FakeProcessController(),
+      log,
+      configProblem: () => 'Cannot parse config file /x/config.toml',
+    });
+
+    expect(lines).toEqual([
+      'MangoStudio is not running.',
+      '  Config:  Cannot parse config file /x/config.toml',
+    ]);
   });
 
   it('cleans up a stale state file', async () => {
