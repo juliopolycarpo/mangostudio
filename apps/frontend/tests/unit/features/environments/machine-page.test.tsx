@@ -611,6 +611,33 @@ describe('MachinePage', () => {
     expect(posts).toHaveLength(1);
   });
 
+  it.each([
+    ['restart', 'restarting-detached'],
+    ['restart', 'restarting-service'],
+    ['service-install', 'service-installed-handover'],
+  ])('drops the %s banner (%s) once another process answers', async (action, outcome) => {
+    mountScenario();
+    const path = action === 'restart' ? '/api/machine/restart' : '/api/machine/service';
+    scenario.respondWithJson('POST', path, {
+      status: 202,
+      body: { accepted: true, outcome, unit: 'mangostudio.service' },
+    });
+    render(<MachinePage />);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByTestId(`machine-${action}`));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Continue' }));
+    // The same process is still answering, so the banner stays.
+    await screen.findByTestId('machine-notice');
+
+    scenario.respondWithJson('GET', '/api/machine/status', {
+      body: { ...STATUS, hub: { ...STATUS.hub, pid: 43 } },
+    });
+    await user.click(screen.getByRole('button', { name: en.environments.actions.refresh }));
+
+    await waitFor(() => expect(screen.queryByTestId('machine-notice')).toBeNull());
+  });
+
   it('shows what installed the hub and the release checker last answer', async () => {
     mountScenario();
     render(<MachinePage />);

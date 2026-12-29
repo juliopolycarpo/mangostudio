@@ -42,7 +42,8 @@ export function MachinePage() {
   const update = useMachineUpdate();
   const restart = useRestartMachineMutation();
   const service = useChangeMachineServiceMutation();
-  const [notice, setNotice] = useState<string | null>(null);
+  // `pid` is the process that accepted the action: the sentence is about it.
+  const [notice, setNotice] = useState<{ text: string; pid: number | null } | null>(null);
 
   /** The accepted action worded here, since the hub does not know this locale. */
   const acceptedNotice = (response: MachineActionResponse): string => {
@@ -52,9 +53,9 @@ export function MachinePage() {
     });
   };
 
-  const settle = (result: MachineActionResult) => {
+  const settle = (pid: number | null) => (result: MachineActionResult) => {
     if (result.outcome === 'accepted') {
-      setNotice(acceptedNotice(result.response));
+      setNotice({ text: acceptedNotice(result.response), pid });
       status.expectChange();
       return;
     }
@@ -64,9 +65,13 @@ export function MachinePage() {
   };
   const fail = () => toast(m.actions.failed, 'error');
 
-  const onRestart = () => restart.mutate(undefined, { onSuccess: settle, onError: fail });
+  // Read at the click: by the time the answer is handled, its successor may
+  // already be the one reporting.
+  const servingPid = status.data?.hub.pid ?? null;
+  const onRestart = () =>
+    restart.mutate(undefined, { onSuccess: settle(servingPid), onError: fail });
   const onService = (action: MachineServiceAction) =>
-    service.mutate(action, { onSuccess: settle, onError: fail });
+    service.mutate(action, { onSuccess: settle(servingPid), onError: fail });
 
   const header = (
     <EnvironmentScopeHeader
@@ -104,10 +109,10 @@ export function MachinePage() {
 
       {/* 24px between cards, as on the Toolchains and Agents tabs. */}
       <div className="space-y-6">
-        {/* `awaitingChange` only ever follows a `setNotice` on the accepted path,
-            so the notice is the banner's condition; the window adds a suffix. */}
-        {notice && (
-          <Callout tone="info" title={notice} data-testid="machine-notice">
+        {/* Gone once another process answers; a wait that ends without a change
+            keeps it, and while waiting it gains a suffix. */}
+        {notice && notice.pid === status.data.hub.pid && (
+          <Callout tone="info" title={notice.text} data-testid="machine-notice">
             {status.awaitingChange && status.error ? m.reconnecting : null}
           </Callout>
         )}
