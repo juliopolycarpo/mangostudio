@@ -60,8 +60,18 @@ export async function readGitOperation(
   const files = new Set(found.stdout.split('\0').filter(Boolean));
   const has = (file: (typeof OPERATION_FILES)[number]) => files.has(file);
 
-  if (has('rebase-apply/rebasing')) return { operation: { kind: 'rebase', replaying: true } };
-  if (has('rebase-apply/applying')) return { operation: { kind: 'am', replaying: true } };
+  const applying = has('rebase-apply/rebasing')
+    ? 'rebase'
+    : has('rebase-apply/applying')
+      ? 'am'
+      : undefined;
+  if (applying) {
+    return {
+      operation: (await headMovedSinceStop())
+        ? { kind: applying, betweenCommits: true }
+        : { kind: applying, replaying: true },
+    };
+  }
   const committed = has('rebase-merge/amend') && !has('rebase-merge/current-fixups');
   // Without a message left, somebody committed it by hand and may go on changing things.
   if (has('rebase-merge/stopped-sha') && has('MERGE_MSG') && !committed) {
@@ -91,6 +101,20 @@ export async function readGitOperation(
     // A commit waits with none of the files: a squashed merge, or refs kept in a reftable.
     if (await hasRef('CHERRY_PICK_HEAD')) return 'cherry-pick';
     return (await hasRef('REVERT_HEAD')) ? 'revert' : undefined;
+  }
+
+  /** `git am` writes the HEAD of each stop to `abort-safety`; a commit made by hand moves HEAD. */
+  async function headMovedSinceStop(): Promise<boolean> {
+    const options = { cwd: gitDir, signal, ...selection };
+    const head = await runGit([`--git-dir=${gitDir}`, 'rev-parse', 'HEAD'], options);
+    const elsewhere = await grepGitDir(gitDir, selection, signal, [
+      '--files-without-match',
+      '-e',
+      head.stdout.trim(),
+      '--',
+      'rebase-apply/abort-safety',
+    ]);
+    return elsewhere.stdout !== '';
   }
 
   async function hasRef(ref: string): Promise<boolean> {

@@ -69,6 +69,14 @@ async function startRebase(workdir: string, ...options: string[]) {
   await stoppingGit(workdir, ['rebase', ...options, 'main']);
 }
 
+/** A `git am` of `topic` on `main`, stopped on the conflict. */
+async function startAm(workdir: string) {
+  const patch = join(await realpath(makeFixtureDir()), 'topic.patch');
+  const text = await runFixtureGit(workdir, ['format-patch', '-1', '--stdout', 'topic']);
+  await writeFile(patch, `${text}\n`);
+  await stoppingGit(workdir, ['am', patch]);
+}
+
 async function resolve(workdir: string, content = 'main and topic\n') {
   await writeFile(join(workdir, 'a.txt'), content);
   await runFixtureGit(workdir, ['add', 'a.txt']);
@@ -133,18 +141,7 @@ describe.skipIf(!hasGit)('the Git operation in progress', () => {
       },
       { kind: 'rebase', replaying: true },
     ],
-    [
-      'a git am',
-      async (w) => {
-        const patch = join(await realpath(makeFixtureDir()), 'topic.patch');
-        await writeFile(
-          patch,
-          `${await runFixtureGit(w, ['format-patch', '-1', '--stdout', 'topic'])}\n`
-        );
-        await stoppingGit(w, ['am', patch]);
-      },
-      { kind: 'am', replaying: true },
-    ],
+    ['a git am', startAm, { kind: 'am', replaying: true }],
     [
       'a cherry-pick of two commits after its first was committed by hand',
       async (w) => {
@@ -397,4 +394,28 @@ describe.skipIf(!hasGit)('the Git operation in progress', () => {
 
     expect((await post('/git/branches', { name: 'kept', at })).status).toBe(200);
   });
+
+  it.each([
+    ['rebase', (w: string) => startRebase(w, '--apply')],
+    ['am', startAm],
+  ] as const)(
+    'sees that a stopped %s step was committed by hand, which --skip keeps',
+    async (kind, start) => {
+      const workdir = await createDivergedRepo();
+      await start(workdir);
+      await resolve(workdir);
+      const { post, readStatus } = await createClient(workdir);
+      await runFixtureGit(workdir, ['commit', '-m', 'by hand']);
+
+      expect((await readStatus()).operation).toEqual({ kind, betweenCommits: true });
+      await writeFile(join(workdir, 'a.txt'), 'more\n');
+      expect((await post('/git/stash', {})).status, 'a stash once nothing replays').toBe(200);
+
+      // What the panel tells people to run.
+      await stoppingGit(workdir, [kind, '--continue']);
+      await runFixtureGit(workdir, [kind, '--skip']);
+      expect(await runFixtureGit(workdir, ['log', '-1', '--format=%s'])).toBe('by hand');
+      expect((await readStatus()).operation).toBeUndefined();
+    }
+  );
 });

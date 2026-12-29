@@ -97,14 +97,14 @@ export function addWorktree(
       const git: GitInRepository = (command, options) =>
         runGit(command, { ...options, cwd: root, ...selection });
       const { branch } = input;
-      const isNewBranch = input.mode === 'new-branch';
-      if (isNewBranch) await git(['check-ref-format', '--branch', branch]);
-      const mayLeaveBranch = isNewBranch && !(await hasLocalBranch(git, branch));
+      if (input.mode === 'new-branch') await git(['check-ref-format', '--branch', branch]);
+      const mayLeaveBranch = !(await hasLocalBranch(git, branch));
       try {
         await git(args, { timeoutMs: GIT_MUTATION_TIMEOUT_MS });
       } catch (error) {
-        // Git makes the branch before it looks at the folder, and leaves it. The next try would
-        // be told that the name is taken. A branch that a worktree did get, Git keeps.
+        // Git makes the branch before it looks at the folder, and leaves it: a new one, or the
+        // local one of a name that only a remote has. The next try would be told that the name is
+        // taken, or start from an old commit. A branch that a worktree did get, Git keeps.
         if (mayLeaveBranch) await git(['branch', '-D', '--', branch]).catch(() => undefined);
         throw error;
       }

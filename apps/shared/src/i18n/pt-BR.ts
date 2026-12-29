@@ -2025,6 +2025,8 @@ export const messages = {
         'O Git parou aqui para você fazer mudanças. Faça os commits necessários e execute "git rebase --continue" no terminal. "git rebase --abort" volta ao ponto de partida.',
       betweenCommits:
         'Esta etapa já tem commit, e há mais commits na fila. Execute "git {operation} --continue" no terminal para seguir ou "git {operation} --abort" para desistir do restante.',
+      appliedByHand:
+        'Esta etapa já tem commit. Execute "git {operation} --skip" no terminal para seguir. Seu commit é mantido.',
       switchRefused:
         'Não é possível mudar de branch com um "git {operation}" em andamento. Antes, execute "git {operation} --continue" ou "git {operation} --abort" no terminal.',
     },
