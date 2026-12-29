@@ -616,6 +616,7 @@ what the Windows Scheduled Task looks like.
 | `status`                | Report installed, enabled, running, linger (Linux), and whether `ExecStart` uses `current`. |
 | `start` / `stop`        | Drive the installed unit through its supervisor.                                            |
 | `restart`               | Bounce the installed unit.                                                                  |
+| `--force`               | `stop` only: do not wait for a clean shutdown (Windows: for an active update).              |
 | `--mode connect\|serve` | Required when both modes are configured; otherwise inferred.                                |
 | `--json`                | Machine-readable output (`status` only).                                                    |
 
@@ -624,6 +625,9 @@ what the Windows Scheduled Task looks like.
 | Linux   | `~/.config/systemd/user/mangostudio-runtime.service`   |
 | macOS   | `~/Library/LaunchAgents/com.mangostudio.runtime.plist` |
 | Windows | Scheduled Task `MangoStudio Runtime` (no unit file)    |
+
+`stop` leaves the runtime stopped until you start it again, with or without `--force`. On macOS
+both boot the job out of launchd, and `start` loads it back.
 
 ```bash
 mangostudio-runtime service install --mode connect

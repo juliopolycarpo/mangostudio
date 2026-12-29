@@ -37,7 +37,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     (
         "mangostudio-runtime/src/cli/user_service.rs",
         "Command::new(",
-        3,
+        2,
         "operator CLI service verbs: systemctl/launchctl on the operator's console, powershell.exe hidden with CREATE_NO_WINDOW",
     ),
     (
