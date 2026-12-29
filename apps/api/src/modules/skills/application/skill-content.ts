@@ -6,7 +6,7 @@
  */
 
 import { type Dirent, readdirSync, realpathSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
+import { join } from 'node:path';
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import { parseMarkdownFrontmatter } from '@mangostudio/shared/markdown';
@@ -15,6 +15,7 @@ import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
 import { readRegularFileUtf8, RegularFileReadError } from '../../../lib/safe-file';
+import { resolveContainedPath } from '../../../utils/paths';
 import { isValidSkillSlug, SkillError } from '../domain/skill';
 import { discoverHubSkills, MAX_SKILL_FILE_BYTES, SKILL_FILE_NAME } from './skill-discovery';
 
@@ -145,14 +146,12 @@ async function findSkillByName(
  * traversal, and symlinks that point outside the skill directory.
  */
 function resolveInsideSkillDir(skillDir: string, file: string): string {
-  const baseDir = resolve(skillDir);
-  const resolved = resolve(baseDir, file);
-  assertInsideDir(baseDir, resolved);
+  const resolved = requireContained(skillDir, file);
 
   // A symlink at or below the requested path could still escape; compare the
   // real locations too. ENOENT falls through to the reader's not-found error.
   try {
-    assertInsideDir(realpathSync(baseDir), realpathSync(resolved));
+    requireContained(realpathSync(skillDir), realpathSync(resolved));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
@@ -160,15 +159,10 @@ function resolveInsideSkillDir(skillDir: string, file: string): string {
   return resolved;
 }
 
-function assertInsideDir(baseDir: string, candidate: string): void {
-  const relativePath = relative(baseDir, candidate);
-  if (!relativePath || relativePath === '..' || relativePath.startsWith(`..${sep}`)) {
-    throw new SkillError(
-      'Skill file path must stay inside the skill directory.',
-      422,
-      'VALIDATION'
-    );
-  }
+function requireContained(baseDir: string, file: string): string {
+  const path = resolveContainedPath(baseDir, file);
+  if (path !== null) return path;
+  throw new SkillError('Skill file path must stay inside the skill directory.', 422, 'VALIDATION');
 }
 
 function readSkillText(filePath: string): { content: string; truncated: boolean } {
