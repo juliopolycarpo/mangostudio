@@ -6,10 +6,8 @@ import type { ReleasePlatformId } from './release-targets';
 import { isJsonRecord } from './script-guards';
 
 /**
- * ELF interpreters that identify a Linux host's C library, by `process.arch`.
- *
- * The path is fixed per libc and architecture, so finding one is a positive
- * identification rather than an inference from something correlated with it.
+ * ELF interpreters of the two Linux C libraries, by `process.arch`. The path is
+ * fixed per libc and architecture.
  */
 const LIBC_LOADERS = {
   x64: {
@@ -31,20 +29,28 @@ const LIBC_LOADERS = {
  * caller treats an unidentified host as matching no release target, because
  * guessing wrong would accept a musl binary as the glibc artifact.
  *
- * Loader paths are checked before Bun's own report, and the musl loader before
- * the glibc one: `glibcVersionRuntime` is a useful third signal for a layout the
- * two lists do not cover, but a Bun that stopped populating it would otherwise
- * make every glibc host look unidentifiable.
+ * The glibc that this very Bun runs on settles it. The loader files come second,
+ * for a Bun that does not report it: a glibc host has the musl one too once
+ * `musl-tools` is installed. Musl is looked for first, as Alpine can carry a
+ * glibc loader (`gcompat`).
+ *
+ * @example
+ * identifyLibc('x64', undefined, existsSync); // → 'musl' on Alpine
  */
-function hostLibc(arch: 'x64' | 'arm64'): 'glibc' | 'musl' | null {
-  const loaders = LIBC_LOADERS[arch];
-  if (loaders.musl.some((path) => existsSync(path))) return 'musl';
-  if (loaders.glibc.some((path) => existsSync(path))) return 'glibc';
+export function identifyLibc(
+  arch: 'x64' | 'arm64',
+  glibcVersion: unknown,
+  exists: (path: string) => boolean
+): 'glibc' | 'musl' | null {
+  if (typeof glibcVersion === 'string' && glibcVersion.length > 0) return 'glibc';
+  if (LIBC_LOADERS[arch].musl.some(exists)) return 'musl';
+  return LIBC_LOADERS[arch].glibc.some(exists) ? 'glibc' : null;
+}
 
+function reportedGlibcVersion(): unknown {
   const report: unknown = process.report?.getReport();
   const header = isJsonRecord(report) ? report.header : undefined;
-  const glibcVersion = isJsonRecord(header) ? header.glibcVersionRuntime : undefined;
-  return typeof glibcVersion === 'string' && glibcVersion.length > 0 ? 'glibc' : null;
+  return isJsonRecord(header) ? header.glibcVersionRuntime : undefined;
 }
 
 /**
@@ -58,7 +64,7 @@ export function hostReleasePlatform(): ReleasePlatformId | null {
 
   switch (process.platform) {
     case 'linux': {
-      const libc = hostLibc(arch);
+      const libc = identifyLibc(arch, reportedGlibcVersion(), existsSync);
       if (!libc) return null;
       return libc === 'musl' ? `linux-${arch}-musl` : `linux-${arch}`;
     }
