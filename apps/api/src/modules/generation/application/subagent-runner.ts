@@ -30,6 +30,7 @@ import {
   type SubagentRuntimeInput,
   type SubagentStatus,
 } from './subagent-turn-types';
+import { describeTurnFailure } from './turn-failure';
 
 export {
   type DelegateToSubagentRequest,
@@ -157,7 +158,7 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
       targetAgentId: targetProfile.id,
       status: failed.status,
       code: normalized.code,
-      message: normalized.message,
+      message: normalized.rawMessage ?? normalized.message,
       toolCallCount: failed.toolCallCount,
       durationMs: failed.durationMs,
     });
@@ -294,7 +295,13 @@ function normalizeSubagentFailure(
   error: unknown,
   signal: AbortSignal,
   timeoutMs: number
-): { status: Exclude<SubagentStatus, 'completed'>; code: string; message: string } {
+): {
+  status: Exclude<SubagentStatus, 'completed'>;
+  code: string;
+  message: string;
+  /** The error's own text, for the hub log only: it can quote a key or a path. */
+  rawMessage?: string;
+} {
   if (signal.aborted && signal.reason === SUBAGENT_TIMEOUT_CODE) {
     return { status: 'timeout', code: SUBAGENT_TIMEOUT_CODE, message: describeTimeout(timeoutMs) };
   }
@@ -309,7 +316,8 @@ function normalizeSubagentFailure(
   }
   // The message becomes the summary the parent model reads, so it is never blank.
   if (error instanceof Error && error.message.trim()) {
-    return { status: 'failed', code: SUBAGENT_FAILED_CODE, message: error.message };
+    const { message, rawMessage } = describeTurnFailure(error);
+    return { status: 'failed', code: SUBAGENT_FAILED_CODE, message, rawMessage };
   }
   return { status: 'failed', code: SUBAGENT_FAILED_CODE, message: 'Subagent failed.' };
 }

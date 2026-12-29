@@ -259,6 +259,22 @@ describe('subagent tool results at the end of the loop', () => {
     });
   });
 
+  test('words a failed summary turn as the chat does', async () => {
+    const session = createScriptedAgentSession([
+      [
+        { type: 'assistant_text_delta', text: 'half' },
+        { type: 'turn_error', error: 'Key sk-live-1234 refused' },
+      ],
+    ]);
+
+    expect(
+      await recoverSubagentSummary(session, {
+        providerState: null,
+        unansweredToolResults: undefined,
+      })
+    ).toEqual({ text: 'half', error: 'Key [key] refused' });
+  });
+
   test('a stop during the summary turn does not count as a finished run', async () => {
     const stop = new AbortController();
     const session = createScriptedAgentSession([]);

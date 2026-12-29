@@ -56,6 +56,7 @@ import {
   type SubagentRunResult,
 } from './subagent-turn-types';
 import { toolFailureResult } from './tool-result-utils';
+import { describeTurnFailure } from './turn-failure';
 
 const subagentLogger = createDiagnosticLogger('subagent');
 
@@ -634,12 +635,12 @@ async function streamSubagentSummarizeTurn(
         text += event.text;
         input.onEvent?.({ type: 'text', agentId: runtime.profile.id, text: event.text });
       }
-      if (event.type === 'turn_error') return { text, error: event.error };
+      if (event.type === 'turn_error') throw new Error(event.error);
       if (event.type === 'turn_completed') break;
     }
   } catch (error) {
     if (input.signal.aborted || error instanceof ProviderCredentialRejectedError) throw error;
-    return { text, error: error instanceof Error ? error.message : 'Provider request failed' };
+    return { text, error: describeTurnFailure(error).message };
   }
   return { text };
 }

@@ -32,11 +32,10 @@ describe('describeTurnFailure', () => {
       'ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()';
     const error = Object.assign(new TypeError(raw), { code: 'ECONNRESET' });
 
-    expect(describeTurnFailure(error)).toEqual({
-      rawMessage: raw,
-      message: 'The connection to the model provider was lost. Try again.',
-      code: 'ECONNRESET',
-    });
+    const message = 'The connection to the model provider was lost. Try again.';
+    expect(describeTurnFailure(error)).toEqual({ rawMessage: raw, message, code: 'ECONNRESET' });
+    // As a turn_error event leaves it, for every provider but the Responses ones.
+    expect(describeTurnFailure(new Error(raw))).toEqual({ rawMessage: raw, message });
   });
 
   it('says that the disk of the hub is full instead of quoting SQLite', () => {

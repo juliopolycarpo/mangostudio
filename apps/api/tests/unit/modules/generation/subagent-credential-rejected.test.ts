@@ -174,6 +174,37 @@ describe('subagent on a 403 that is not about the key', () => {
   });
 });
 
+describe('subagent whose provider fails in its own words', () => {
+  it.each([
+    [
+      'ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()',
+      'The connection to the model provider was lost. Try again.',
+    ],
+    ['Key sk-live-1234 refused', 'Key [key] refused'],
+  ])('tells the parent of "%s" as the chat does', async (vendorText, expected) => {
+    const provider = new KeyRejectingProviderFake('openai', 401).asAIProvider();
+    overrideProvider({
+      ...provider,
+      generateAgentTurnStream: async function* () {
+        await Promise.resolve();
+        yield { type: 'turn_error', error: vendorText };
+      },
+    });
+    await insertTestConnector(USER_ID, {
+      id: `${USER_ID}-openai-wording`,
+      name: PINNED_CONNECTOR_NAME,
+      provider: 'openai',
+      enabledModels: [PINNED_MODEL],
+    });
+    await pinSubagentModel(PINNED_MODEL);
+
+    const result = await runSubagentTurn(delegationInput());
+
+    expect(result.error).toEqual({ code: 'FAILED', message: expected });
+    expect(result.summary).toBe(expected);
+  });
+});
+
 /**
  * Names the connector from the database after the provider already failed. That
  * lookup is best effort: when it throws, the user still needs to hear that the
