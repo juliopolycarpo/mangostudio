@@ -156,7 +156,9 @@ function gitStateQueryOptions(chatId: string) {
   return queryOptions({
     queryKey: gitStateKeys.detail(chatId),
     queryFn: () => unwrapApi(client.api.git.state.get({ query: { chatId } })),
-    refetchOnWindowFocus: true,
+    // An edit made in an editor is announced by no realtime event, and coming back
+    // from one often takes less than the stale time.
+    refetchOnWindowFocus: 'always',
   });
 }
 

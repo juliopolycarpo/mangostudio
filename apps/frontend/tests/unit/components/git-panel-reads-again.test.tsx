@@ -70,6 +70,17 @@ describe('Repository panel after Git work outside it', () => {
     expect(api.reads.state, 'state reads after the second opening, expected 2').toBe(2);
   });
 
+  // Editing in another window takes less than the stale time, and nothing announces it.
+  it('reads the state again when the window is returned to, however fresh it is', async () => {
+    render(<Rail shown />);
+    await currentBranch('main');
+
+    api.repository.branch = 'feature';
+    window.dispatchEvent(new window.Event('visibilitychange'));
+
+    await currentBranch('feature');
+  });
+
   it('reads an earlier history again after the panel was closed', async () => {
     const user = userEvent.setup();
     const view = render(<Rail shown />);
