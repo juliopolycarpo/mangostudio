@@ -4,12 +4,11 @@
 
 import OpenAI from 'openai';
 
-import { getOrCreateCachedClient } from '../core/client-cache';
+import { createClientCache } from '../core/client-cache';
 import { PROVIDER_PROBE_TIMEOUT_MS, withProviderProbe } from '../core/probe-timeout';
-import { recordProviderCacheHit, recordProviderCacheMiss } from '../core/provider-observability';
 
 const BASE_URL = 'https://api.openai.com/v1';
-const clientCache = new Map<string, OpenAI>();
+const clientCache = createClientCache<OpenAI>('openai');
 
 interface OpenAIClientOptions {
   readonly timeoutMs?: number;
@@ -41,8 +40,7 @@ export function createOpenAIClient(
   ctx: OpenAIAuthContext,
   options: OpenAIClientOptions = {}
 ): OpenAI {
-  return getOrCreateCachedClient(
-    clientCache,
+  return clientCache.getOrCreate(
     createCacheKey(ctx, options),
     () =>
       new OpenAI({
@@ -52,11 +50,7 @@ export function createOpenAIClient(
         ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
         ...(ctx.organizationId ? { organization: ctx.organizationId } : {}),
         ...(ctx.projectId ? { project: ctx.projectId } : {}),
-      }),
-    {
-      onHit: () => recordProviderCacheHit('openai', 'sdk-client'),
-      onMiss: () => recordProviderCacheMiss('openai', 'sdk-client'),
-    }
+      })
   );
 }
 

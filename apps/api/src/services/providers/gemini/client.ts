@@ -5,10 +5,9 @@
 
 import { GoogleGenAI } from '@google/genai/web';
 
-import { getOrCreateCachedClient } from '../core/client-cache';
-import { recordProviderCacheHit, recordProviderCacheMiss } from '../core/provider-observability';
+import { createClientCache } from '../core/client-cache';
 
-const clientCache = new Map<string, GoogleGenAI>();
+const clientCache = createClientCache<GoogleGenAI>('gemini');
 
 /**
  * `@google/genai` 3.0 defaults the Gemini Developer API to `v1`, which lacks the
@@ -19,14 +18,9 @@ export const GEMINI_API_VERSION = 'v1beta';
 
 /** Creates or reuses an API-key client. Example: createGeminiClient(resolvedApiKey). */
 export function createGeminiClient(apiKey: string): GoogleGenAI {
-  return getOrCreateCachedClient(
-    clientCache,
+  return clientCache.getOrCreate(
     apiKey,
-    () => new GoogleGenAI({ apiKey, apiVersion: GEMINI_API_VERSION }),
-    {
-      onHit: () => recordProviderCacheHit('gemini', 'sdk-client'),
-      onMiss: () => recordProviderCacheMiss('gemini', 'sdk-client'),
-    }
+    () => new GoogleGenAI({ apiKey, apiVersion: GEMINI_API_VERSION })
   );
 }
 
