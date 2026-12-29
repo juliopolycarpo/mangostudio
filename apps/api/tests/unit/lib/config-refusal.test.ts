@@ -4,9 +4,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 
 import {
   ConfigFileError,
@@ -151,39 +151,43 @@ describe('a key of the wrong type', () => {
 });
 
 describe('a configured path', () => {
+  // Resolved, so that they name the current drive on Windows.
+  const root = resolve('/');
+  const homeDir = resolve('/home/me');
+  const checkout = resolve('/checkout');
+  const configDir = join(homeDir, '.mango');
+  const intended = join(configDir, 'data', 'db.sqlite');
+  const old = join(root, 'data', 'db.sqlite');
   const at = (standalone: boolean, existing: string[] = []) => ({
-    configDir: '/home/me/.mango',
-    homeDir: '/home/me',
-    sourceRoot: standalone ? '/' : '/checkout',
+    configDir,
+    homeDir,
+    sourceRoot: standalone ? root : checkout,
     standalone,
     exists: (path: string) => existing.includes(path),
   });
 
   it('expands ~', () => {
-    expect(resolveUserPath('~/db.sqlite', at(true))).toEqual({ path: '/home/me/db.sqlite' });
-    expect(resolveUserPath('~', at(false))).toEqual({ path: '/home/me' });
+    expect(resolveUserPath('~/db.sqlite', at(true))).toEqual({ path: `${homeDir}/db.sqlite` });
+    expect(resolveUserPath('~', at(false))).toEqual({ path: homeDir });
   });
 
   it('is relative to the config folder in the binary and to the checkout from source', () => {
     expect(resolveUserPath('./data/db.sqlite', at(true))).toEqual({
-      path: '/home/me/.mango/data/db.sqlite',
+      path: intended,
     });
     expect(resolveUserPath('./data/db.sqlite', at(false))).toEqual({
-      path: '/checkout/data/db.sqlite',
+      path: join(checkout, 'data', 'db.sqlite'),
     });
   });
 
   it('keeps the old location while only it holds the data', () => {
-    expect(resolveUserPath('./data/db.sqlite', at(true, ['/data/db.sqlite']))).toEqual({
-      path: '/data/db.sqlite',
-      replaces: '/home/me/.mango/data/db.sqlite',
+    expect(resolveUserPath('./data/db.sqlite', at(true, [old]))).toEqual({
+      path: old,
+      replaces: intended,
     });
-    expect(
-      resolveUserPath(
-        './data/db.sqlite',
-        at(true, ['/data/db.sqlite', '/home/me/.mango/data/db.sqlite'])
-      )
-    ).toEqual({ path: '/home/me/.mango/data/db.sqlite' });
+    expect(resolveUserPath('./data/db.sqlite', at(true, [old, intended]))).toEqual({
+      path: intended,
+    });
   });
 
   it('expands ~ in config.toml when the config is loaded', () => {
@@ -192,8 +196,6 @@ describe('a configured path', () => {
 
     const { database } = loadConfig(configPath);
 
-    expect(database.path).toEndWith(name);
-    expect(database.path).not.toContain('~');
-    expect(existsSync(database.path)).toBe(false);
+    expect(database.path).toBe(`${homedir()}/${name}`);
   });
 });
