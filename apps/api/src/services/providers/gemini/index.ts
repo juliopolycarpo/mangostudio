@@ -31,7 +31,6 @@ import {
 import { generateGeminiText, generateGeminiTextStream } from './text';
 
 interface PreparedGeminiRuntime {
-  readonly apiKey: string;
   readonly client: ReturnType<typeof createGeminiClient>;
 }
 
@@ -39,11 +38,7 @@ async function loadPreparedRuntime(
   userId: string,
   modelName?: string
 ): Promise<PreparedGeminiRuntime> {
-  const apiKey = await getResolvedGeminiApiKey(userId, modelName);
-  return {
-    apiKey,
-    client: createGeminiClient(apiKey),
-  };
+  return { client: createGeminiClient(await getResolvedGeminiApiKey(userId, modelName)) };
 }
 
 const lifecycle = createProviderLifecycle<PreparedGeminiRuntime>({

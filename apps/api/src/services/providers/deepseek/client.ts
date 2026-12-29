@@ -1,13 +1,12 @@
 import OpenAI from 'openai';
 
 import { validateBaseUrl } from '../core/base-url-policy';
-import { getOrCreateCachedClient } from '../core/client-cache';
-import { recordProviderCacheHit, recordProviderCacheMiss } from '../core/provider-observability';
+import { createClientCache } from '../core/client-cache';
 import { fetchDeepSeekModels } from './model-catalog';
 import { normalizeDeepSeekBaseUrl } from './options';
 
 type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
-const clientCache = new Map<string, OpenAI>();
+const clientCache = createClientCache<OpenAI>('deepseek');
 
 export interface DeepSeekClientConfig {
   apiKey: string;
@@ -26,18 +25,13 @@ function createCacheKey(config: DeepSeekClientConfig): string {
  */
 export function createDeepSeekClient(config: DeepSeekClientConfig): OpenAI {
   const baseUrl = normalizeDeepSeekBaseUrl(config.baseUrl);
-  return getOrCreateCachedClient(
-    clientCache,
+  return clientCache.getOrCreate(
     createCacheKey(config),
     () =>
       new OpenAI({
         apiKey: config.apiKey,
         baseURL: baseUrl,
-      }),
-    {
-      onHit: () => recordProviderCacheHit('deepseek', 'sdk-client'),
-      onMiss: () => recordProviderCacheMiss('deepseek', 'sdk-client'),
-    }
+      })
   );
 }
 

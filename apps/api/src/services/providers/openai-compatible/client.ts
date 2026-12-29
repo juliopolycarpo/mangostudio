@@ -5,10 +5,9 @@
 
 import OpenAI from 'openai';
 
-import { getOrCreateCachedClient } from '../core/client-cache';
-import { recordProviderCacheHit, recordProviderCacheMiss } from '../core/provider-observability';
+import { createClientCache } from '../core/client-cache';
 
-const clientCache = new Map<string, OpenAI>();
+const clientCache = createClientCache<OpenAI>('openai-compatible');
 
 interface CompatibleClientOptions {
   readonly timeoutMs?: number;
@@ -33,8 +32,7 @@ export function createCompatibleClient(
   baseUrl: string,
   options: CompatibleClientOptions = {}
 ): OpenAI {
-  return getOrCreateCachedClient(
-    clientCache,
+  return clientCache.getOrCreate(
     createCacheKey(apiKey, baseUrl, options),
     () =>
       new OpenAI({
@@ -42,10 +40,6 @@ export function createCompatibleClient(
         baseURL: baseUrl,
         ...(options.timeoutMs ? { timeout: options.timeoutMs } : {}),
         ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
-      }),
-    {
-      onHit: () => recordProviderCacheHit('openai-compatible', 'sdk-client'),
-      onMiss: () => recordProviderCacheMiss('openai-compatible', 'sdk-client'),
-    }
+      })
   );
 }

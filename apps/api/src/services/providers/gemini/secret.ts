@@ -3,9 +3,8 @@
  * Connector CRUD lives in modules/connectors.
  */
 
-import { withAbortTimeout } from '../core/probe-timeout';
+import { withProviderProbe } from '../core/probe-timeout';
 import { keyCheckReasonOf, ProviderKeyCheckError } from '../core/provider-key-check';
-import { recordProviderProbeTimeout } from '../core/provider-observability';
 import { createProviderSecretService, ProviderApiKeyMissingError } from '../core/secret-service';
 import { GEMINI_API_VERSION } from './client';
 
@@ -29,20 +28,13 @@ export async function validateGeminiApiKey(
 ): Promise<void> {
   let response: Response;
   try {
-    response = await withAbortTimeout(
+    response = await withProviderProbe(
+      { provider: 'gemini', operation: 'healthcheck', message: 'Gemini API validation timed out.' },
       (signal) =>
         fetchImpl(GEMINI_VALIDATION_URL, {
           method: 'GET',
           headers: { 'x-goog-api-key': apiKey },
           signal,
-        }),
-      'Gemini API validation timed out.',
-      undefined,
-      () =>
-        recordProviderProbeTimeout({
-          provider: 'gemini',
-          operation: 'healthcheck',
-          message: 'Gemini API validation timed out.',
         })
     );
   } catch (error) {

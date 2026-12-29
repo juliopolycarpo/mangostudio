@@ -11,8 +11,7 @@ import {
   listModelsFromSources,
   withModelCache,
 } from '../core/model-cache';
-import { PROVIDER_PROBE_TIMEOUT_MS, withAbortTimeout } from '../core/probe-timeout';
-import { recordProviderProbeTimeout } from '../core/provider-observability';
+import { PROVIDER_PROBE_TIMEOUT_MS, withProviderProbe } from '../core/probe-timeout';
 import { createProviderSecretService, type UsableConnector } from '../core/secret-service';
 import type { ModelInfo } from '../types';
 import { createOpenAIClient, type OpenAIAuthContext } from './client';
@@ -144,16 +143,9 @@ async function listConnectorModels(connector: UsableConnector): Promise<ModelInf
       timeoutMs: PROVIDER_PROBE_TIMEOUT_MS,
       maxRetries: 0,
     });
-    const modelsPage = await withAbortTimeout(
-      (signal) => client.models.list({ signal }),
-      'OpenAI model listing timed out.',
-      PROVIDER_PROBE_TIMEOUT_MS,
-      () =>
-        recordProviderProbeTimeout({
-          provider: 'openai',
-          operation: 'model-list',
-          message: 'OpenAI model listing timed out.',
-        })
+    const modelsPage = await withProviderProbe(
+      { provider: 'openai', operation: 'model-list', message: 'OpenAI model listing timed out.' },
+      (signal) => client.models.list({ signal })
     );
     for await (const model of modelsPage) {
       if (

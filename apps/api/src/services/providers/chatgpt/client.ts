@@ -11,11 +11,10 @@ import OpenAI from 'openai';
 
 import { getConfig } from '../../../lib/config';
 import type { ChatGptTokenBundle } from '../../../modules/connectors/infrastructure/chatgpt/oauth-client';
-import { getOrCreateCachedClient } from '../core/client-cache';
-import { recordProviderCacheHit, recordProviderCacheMiss } from '../core/provider-observability';
+import { createClientCache } from '../core/client-cache';
 import { captureChatGptUsageHeaders } from './usage';
 
-const clientCache = new Map<string, OpenAI>();
+const clientCache = createClientCache<OpenAI>('chatgpt');
 
 /**
  * Creates (or reuses) an SDK client for a token bundle. The cache key includes
@@ -25,8 +24,7 @@ export function createChatGptClient(bundle: ChatGptTokenBundle): OpenAI {
   const baseURL = getConfig().chatgpt.apiBaseUrl;
   const cacheKey = [bundle.accountId, bundle.accessToken, baseURL].join('\u0000');
 
-  return getOrCreateCachedClient(
-    clientCache,
+  return clientCache.getOrCreate(
     cacheKey,
     () =>
       new OpenAI({
@@ -40,11 +38,7 @@ export function createChatGptClient(bundle: ChatGptTokenBundle): OpenAI {
           captureChatGptUsageHeaders(bundle.accountId, response.headers);
           return response;
         },
-      }),
-    {
-      onHit: () => recordProviderCacheHit('chatgpt', 'sdk-client'),
-      onMiss: () => recordProviderCacheMiss('chatgpt', 'sdk-client'),
-    }
+      })
   );
 }
 

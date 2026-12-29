@@ -4,16 +4,11 @@
 
 import OpenAI from 'openai';
 
-import { getOrCreateCachedClient } from '../core/client-cache';
-import { PROVIDER_PROBE_TIMEOUT_MS, withAbortTimeout } from '../core/probe-timeout';
-import {
-  recordProviderCacheHit,
-  recordProviderCacheMiss,
-  recordProviderProbeTimeout,
-} from '../core/provider-observability';
+import { createClientCache } from '../core/client-cache';
+import { PROVIDER_PROBE_TIMEOUT_MS, withProviderProbe } from '../core/probe-timeout';
 
 const BASE_URL = 'https://api.openai.com/v1';
-const clientCache = new Map<string, OpenAI>();
+const clientCache = createClientCache<OpenAI>('openai');
 
 interface OpenAIClientOptions {
   readonly timeoutMs?: number;
@@ -45,8 +40,7 @@ export function createOpenAIClient(
   ctx: OpenAIAuthContext,
   options: OpenAIClientOptions = {}
 ): OpenAI {
-  return getOrCreateCachedClient(
-    clientCache,
+  return clientCache.getOrCreate(
     createCacheKey(ctx, options),
     () =>
       new OpenAI({
@@ -56,11 +50,7 @@ export function createOpenAIClient(
         ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
         ...(ctx.organizationId ? { organization: ctx.organizationId } : {}),
         ...(ctx.projectId ? { project: ctx.projectId } : {}),
-      }),
-    {
-      onHit: () => recordProviderCacheHit('openai', 'sdk-client'),
-      onMiss: () => recordProviderCacheMiss('openai', 'sdk-client'),
-    }
+      })
   );
 }
 
@@ -75,15 +65,8 @@ export async function validateOpenAIAuthContext(ctx: OpenAIAuthContext): Promise
     timeoutMs: PROVIDER_PROBE_TIMEOUT_MS,
     maxRetries: 0,
   });
-  await withAbortTimeout(
-    (signal) => client.models.list({ signal }),
-    'OpenAI API validation timed out.',
-    PROVIDER_PROBE_TIMEOUT_MS,
-    () =>
-      recordProviderProbeTimeout({
-        provider: 'openai',
-        operation: 'healthcheck',
-        message: 'OpenAI API validation timed out.',
-      })
+  await withProviderProbe(
+    { provider: 'openai', operation: 'healthcheck', message: 'OpenAI API validation timed out.' },
+    (signal) => client.models.list({ signal })
   );
 }
