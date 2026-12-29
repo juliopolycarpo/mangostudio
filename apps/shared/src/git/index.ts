@@ -60,6 +60,7 @@ export {
   type GitFetchBody,
   GitFetchBodySchema,
   type GitFileChange,
+  type GitOperation,
   GitFileChangeSchema,
   type GitFileStatus,
   GitFileStatusSchema,

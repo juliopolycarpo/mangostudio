@@ -7,6 +7,7 @@ import {
   isGitAvailable,
   runGit,
 } from '../infrastructure/git-cli';
+import { readGitOperation } from './git-operation';
 import { readPushTarget } from './git-push-target';
 import { resolveRepoKey } from './git-repo-key';
 
@@ -44,6 +45,33 @@ export async function getRepoRoot(
   }
 }
 
+export interface RepoLocation {
+  /** The top of the working tree. */
+  readonly root: string;
+  /** This worktree's own git directory, where Git keeps what is in progress. */
+  readonly gitDir: string;
+}
+
+/** {@link getRepoRoot} with the git directory, from the same Git process. */
+export async function getRepoLocation(
+  workdir: string,
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
+): Promise<RepoLocation | null> {
+  try {
+    const result = await runGit(['rev-parse', '--show-toplevel', '--absolute-git-dir'], {
+      cwd: workdir,
+      signal,
+      ...selection,
+    });
+    const [root = '', gitDir = ''] = result.stdout.split(/\r?\n/);
+    return { root, gitDir };
+  } catch (error) {
+    if (isMissingRepository(error)) return null;
+    throw error;
+  }
+}
+
 /** Reads `git status`, limited to `pathspecs` when there are any. */
 export async function getRepoStatus(
   root: string,
@@ -75,27 +103,18 @@ async function withPushTarget(
   return pushTarget ? { ...status, branch: { ...status.branch, pushTarget } } : status;
 }
 
-/**
- * The status the Git panel shows. Conflicts all resolved to this branch's side
- * leave `git status` with nothing of the merge to list while it still waits for
- * its commit. So when nothing is staged or conflicted, whatever else has
- * changed, Git is also asked for a merge in progress.
- */
+/** The status the Git panel shows: `git status`, the push target and the operation in progress. */
 export async function getWorktreeStatus(
-  root: string,
+  { root, gitDir }: RepoLocation,
   signal: AbortSignal | undefined,
   selection: GitRuntimeSelection
 ): Promise<GitStatus> {
   const listed = await getRepoStatus(root, signal, selection);
-  const status = await withPushTarget(listed, root, signal, selection);
-  if (status.staged.length > 0 || status.conflicted.length > 0) return status;
-  const mergeHead = await runGit(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], {
-    cwd: root,
-    signal,
-    acceptedExitCodes: [1],
-    ...selection,
-  });
-  return mergeHead.exitCode === 0 ? { ...status, mergePending: true } : status;
+  const [status, operation] = await Promise.all([
+    withPushTarget(listed, root, signal, selection),
+    readGitOperation(gitDir, selection, signal),
+  ]);
+  return operation ? { ...status, operation } : status;
 }
 
 export async function getRepoState(
@@ -105,13 +124,14 @@ export async function getRepoState(
 ): Promise<GitRepoState> {
   if (!(await isGitAvailable(selection))) return { state: 'git-unavailable' };
 
-  const root = await getRepoRoot(workdir, signal, selection);
-  if (!root) return { state: 'not-a-repo', workdir };
+  const location = await getRepoLocation(workdir, signal, selection);
+  if (!location) return { state: 'not-a-repo', workdir };
+  const { root } = location;
 
   // The key read is independent of the status read, so they overlap; a failed
   // key resolves to `undefined` and costs the state nothing.
   const [status, repoKey] = await Promise.all([
-    getWorktreeStatus(root, signal, selection),
+    getWorktreeStatus(location, signal, selection),
     resolveRepoKey(selection, root),
   ]);
   return {

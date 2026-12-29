@@ -391,7 +391,12 @@ async function guardWrite<T>(
   } catch (error) {
     const setupFailure = githubSetupFailure(error, set);
     if (setupFailure) return setupFailure;
-    if (error instanceof GitWriteError && error.code === ERROR_CODES.DETACHED_COMMITS) {
+    // The refusals of `refuseToLoseDetachedHead`, which a person can act on.
+    if (
+      error instanceof GitWriteError &&
+      (error.code === ERROR_CODES.DETACHED_COMMITS ||
+        error.code === ERROR_CODES.GIT_OPERATION_UNFINISHED)
+    ) {
       return apiErrorStatus(error.status, gitWriteErrorBody(error));
     }
     if (error instanceof GithubPushError) {

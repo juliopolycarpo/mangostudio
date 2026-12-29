@@ -91,6 +91,11 @@ const PUBLISHED: [ErrorCode, string, string][] = [
     'Git operation not finished',
   ],
   [
+    'GIT_CONFLICTS_UNRESOLVED',
+    'https://mangostudio.dev/problems/git-conflicts-unresolved',
+    'Files in conflict',
+  ],
+  [
     'CONFLICT_MARKERS',
     'https://mangostudio.dev/problems/conflict-markers',
     'Conflict markers left',

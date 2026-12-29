@@ -708,9 +708,14 @@ plus workdir resolution) and `gitWriteError()` (typed failures), and declares th
   forced branch delete the `details.tip` of the `BRANCH_NOT_MERGED` refusal, a worktree removal
   the listed `head`. A mismatch is a 409, never a silent overwrite.
 - Staging tells Git that a conflict is resolved, so `/stage` answers `CONFLICT_MARKERS` for a
-  conflicted file that still has markers unless the body says `withConflictMarkers`. A stash is
-  refused with `GIT_OPERATION_UNFINISHED` while a merge, cherry-pick or revert waits for its
-  commit, because `git stash push` would drop it.
+  conflicted file that still has markers unless the body says `withConflictMarkers`.
+- `application/git-operation.ts` reports the merge, cherry-pick, revert, rebase or `git am` in
+  progress (`status.operation`), from the files in the worktree's own git directory, in one
+  `git grep`. `replaying` marks a rebase or `git am` stopped on a commit it has not made. With
+  `GIT_OPERATION_UNFINISHED`: a commit is refused while replaying (only `--continue` keeps the
+  author); a stash is refused while replaying and during a merge, cherry-pick or revert; a switch,
+  a remote checkout, `gh pr checkout` and a new branch that would be switched to are refused during
+  any of them. A stash with conflicted files answers `GIT_CONFLICTS_UNRESOLVED`.
 - `/push` takes `GitPushBodySchema`, whose `force` is the remote commit the user agreed to
   replace, reported by the refused push. It becomes `--force-with-lease=<ref>:<commit>`; a
   plain `--force` is not expressible on the wire and is never constructed.

@@ -1403,7 +1403,7 @@ describe('GitPanel', () => {
         untracked: [],
         conflicted: [],
         clean: true,
-        mergePending: true,
+        operation: { kind: 'merge' },
       },
     });
 
@@ -1430,7 +1430,7 @@ describe('GitPanel', () => {
         untracked: [{ path: 'notes.txt', status: 'untracked' }],
         conflicted: [],
         clean: false,
-        mergePending: true,
+        operation: { kind: 'merge' },
       },
     });
 

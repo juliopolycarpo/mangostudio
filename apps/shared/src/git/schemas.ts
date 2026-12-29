@@ -51,6 +51,26 @@ export const GitBranchInfoSchema = Type.Object({
 
 const GitFileChangesSchema = ReadonlyArraySchema(GitFileChangeSchema);
 
+/**
+ * What Git left waiting in the worktree. `am` is `git am`; `git rebase --apply`
+ * is a `rebase`.
+ */
+const GitOperationSchema = Type.Object({
+  kind: Type.Union([
+    Type.Literal('merge'),
+    Type.Literal('cherry-pick'),
+    Type.Literal('revert'),
+    Type.Literal('rebase'),
+    Type.Literal('am'),
+  ]),
+  /**
+   * A rebase or `git am` stopped on a commit it has not made. Only `--continue`
+   * keeps that commit's author and message, so the hub refuses to commit or
+   * stash here. Absent at an `edit` or `break` stop.
+   */
+  replaying: Type.Optional(Type.Literal(true)),
+});
+
 export const GitStatusSchema = Type.Object({
   branch: GitBranchInfoSchema,
   staged: GitFileChangesSchema,
@@ -59,10 +79,10 @@ export const GitStatusSchema = Type.Object({
   conflicted: GitFileChangesSchema,
   clean: Type.Boolean(),
   /**
-   * A merge waits for its commit while nothing is staged or conflicted, so no
-   * other field says that there is something to commit.
+   * The operation in progress, also on a clean tree. A merge with nothing staged
+   * or conflicted still needs its commit, and no other field says so.
    */
-  mergePending: Type.Optional(Type.Literal(true)),
+  operation: Type.Optional(GitOperationSchema),
 });
 
 const GitOpenRepoStateSchema = Type.Object({
@@ -495,6 +515,7 @@ export const RemoveWorktreeBodySchema = Type.Object({
 export type GitFileStatus = Static<typeof GitFileStatusSchema>;
 export type GitFileChange = Static<typeof GitFileChangeSchema>;
 export type GitBranchInfo = Static<typeof GitBranchInfoSchema>;
+export type GitOperation = Static<typeof GitOperationSchema>;
 export type GitStatus = Static<typeof GitStatusSchema>;
 export type GitRepoState = Static<typeof GitRepoStateSchema>;
 export type GitStateQuery = Static<typeof GitStateQuerySchema>;
