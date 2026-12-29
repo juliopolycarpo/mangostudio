@@ -71,6 +71,8 @@ export const ModelCatalogResponseSchema = Type.Object({
   status: ModelCatalogStatusSchema,
   lastSyncedAt: Type.Optional(Type.Number()),
   error: Type.Optional(Type.String()),
+  /** A provider's list failed or is partial; ask again soon for the whole one. */
+  incomplete: Type.Optional(Type.Boolean()),
   allModels: Type.Array(ModelOptionSchema),
   textModels: Type.Array(ModelOptionSchema),
   imageModels: Type.Array(ModelOptionSchema),

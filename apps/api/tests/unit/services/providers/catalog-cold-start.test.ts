@@ -318,6 +318,82 @@ describe('an enabled model its provider no longer lists', () => {
   });
 });
 
+describe('a provider whose list could not be read', () => {
+  const USER = 'user-offline-start';
+  const ENABLED = 'gpt-4o';
+
+  /** Named fake: one OpenAI connector with `ENABLED`, listing whatever `openai` says. */
+  function createOfflineStartCatalog() {
+    // Not 0, which the catalog reads as "never synced".
+    let clock = 1;
+    const listed: ModelInfo = { ...MOCK_MODEL, modelId: ENABLED, provider: 'openai' };
+    const openai = { offline: true, rejects: false };
+    const service = createUnifiedModelCatalogService({
+      now: () => clock,
+      listProviders: () => ['gemini', 'openai'],
+      getProviderFn: (type) =>
+        ({
+          // Like `withModelCache`: an empty stand-in, or a call that rejects.
+          listModels: () => {
+            // Gemini answers, so that the catalog has a cached list to recalculate from.
+            if (type === 'gemini') return Promise.resolve([MOCK_MODEL]);
+            if (!openai.offline) return Promise.resolve([listed]);
+            return openai.rejects ? Promise.reject(new Error('timed out')) : Promise.resolve([]);
+          },
+          isModelListIncomplete: () => type === 'openai' && openai.offline && !openai.rejects,
+          describeUnlistedModel: (modelId: string) => ({ ...listed, modelId }),
+        }) as unknown as AIProvider,
+      listAllSecretMetadataFn: () =>
+        Promise.resolve([
+          { provider: 'openai', enabledModels: JSON.stringify([ENABLED]) },
+        ] as unknown as SecretMetadataRow[]),
+    });
+    return {
+      openai,
+      service,
+      advance: (ms: number) => {
+        clock += ms;
+      },
+    };
+  }
+
+  it.each([
+    ['answers with an incomplete list', false],
+    ['rejects the call', true],
+  ])('keeps its enabled models and says so when it %s', async (_name, rejects) => {
+    const { service, openai } = createOfflineStartCatalog();
+    openai.rejects = rejects;
+
+    const catalog = await service.getUnifiedModelCatalog(USER);
+
+    expect(catalog.textModels.map((m) => m.modelId)).toEqual([ENABLED]);
+    expect(catalog.incomplete).toBe(true);
+  });
+
+  it('still says so after the enabled models change', async () => {
+    const { service } = createOfflineStartCatalog();
+    await service.refresh(USER);
+    service.recalculate(USER);
+
+    const catalog = await service.getUnifiedModelCatalog(USER);
+
+    expect(catalog.textModels.map((m) => m.modelId)).toEqual([ENABLED]);
+    expect(catalog.incomplete).toBe(true);
+  });
+
+  it('is whole again once the provider answers', async () => {
+    const { service, openai, advance } = createOfflineStartCatalog();
+    await service.getUnifiedModelCatalog(USER);
+
+    openai.offline = false;
+    advance(30_000);
+    const catalog = await service.refresh(USER);
+
+    expect(catalog.textModels.map((m) => m.modelId)).toEqual([ENABLED]);
+    expect(catalog.incomplete).toBe(false);
+  });
+});
+
 describe('unified catalog after a provider fails', () => {
   const HOUR_MS = 60 * 60 * 1000;
   const RETRY_MS = 30_000;
