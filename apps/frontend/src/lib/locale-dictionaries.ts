@@ -8,6 +8,7 @@ import type {
 } from '@mangostudio/shared/i18n';
 import { messages as en } from '@mangostudio/shared/i18n/en';
 
+import { readBrowserStorage } from '@/lib/browser-storage';
 import { isChunkFetchFailure } from '@/lib/retryable-lazy';
 import { staleBuildMonitor } from '@/lib/stale-build';
 
@@ -246,7 +247,7 @@ export const localeDictionaries: LocaleDictionaryStore = createLocaleDictionaryS
  * Usage: `const locale = detectLocale(); // 'pt-BR' for navigator.language 'pt-PT'`
  */
 export function detectLocale(): Locale {
-  const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
+  const stored = readBrowserStorage('localStorage', LOCALE_STORAGE_KEY);
   if (stored === 'pt-BR' || stored === 'en') return stored;
   if (navigator.language.startsWith('pt')) return 'pt-BR';
   return 'en';

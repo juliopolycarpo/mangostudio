@@ -1642,6 +1642,43 @@ describe('external turn controller', () => {
     });
   });
 
+  it('lets an approval be answered from a runtime whose clock is hours behind', async () => {
+    const { runtime, controller, approvals } = harness();
+    const running = startTurn(controller);
+    await waitForTurnStart(runtime);
+    const runtimeNow = Date.now() - 2 * 3_600_000;
+
+    const startedAt = Date.now();
+    runtime.emitEnvelope({
+      sessionId: runtime.sessionId(),
+      nativeTurnId: 'native-turn-1',
+      sequence: runtime.nextSequence(),
+      emittedAtMs: runtimeNow,
+      event: {
+        type: 'approval_requested',
+        request: {
+          requestId: 'req-1',
+          kind: 'command',
+          title: 'Run the migration',
+          options: [{ id: 'approve', isDestructive: false }],
+          expiresAtMs: runtimeNow + 60_000,
+        },
+      },
+    });
+    await waitFor(() => approvals.pendingCount(chatId) === 1, 'the approval to reach the registry');
+
+    await expect(
+      controller.answerApproval({ userId, chatId, requestId: 'req-1', optionId: 'approve' })
+    ).resolves.toMatchObject({ status: 'accepted' });
+    runtime.emit({ type: 'completed' });
+    await running;
+
+    const approval = (await readAssistantRow()).parts.find(
+      (part): part is ExternalApprovalPart => part.type === 'external_approval'
+    );
+    expect(approval?.expiresAtMs).toBeGreaterThanOrEqual(startedAt + 60_000);
+  });
+
   it('marks an approval outstanding at the end of a turn as expired', async () => {
     const { runtime, controller, approvals } = harness();
     const running = startTurn(controller);

@@ -81,7 +81,6 @@ function approvalPart(overrides: Partial<ExternalApprovalPart> = {}): ExternalAp
       { id: 'approve', rawLabel: 'Approve for this session', isDestructive: false },
       { id: 'deny', rawLabel: 'Deny', isDestructive: true },
     ],
-    // Far enough out that the local expiry timer never fires mid-test.
     expiresAtMs: Date.now() + 600_000,
     ...overrides,
   };
@@ -312,6 +311,23 @@ describe('external approval card', () => {
     expect(screen.getByText('Approve for this session')).toBeInTheDocument();
   });
 
+  it('stays answerable when this browser is ahead of the deadline', () => {
+    render(<ExternalApprovalCard part={approvalPart({ expiresAtMs: 1 })} chatId="chat-1" />);
+
+    for (const button of screen.getAllByRole('button')) expect(button).toBeEnabled();
+    expect(screen.queryByText(en.externalAgents.approval.expiredHint)).toBeNull();
+  });
+
+  it('renders expired once the hub refuses the answer as expired', async () => {
+    answerExternalApproval.mockResolvedValue({ status: 'rejected', reason: 'expired' });
+    render(<ExternalApprovalCard part={approvalPart()} chatId="chat-1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve for this session' }));
+
+    await screen.findByText(en.externalAgents.approval.expiredHint);
+    for (const button of screen.getAllByRole('button')) expect(button).toBeDisabled();
+  });
+
   it('keeps the accepted answer when the turn ends without echoing it', async () => {
     const { rerender } = render(<ExternalApprovalCard part={approvalPart()} chatId="chat-1" />);
     fireEvent.click(screen.getByRole('button', { name: 'Approve for this session' }));
@@ -392,7 +408,7 @@ describe('external approval card', () => {
   });
 
   it('stays answerable when the server rejects the decision', async () => {
-    answerExternalApproval.mockResolvedValue({ status: 'rejected', reason: 'expired' });
+    answerExternalApproval.mockResolvedValue({ status: 'rejected', reason: 'session-mismatch' });
     renderParts([turnPart({ status: 'active' }), approvalPart()]);
 
     fireEvent.click(screen.getByRole('button', { name: 'Approve for this session' }));
@@ -401,15 +417,6 @@ describe('external approval card', () => {
     // The vendor never received that authorization, so the card must not claim
     // it did — and the user must be able to try the other option.
     expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
-  });
-
-  it('goes inert once the approval outlives its own deadline', () => {
-    renderParts([
-      turnPart({ status: 'active' }),
-      approvalPart({ expiresAtMs: Date.now() - 1_000 }),
-    ]);
-    for (const button of screen.getAllByRole('button')) expect(button).toBeDisabled();
-    expect(screen.getByText(/Permission expired/i)).toBeInTheDocument();
   });
 
   it('renders a reloaded pending approval inert when it is not the live chat', () => {

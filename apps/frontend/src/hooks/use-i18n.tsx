@@ -17,6 +17,7 @@ import {
 } from 'react';
 
 import { StartupSpinner } from '@/components/layout/StartupSpinner';
+import { writeBrowserStorage } from '@/lib/browser-storage';
 import {
   type AnyFeatureMessages,
   detectLocale,
@@ -94,7 +95,7 @@ export function I18nProvider({ children, dictionaries = localeDictionaries }: I1
 
   const changeLocale = useCallback(
     (next: Locale) => {
-      localStorage.setItem(LOCALE_STORAGE_KEY, next);
+      writeBrowserStorage('localStorage', LOCALE_STORAGE_KEY, next);
       latestSwitch.current += 1;
       const request = latestSwitch.current;
       void dictionaries.load(next).then((resolved) => {

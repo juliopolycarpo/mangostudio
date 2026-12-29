@@ -156,12 +156,6 @@ export function useChatGptOAuth({ messages, onSuccess }: UseChatGptOAuthOptions)
 
     const poll = async () => {
       if (stopped || settled) return;
-      if (Date.now() >= session.expiresAt) {
-        settled = true;
-        fail(messages.chatgptExpiredError, 'expired');
-        return;
-      }
-
       try {
         const status = await getChatGptOAuthStatus(session.sessionId);
         if (stopped || settled) return;
@@ -181,7 +175,8 @@ export function useChatGptOAuth({ messages, onSuccess }: UseChatGptOAuthOptions)
         }
       } catch (err) {
         // A poll that failed says nothing about the sign-in, which runs on the
-        // hub until it expires. Only the hub not knowing the session ends it.
+        // hub until it expires. Only the hub not knowing the session ends it: its
+        // clock, not this browser's, decides expiry.
         const sessionGone = err instanceof ApiError && err.code === ERROR_CODES.NOT_FOUND;
         if (sessionGone && !stopped && !settled) fail(mapErrorMessage(err, messages));
       }

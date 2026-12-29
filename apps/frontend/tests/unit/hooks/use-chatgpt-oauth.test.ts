@@ -40,7 +40,6 @@ describe('useChatGptOAuth', () => {
     mockStartChatGptOAuth.mockResolvedValue({
       sessionId: 'session-1',
       authorizeUrl: 'https://chatgpt.example/authorize',
-      expiresAt: Date.now() + 60_000,
     });
     mockGetChatGptOAuthStatus.mockResolvedValue({
       status: 'completed',
@@ -94,7 +93,6 @@ describe('useChatGptOAuth', () => {
     mockStartChatGptOAuth.mockResolvedValue({
       sessionId: 'session-cleanup',
       authorizeUrl: 'https://chatgpt.example/authorize',
-      expiresAt: Date.now() + 60_000,
     });
     mockGetChatGptOAuthStatus.mockResolvedValue({ status: 'pending' });
 
@@ -133,7 +131,6 @@ describe('useChatGptOAuth', () => {
     answerStart({
       sessionId: 'session-late',
       authorizeUrl: 'https://chatgpt.example/authorize',
-      expiresAt: Date.now() + 60_000,
     });
     await started;
 
@@ -155,7 +152,8 @@ describe('useChatGptOAuth', () => {
       mockStartChatGptOAuth.mockResolvedValue({
         sessionId: 'session-1',
         authorizeUrl: 'https://chatgpt.example/authorize',
-        expiresAt: Date.now() + 5_000,
+        // A hub whose clock lags this browser's by more than the session lasts.
+        expiresAt: Date.now() - 1,
       });
       const hook = renderHook(() =>
         useChatGptOAuth({ messages: en.settings.connectors, onSuccess })
@@ -184,12 +182,13 @@ describe('useChatGptOAuth', () => {
       expect(onSuccess).toHaveBeenCalledWith('connector-1');
     });
 
-    it('stops waiting once the session has expired', async () => {
-      mockGetChatGptOAuthStatus.mockRejectedValue(new TypeError('Failed to fetch'));
+    it('waits until the hub says the session has expired', async () => {
+      mockGetChatGptOAuthStatus.mockResolvedValueOnce({ status: 'pending' });
+      mockGetChatGptOAuthStatus.mockResolvedValue({ status: 'expired' });
       const { result } = await startWaiting();
       expect(result.current.phase).toBe('waiting');
 
-      await advanceTimersByTimeAsync(6_000);
+      await advanceTimersByTimeAsync(2_000);
       expect(result.current.phase).toBe('expired');
       expect(result.current.error).toBe(en.settings.connectors.chatgptExpiredError);
     });

@@ -12,6 +12,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useToast } from '@/components/ui/Toast';
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { readBrowserStorage, writeBrowserStorage } from '@/lib/browser-storage';
 import { formatMessage } from '@/lib/i18n-format';
 
 import {
@@ -27,7 +28,7 @@ const STORAGE_KEY = 'mango.chatgpt-usage-alert-threshold';
 let alertState: UsageAlertState = EMPTY_USAGE_ALERT_STATE;
 
 function readStoredThreshold(): UsageAlertThreshold {
-  switch (window.localStorage.getItem(STORAGE_KEY)) {
+  switch (readBrowserStorage('localStorage', STORAGE_KEY)) {
     case 'off':
       return null;
     case '75':
@@ -77,7 +78,7 @@ export function useChatGptUsageAlerts(connectors: Connector[]) {
 
   const updateThreshold = useCallback((value: UsageAlertThreshold) => {
     setThreshold(value);
-    window.localStorage.setItem(STORAGE_KEY, value === null ? 'off' : String(value));
+    writeBrowserStorage('localStorage', STORAGE_KEY, value === null ? 'off' : String(value));
   }, []);
 
   return { threshold, updateThreshold };

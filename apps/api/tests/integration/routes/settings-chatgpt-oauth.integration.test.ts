@@ -131,7 +131,6 @@ async function startOAuthSession(
   const payload = (await response.json()) as {
     sessionId: string;
     authorizeUrl: string;
-    expiresAt: number;
   };
   expect(Value.Check(StartChatGptOAuthResponseSchema, payload)).toBe(true);
   return payload;
@@ -218,7 +217,6 @@ describe('chatgpt oauth routes', () => {
 
     const started = await startOAuthSession(app);
     expect(started.authorizeUrl.startsWith(`${fakeAuthBaseUrl}/oauth/authorize`)).toBe(true);
-    expect(started.expiresAt).toBeGreaterThan(Date.now());
 
     const authorizeUrl = new URL(started.authorizeUrl);
     expect(authorizeUrl.searchParams.get('code_challenge_method')).toBe('S256');
@@ -453,7 +451,7 @@ describe('chatgpt oauth routes', () => {
 
     expect(getChatGptOAuthStatus(TEST_USER.id, started.sessionId).status).toBe('pending');
 
-    currentTime = started.expiresAt + 1;
+    currentTime += 300_001;
     const status = getChatGptOAuthStatus(TEST_USER.id, started.sessionId, {
       now: () => currentTime,
     });

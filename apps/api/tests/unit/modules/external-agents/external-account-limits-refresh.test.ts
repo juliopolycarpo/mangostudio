@@ -81,6 +81,22 @@ describe('refreshExternalAccountLimits', () => {
     }
   });
 
+  it("stamps a refreshed snapshot with the hub's clock", async () => {
+    refreshAccountUsage.mockImplementationOnce(() => Promise.resolve({ limits: LIMITS }) as never);
+    writeExternalAccountLimitsCache.mockImplementationOnce(() => Promise.resolve() as never);
+    const startedAt = Date.now();
+
+    const result = await refreshExternalAccountLimits({
+      userId: 'user-1',
+      environmentId: 'local',
+      targetId: 'codex',
+      vendorAccountFingerprint: null,
+    });
+
+    expect(result?.observedAtMs).toBeGreaterThanOrEqual(startedAt);
+    expect(result?.windows).toEqual(LIMITS.windows);
+  });
+
   it('returns unknown when runtime-client acquisition fails', async () => {
     getRuntimeClient.mockImplementationOnce(() => Promise.reject(new Error('runtime down')));
 

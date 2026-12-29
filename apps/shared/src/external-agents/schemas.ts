@@ -414,7 +414,10 @@ export const ExternalApprovalRequestSchema = Type.Object(
       minItems: 1,
       maxItems: EXTERNAL_APPROVAL_MAX_OPTIONS,
     }),
-    /** Every approval expires; an unanswered one must not hold a turn open forever. */
+    /**
+     * Every approval expires; an unanswered one must not hold a turn open forever. The runtime
+     * sends it on its own clock, and the hub restates it on the hub's before using it.
+     */
     expiresAtMs: Type.Integer({ minimum: 0 }),
     truncated: Type.Optional(Type.Boolean()),
   },
