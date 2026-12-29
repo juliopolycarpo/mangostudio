@@ -217,7 +217,12 @@ export function BranchControl({
       <details
         ref={menuRef}
         className="relative"
-        onToggle={(event) => setMenuOpen(event.currentTarget.open)}
+        onToggle={(event) => {
+          const { open } = event.currentTarget;
+          setMenuOpen(open);
+          // A branch made in a terminal or editor since the last read belongs in the list.
+          if (open) void branches.refetch({ cancelRefetch: false });
+        }}
       >
         <summary
           ref={summaryRef}
