@@ -71,15 +71,20 @@ describe('commands with a config.toml that does not parse', () => {
     expect(exitCode).not.toBe(0);
   });
 
-  it.each([['version'], ['help'], ['status'], ['stop'], ['killserver']])(
-    'still runs %s',
-    (name) => {
-      const { exitCode, output } = runCli(name);
+  it.each([['version'], ['help'], ['stop'], ['killserver']])('still runs %s', (name) => {
+    const { exitCode, output } = runCli(name);
 
-      expect(output).not.toContain(REASON);
-      expect(exitCode).toBe(0);
-    }
-  );
+    expect(output).not.toContain(REASON);
+    expect(exitCode).toBe(0);
+  });
+
+  it('names the reason in status, which still succeeds', () => {
+    const { exitCode, output } = runCli('status');
+
+    expect(output).toContain('MangoStudio is not running.');
+    expect(output).toContain(REASON);
+    expect(exitCode).toBe(0);
+  });
 
   it.each([['logs'], ['open']])('runs %s as far as it goes without a hub', (name) => {
     expect(runCli(name).output).not.toContain(REASON);

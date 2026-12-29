@@ -16,15 +16,10 @@ const CONNECTION_LOST_MESSAGE = 'The connection to the model provider was lost. 
 /**
  * Bun's own error for a socket that dropped, which advises whoever wrote the
  * `fetch()` call. A vendor SDK passes it on untouched when the reply is already
- * streaming.
+ * streaming. Known by its text: most adapters report a failed turn as text, and
+ * its `ECONNRESET` code is gone by then.
  */
-function isProviderConnectionLost(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    getErrorCode(error) === 'ECONNRESET' &&
-    /fetch\(\)/.test(error.message)
-  );
-}
+const CONNECTION_LOST_TEXT = /socket connection was closed unexpectedly.*fetch\(\)/s;
 
 export interface TurnFailureDescription {
   /** The error's own text, for the hub log. */
@@ -43,7 +38,7 @@ export interface TurnFailureDescription {
 export function describeTurnFailure(error: unknown): TurnFailureDescription {
   const rawMessage = error instanceof Error ? error.message : 'Stream generation failed';
   const unavailable = isEnvironmentUnavailable(error) ? error : undefined;
-  const connectionLost = isProviderConnectionLost(error);
+  const connectionLost = CONNECTION_LOST_TEXT.test(rawMessage);
   // Not every caller logs the raw text, and this one is replaced.
   if (connectionLost) console.warn('[turn] provider connection lost:', rawMessage);
   // A deadline's own text names the provider and the limit; the transcript gets
