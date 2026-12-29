@@ -111,6 +111,11 @@ export function pendingAcknowledgements(
   );
 }
 
+/** Which text a copy holds: a converted one carries its source's hash apart. */
+function versionOf(location: RemovalLocation): string | undefined {
+  return location.comparableHash ?? location.contentHash;
+}
+
 /**
  * Whether removing this copy, given what else is marked, takes the last copy of
  * its version with it.
@@ -131,14 +136,15 @@ function eliminatesSelectedContentGroup(
   // The preview looked at copies this wizard never offers, so a `false` here
   // means one of those survives and no local reasoning can overturn it.
   if (!location.eliminatesContentGroup) return false;
-  if (location.contentHash === undefined) return false;
+  const version = versionOf(location);
+  if (version === undefined) return false;
   return !entry.locations.some(
     (candidate) =>
-      // A copy of the same bytes on another machine counts as a survivor just
+      // A copy of the same text on another machine counts as a survivor just
       // as much as one in another directory does.
       (candidate.locationId !== location.locationId ||
         candidate.environmentId !== location.environmentId) &&
-      candidate.contentHash === location.contentHash &&
+      versionOf(candidate) === version &&
       !draft.removing.has(
         removalKey(entry.resourceKey, candidate.environmentId, candidate.locationId)
       )
@@ -148,6 +154,7 @@ function eliminatesSelectedContentGroup(
 /** A version this selection leaves no copy of, with every marked copy of it. */
 export interface EliminatedGroup {
   readonly entry: RemovalPreviewEntry;
+  /** The version's hash: of the text, where a copy is a converted file. */
   readonly contentHash: string;
   readonly locations: readonly RemovalLocation[];
 }
@@ -163,7 +170,7 @@ export interface EliminatedGroup {
 export function eliminatedGroups(preview: RemovalPreview, draft: RemovalDraft): EliminatedGroup[] {
   const groups = new Map<string, EliminatedGroup & { readonly locations: RemovalLocation[] }>();
   for (const { entry, location } of plannedRemovals(preview, draft)) {
-    const { contentHash } = location;
+    const contentHash = versionOf(location);
     if (contentHash === undefined) continue;
     if (!eliminatesSelectedContentGroup(entry, location, draft)) continue;
     const key = `${entry.resourceKey}\u001f${contentHash}`;

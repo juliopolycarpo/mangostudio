@@ -778,7 +778,9 @@ function planAcknowledgement(
       `"${entry.resourceKey}" cannot both keep its divergence and write to a destination.`
     );
   }
-  const contentHashes = entry.sourceGroups.map((group) => group.contentHash);
+  const contentHashes = entry.sourceGroups.map(
+    (group) => group.comparableHash ?? group.contentHash
+  );
   // These came from each machine's runtime. Checked here so an unstorable
   // acknowledgement is refused before the writes, not after them.
   assertBoundedHashes(entry.resourceKey, contentHashes);

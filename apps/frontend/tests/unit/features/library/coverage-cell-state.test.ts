@@ -17,6 +17,7 @@ import {
   filterResources,
   majorityContentHash,
   presentTargetCount,
+  shadowedCopyComparison,
   summarizeCoverageByTarget,
 } from '../../../../src/features/library/format';
 import { fullCoverage, instance, resource } from './fixtures';
@@ -384,5 +385,35 @@ describe('summarizeCoverageByTarget', () => {
 
     expect(summaries.map((summary) => summary.targetId)).toEqual(['mangostudio', 'claude']);
     expect(summaries.every((summary) => summary.present === 0)).toBe(true);
+  });
+});
+
+describe('a converted copy grouped with its source', () => {
+  // Claude reads two locations: the source, and a copy whose file hash differs.
+  const converted = resource({
+    instances: [
+      instance({ locationId: 'agents-skills', contentHash: 'a3f9c1' }),
+      instance({ locationId: 'claude-skills', contentHash: 'wrapped' }),
+    ],
+    coverage: fullCoverage({
+      claude: {
+        state: 'shadowed',
+        effectiveLocationId: 'claude-skills',
+        shadowedLocationIds: ['agents-skills'],
+      },
+    }),
+    divergence: 'uniform',
+    contentGroups: [
+      { contentHash: 'a3f9c1', locationIds: ['agents-skills', 'claude-skills'], instanceCount: 2 },
+    ],
+  });
+  const cell = coverageCells(converted)[1];
+
+  it('is not drawn as divergent, and keeps its own file hash', () => {
+    expect(cell).toMatchObject({ state: 'only-here', contentHash: 'wrapped' });
+  });
+
+  it('compares as identical with its source', () => {
+    expect(shadowedCopyComparison(converted, cell, 'agents-skills')).toBe('identical');
   });
 });

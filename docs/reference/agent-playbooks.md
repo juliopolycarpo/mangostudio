@@ -347,6 +347,13 @@ backup data under a hub-supplied `backupRoot` — the exception to "runtime hold
 no durable user data". Retention policy is hub config; the path is a method
 parameter, never hardcoded on the runtime.
 
+**Versions are compared by text, files by hash.** A Cursor rule is the
+instruction under a generated header. The hub gives a `.mdc` whose header is
+exactly what `markdownToMdc` writes a `comparableHash`, the hash of the text
+under it (`comparable-content.ts`), and groups versions by it. An edited header
+is a difference. `contentHash` stays the hash of the file: writes, backups and
+expected-hash checks use nothing else.
+
 Five rules hold the write boundary, and each exists because the alternative
 fails silently:
 

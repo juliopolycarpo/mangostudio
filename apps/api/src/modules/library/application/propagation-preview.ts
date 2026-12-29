@@ -34,7 +34,6 @@ import {
   type PropagationSourceGroup,
   type ResourceFormat,
   type ResourceKind,
-  type ValidLibraryInstance,
 } from '@mangostudio/shared/library';
 import {
   DIRECTORY_HASHED_RESOURCE_KINDS,
@@ -59,6 +58,7 @@ import {
   acknowledgedResourceKeys,
   findUnverifiedLibraryCopy,
 } from './conflict-resolution';
+import { comparableHashAt, groupByVersion } from './divergence';
 import {
   type EnvironmentLibraryScan,
   environmentLibraryService,
@@ -334,6 +334,7 @@ function buildPreviewEntry(
       (resource?.instances ?? []).map((instance) => ({
         environmentId: snapshot.environmentId,
         instance,
+        comparableHash: resource && comparableHashAt(resource, instance),
       }))
     )
   );
@@ -370,21 +371,23 @@ function buildPreviewEntry(
           // A location stores exactly one kind, so propagating a skill never even
           // offers the subagent directories as destinations.
           .filter((location) => location.kind === ref.kind)
-          .map((location) =>
-            buildDestination(
+          .map((location) => {
+            const current = instanceByLocation.get(location.id);
+            return buildDestination(
               ref,
               snapshot,
               sourceGroups,
               location,
               enabledLocationIds.has(location.id),
               snapshot.statuses.get(location.id),
-              instanceByLocation.get(location.id),
+              current,
+              resource && current && comparableHashAt(resource, current),
               adapters,
               agentAvailable,
               sourceDomains,
               usesDirectoryHash
-            )
-          )
+            );
+          })
       );
     }),
   };
@@ -436,36 +439,50 @@ interface PlacedInstance {
  * copy has no content to propagate, and it must never present itself as a
  * candidate winner.
  */
-function buildSourceGroups(placed: readonly PlacedInstance[]): PropagationSourceGroup[] {
-  const byHash = new Map<string, { environmentId: string; instance: ValidLibraryInstance }[]>();
-  for (const { environmentId, instance } of placed) {
-    if (!instance.valid) continue;
-    const members = byHash.get(instance.contentHash) ?? [];
-    members.push({ environmentId, instance });
-    byHash.set(instance.contentHash, members);
-  }
+function buildSourceGroups(
+  placed: readonly (PlacedInstance & { readonly comparableHash?: string })[]
+): PropagationSourceGroup[] {
+  // Deterministic winner-source: sorting by machine then location means two
+  // previews of the same disks name the same copy to read the bytes from.
+  const ordered = placed
+    .flatMap(({ environmentId, instance, comparableHash }) =>
+      instance.valid
+        ? [{ environmentId, instance, comparableHash, contentHash: instance.contentHash }]
+        : []
+    )
+    .sort(
+      (left, right) =>
+        compareText(left.environmentId, right.environmentId) ||
+        compareText(left.instance.locationId, right.instance.locationId)
+    );
 
-  return [...byHash]
-    .map(([contentHash, members]) => {
-      // Deterministic winner-source: sorting by machine then location means two
-      // previews of the same disks name the same copy to read the bytes from.
-      const ordered = [...members].sort(
-        (left, right) =>
-          compareText(left.environmentId, right.environmentId) ||
-          compareText(left.instance.locationId, right.instance.locationId)
-      );
-      const source = ordered[0];
+  return groupByVersion(ordered)
+    .map(({ version, contentHash, members }) => {
+      const [source] = members;
       return {
         contentHash,
-        placements: ordered.map((member) => ({
-          environmentId: member.environmentId,
-          locationId: member.instance.locationId,
-        })),
-        instanceCount: ordered.length,
-        formats: [...new Set(ordered.map((member) => member.instance.format))].sort(compareText),
-        newestModifiedAtMs: Math.max(...ordered.map((member) => member.instance.modifiedAtMs)),
-        // Every member holds the same bytes, so any member's size describes them all.
-        sizeBytes: ordered[0].instance.sizeBytes,
+        ...(version !== contentHash && { comparableHash: version }),
+        placements: members
+          .map((member) => ({
+            environmentId: member.environmentId,
+            locationId: member.instance.locationId,
+          }))
+          .sort(
+            (left, right) =>
+              compareText(left.environmentId, right.environmentId) ||
+              compareText(left.locationId, right.locationId)
+          ),
+        instanceCount: members.length,
+        // Only the formats of the file that is read, which is what gets converted.
+        formats: [
+          ...new Set(
+            members
+              .filter((member) => member.contentHash === contentHash)
+              .map((member) => member.instance.format)
+          ),
+        ].sort(compareText),
+        newestModifiedAtMs: Math.max(...members.map((member) => member.instance.modifiedAtMs)),
+        sizeBytes: source.instance.sizeBytes,
         contentLocationId: source.instance.locationId,
         contentPath: source.instance.path,
         contentEnvironmentId: source.environmentId,
@@ -485,12 +502,14 @@ function buildDestination(
   locationEnabled: boolean,
   status: LibraryLocationStatus | undefined,
   current: LibraryInstance | undefined,
+  currentComparableHash: string | undefined,
   adapters: AdapterCatalog,
   agentAvailable: boolean,
   sourceDomains: ReadonlySet<number>,
   usesDirectoryHash: boolean
 ): PropagationDestination {
   const currentContentHash = current?.valid ? current.contentHash : undefined;
+  const currentVersion = current && (currentComparableHash ?? currentContentHash);
   const base = {
     environmentId: snapshot.environmentId,
     locationId: location.id,
@@ -523,7 +542,15 @@ function buildDestination(
     ...base,
     ...(alsoChanges.length > 0 && { alsoChanges }),
     outcomes: sourceGroups.map((group) =>
-      classifyOutcome(ref.kind, group, location, currentContentHash, adapters, agentAvailable)
+      classifyOutcome(
+        ref.kind,
+        group,
+        location,
+        currentContentHash,
+        currentVersion,
+        adapters,
+        agentAvailable
+      )
     ),
   };
 }
@@ -578,12 +605,13 @@ function classifyOutcome(
   group: PropagationSourceGroup,
   destination: LocationDefinition,
   currentContentHash: string | undefined,
+  currentVersion: string | undefined,
   adapters: AdapterCatalog,
   agentAvailable: boolean
 ): PropagationOutcome {
   const toFormat = destination.format;
-  // Destination already holds the group's winning bytes — skip format work.
-  if (currentContentHash === group.contentHash) {
+  // Destination already holds the group's text — skip format work.
+  if (currentVersion === (group.comparableHash ?? group.contentHash)) {
     return {
       winnerContentHash: group.contentHash,
       operation: 'noop',

@@ -41,6 +41,7 @@ import type { PathEnv } from '@mangostudio/shared/runtime-env';
 import { compareText } from '../../../lib/compare-text';
 import { hashJson } from '../../../utils/hash';
 import { createLibraryPathEnv } from '../infrastructure/location-probe';
+import { comparableHashAt, groupByVersion } from './divergence';
 import {
   enabledHomeLocationIds,
   parseRequestedEnvironments,
@@ -177,6 +178,27 @@ interface PlacedInstance {
   readonly environmentId: string;
   readonly instance: LibraryInstance;
   readonly directoryHashDomain: number;
+  readonly comparableHash: string | undefined;
+}
+
+/** The version of each readable copy, by placement: its text, not its file. */
+function placedVersions(placed: readonly PlacedInstance[]): Map<string, string> {
+  const copies = placed.flatMap(({ environmentId, instance, comparableHash }) =>
+    instance.valid
+      ? [
+          {
+            placement: placementKey(environmentId, instance.locationId),
+            contentHash: instance.contentHash,
+            comparableHash,
+          },
+        ]
+      : []
+  );
+  return new Map(
+    groupByVersion(copies).flatMap(({ version, members }) =>
+      members.map(({ placement }) => [placement, version] as const)
+    )
+  );
 }
 
 function buildRemovalEntry(
@@ -193,8 +215,10 @@ function buildRemovalEntry(
       environmentId: snapshot.environmentId,
       instance,
       directoryHashDomain: snapshot.directoryHashDomain,
+      comparableHash: resource && comparableHashAt(resource, instance),
     }));
   });
+  const versions = placedVersions(placed);
 
   // A location stores exactly one kind, so removing a skill never offers the
   // subagent directories as places to remove it from.
@@ -244,13 +268,15 @@ function buildRemovalEntry(
     (candidate) =>
       !removing.has(placementKey(candidate.environmentId, candidate.instance.locationId))
   );
-  const divergence = placed.length > 1 ? describeDivergence(placed, ref.kind) : 'single';
+  const divergence = placed.length > 1 ? describeDivergence(placed, versions, ref.kind) : 'single';
 
   return {
     resourceKey: key,
     ref,
     divergence,
-    locations: classified.map((row) => describeRemovalLocation(row, removing, placed, divergence)),
+    locations: classified.map((row) =>
+      describeRemovalLocation(row, removing, versions, divergence)
+    ),
     instancePlacements: placed
       .map((candidate) => ({
         environmentId: candidate.environmentId,
@@ -302,6 +328,7 @@ function environmentBlockedReason(
  */
 function describeDivergence(
   placed: readonly PlacedInstance[],
+  versions: ReadonlyMap<string, string>,
   kind: ResourceKind
 ): RemovalPreviewEntry['divergence'] {
   if (DIRECTORY_HASHED_RESOURCE_KINDS.has(kind)) {
@@ -312,28 +339,27 @@ function describeDivergence(
     );
     if (domains.size > 1) return 'incomparable';
   }
-  const hashes = new Set(
-    placed.flatMap((candidate) =>
-      candidate.instance.valid ? [candidate.instance.contentHash] : []
-    )
-  );
-  if (hashes.size === 0) return 'not-comparable';
-  return hashes.size > 1 ? 'divergent' : 'uniform';
+  const distinct = new Set(versions.values()).size;
+  if (distinct === 0) return 'not-comparable';
+  return distinct > 1 ? 'divergent' : 'uniform';
 }
 
 function describeRemovalLocation(
   row: ClassifiedRemoval,
   removing: ReadonlySet<string>,
-  placed: readonly PlacedInstance[],
+  versions: ReadonlyMap<string, string>,
   divergence: RemovalPreviewEntry['divergence']
 ): RemovalLocation {
   const { location, instance, blockedReason } = row;
+  const placement = placementKey(row.environmentId, location.id);
+  const version = versions.get(placement);
   const base = {
     environmentId: row.environmentId,
     locationId: location.id,
     targetIds: [...location.readBy],
     path: instance?.path ?? null,
     ...(instance?.contentHash !== undefined && { contentHash: instance.contentHash }),
+    ...(version !== undefined && version !== instance?.contentHash && { comparableHash: version }),
     ...(instance !== undefined && { modifiedAtMs: instance.modifiedAtMs }),
     ...(row.removesWith.length > 0 && { removesWith: [...row.removesWith] }),
   };
@@ -358,7 +384,7 @@ function describeRemovalLocation(
     // so a hash-keyed group would call each copy a unique version. Withhold the
     // claim until the hashes are comparable again.
     eliminatesContentGroup:
-      divergence === 'incomparable' ? false : eliminatesContentGroup(instance, removing, placed),
+      divergence === 'incomparable' ? false : eliminatesContentGroup(version, removing, versions),
   };
 }
 
@@ -369,17 +395,12 @@ function describeRemovalLocation(
  * user is doing rather than refusing to let them do it.
  */
 function eliminatesContentGroup(
-  instance: LibraryInstance,
+  version: string | undefined,
   removing: ReadonlySet<string>,
-  placed: readonly PlacedInstance[]
+  versions: ReadonlyMap<string, string>
 ): boolean {
-  if (!instance.valid) return false;
-  return !placed.some(
-    (candidate) =>
-      candidate.instance.valid &&
-      candidate.instance.contentHash === instance.contentHash &&
-      !removing.has(placementKey(candidate.environmentId, candidate.instance.locationId))
-  );
+  if (version === undefined) return false;
+  return ![...versions].some(([placement, other]) => other === version && !removing.has(placement));
 }
 
 /**

@@ -156,8 +156,16 @@ export const LibraryDivergenceSchema = Type.Union([
   Type.Literal('incomparable'),
 ]);
 
+/**
+ * Hash of the text, on a version whose copy at `contentHash` is a converted
+ * file. It only says which copies are the same version: writes, backups and
+ * expected-hash checks use `contentHash`.
+ */
+const comparableHash = Type.Optional(Type.String({ minLength: 1 }));
+
 export const LibraryContentGroupSchema = Type.Object({
   contentHash: Type.String({ minLength: 1 }),
+  comparableHash,
   locationIds: Type.Array(LibraryLocationIdSchema),
   instanceCount: Type.Integer({ minimum: 1 }),
 });
@@ -469,6 +477,7 @@ export const PropagationAdaptationSchema = Type.Object({
  */
 export const PropagationSourceGroupSchema = Type.Object({
   contentHash: Type.String({ minLength: 1 }),
+  comparableHash,
   /**
    * Every copy holding these bytes, ordered by machine then location. Divergence
    * across machines reads exactly like divergence across locations: there is no
@@ -483,8 +492,8 @@ export const PropagationSourceGroupSchema = Type.Object({
   ),
   instanceCount: Type.Integer({ minimum: 1 }),
   /**
-   * Formats the identical bytes are stored under. Normally one; two locations
-   * of different formats can still land in one group when their bytes match.
+   * Formats the bytes at `contentHash` are stored under. Normally one; two
+   * locations of different formats can still hold the same bytes.
    */
   formats: Type.Array(ResourceFormatSchema),
   newestModifiedAtMs: Type.Integer({ minimum: 0 }),
@@ -1005,6 +1014,7 @@ export const RemovalLocationSchema = Type.Object({
    * locations hold the same version exactly when these match.
    */
   contentHash: Type.Optional(Type.String({ minLength: 1 })),
+  comparableHash,
   modifiedAtMs: Type.Optional(Type.Integer({ minimum: 0 })),
   /**
    * True when removing this instance takes the last copy of its version with

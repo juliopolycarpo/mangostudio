@@ -14,7 +14,6 @@ import {
   forgetDivergenceAck,
   listDivergenceAcks,
   markKeptDifferent,
-  readableContentHashes,
   recordDivergenceAck,
 } from '../../../../src/modules/library/application/conflict-resolution';
 import type {
@@ -97,24 +96,6 @@ describe('divergenceKeyFor', () => {
     expect(divergenceKeyFor(['b', 'a', 'b'])).toBe(
       '32f7ea7dbdbc21d169edd2ba1aa5043a96144784aeee5ffda4a52886b4f679bb'
     );
-  });
-});
-
-describe('readableContentHashes', () => {
-  it('leaves out copies the scanner could not read', () => {
-    const resource = ghSkill([
-      instance('mango-skills', 'hash-a'),
-      {
-        locationId: 'claude-skills',
-        path: '/home/test/claude-skills/gh',
-        modifiedAtMs: 1,
-        format: 'markdown-frontmatter',
-        valid: false,
-        invalidReason: 'unreadable',
-      },
-    ]);
-
-    expect(readableContentHashes(resource)).toEqual(['hash-a']);
   });
 });
 
@@ -599,5 +580,55 @@ describe('listDivergenceAcks and forgetDivergenceAck', () => {
     await forgetDivergenceAck('user-1', 'skill:gh', deps(repository));
 
     expect([...repository.rows.keys()]).toEqual(['skill:review']);
+  });
+});
+
+describe('acknowledgements and converted copies', () => {
+  /** A rule under its generated header (`hash-rule`) holding the text `hash-b`. */
+  function converted(comparable: boolean): LibraryResource {
+    return {
+      ...ghSkill([instance('mango-skills', 'hash-a'), instance('claude-skills', 'hash-rule')]),
+      contentGroups: [
+        { contentHash: 'hash-a', locationIds: ['mango-skills'], instanceCount: 1 },
+        {
+          contentHash: 'hash-rule',
+          ...(comparable && { comparableHash: 'hash-b' }),
+          locationIds: ['claude-skills'],
+          instanceCount: 1,
+        },
+      ],
+    };
+  }
+
+  it('keeps a record made while copies were told apart by file', async () => {
+    const repository = memoryRepository();
+    const contentHashes = ['hash-a', 'hash-rule'];
+    await recordDivergenceAck(
+      'user-1',
+      { resourceKey: 'skill:gh', contentHashes },
+      deps(repository)
+    );
+
+    const kept = await acknowledgedResourceKeys('user-1', [converted(true)], deps(repository));
+
+    expect([...kept]).toEqual(['skill:gh']);
+    expect(repository.rows.get('skill:gh')?.contentHashes).toEqual(contentHashes);
+  });
+
+  it('records the text of a converted copy, so its plain source is accepted too', async () => {
+    const repository = memoryRepository();
+
+    await acknowledgeDivergence(
+      'user-1',
+      { resourceKey: 'skill:gh', contentHashes: ['hash-a', 'hash-rule'] },
+      deps(repository, [converted(true)])
+    );
+    const plain = ghSkill([
+      instance('mango-skills', 'hash-a'),
+      instance('claude-skills', 'hash-b'),
+    ]);
+    const kept = await acknowledgedResourceKeys('user-1', [plain], deps(repository));
+
+    expect([...kept]).toEqual(['skill:gh']);
   });
 });

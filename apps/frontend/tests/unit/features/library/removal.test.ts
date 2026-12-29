@@ -345,3 +345,33 @@ describe('copies that are one file', () => {
     ).toBe(false);
   });
 });
+
+describe('eliminatedGroups with a converted copy', () => {
+  const converted = preview([
+    entry({
+      locations: [
+        location('mango-instructions'),
+        location('cursor-rules', { contentHash: 'wrapped', comparableHash: 'a3f9c1' }),
+      ].map((row) => ({ ...row, eliminatesContentGroup: true })),
+    }),
+  ]);
+
+  it('reports nothing lost while the source or its converted copy stays', () => {
+    for (const locationId of ['mango-instructions', 'cursor-rules'] as const) {
+      const draft = removing(removalKey('skill:gh', 'local', locationId));
+
+      expect(eliminatedGroups(converted, draft)).toEqual([]);
+    }
+  });
+
+  it('reports one version lost when both go', () => {
+    const draft = removing(
+      removalKey('skill:gh', 'local', 'mango-instructions'),
+      removalKey('skill:gh', 'local', 'cursor-rules')
+    );
+
+    expect(
+      eliminatedGroups(converted, draft).map((group) => [group.contentHash, group.locations.length])
+    ).toEqual([['a3f9c1', 2]]);
+  });
+});
