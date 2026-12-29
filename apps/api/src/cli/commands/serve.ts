@@ -4,10 +4,10 @@
  */
 
 import { displayHost, getConfig } from '../../lib/config';
+import { HUB_SERVICE_UNIT_ENV } from '../../lib/hub-launch-env';
 import { isLoopback } from '../../lib/ip-address';
 import { isStateLeftBehind, readState, removeState } from '../../lib/server-state';
 import { createHubServiceManager } from '../../modules/machine/application/hub-service';
-import { HUB_SERVICE_UNIT_ENV } from '../../modules/machine/domain/hub-service-identity';
 import { assertValidPort, type ServeArgs } from '../args';
 import { ensureServeAuthSecret } from '../auth-secret-setup';
 import { spawnDetached } from '../detach';

@@ -24,6 +24,7 @@ import {
 import { isDiskFull } from '../lib/disk-full';
 import { hubListenOptions } from '../lib/hub-connection-limits';
 import { issueHubControlToken } from '../lib/hub-control';
+import { HUB_LOG_FILE_ENV, HUB_SERVICE_UNIT_ENV } from '../lib/hub-launch-env';
 import { ensureRuntimeDirs, getPidFilePath } from '../lib/mango-paths';
 import { closePrivateDataToOtherAccounts } from '../lib/private-files';
 import { readProcessStartToken } from '../lib/process-start-token';
@@ -47,7 +48,6 @@ import {
 import { isActiveTurn } from '../modules/generation/application/active-turn-registry';
 import { stopRunningReplies } from '../modules/generation/application/reply-shutdown';
 import { reconcileStaleTurns } from '../modules/generation/application/turn-recovery';
-import { HUB_SERVICE_UNIT_ENV } from '../modules/machine/domain/hub-service-identity';
 import { drainProductOperationWork } from '../modules/operations/application/product-operation-work';
 import { finishPendingRemovals } from '../modules/removals/application/pending-removals';
 import { terminalSessionService } from '../modules/terminals/application/terminal-session-service';
@@ -235,7 +235,7 @@ async function persistState(port: number, host: string, frontendDir: string): Pr
     host,
     startedAt: Date.now(),
     // Set by the detached parent so `status` can surface the log path; empty in foreground.
-    logFile: process.env.MANGO_LOG_FILE ?? '',
+    logFile: process.env[HUB_LOG_FILE_ENV] ?? '',
     version: getVersion(),
     buildInfo: getBuildInfo(),
     frontendDir,

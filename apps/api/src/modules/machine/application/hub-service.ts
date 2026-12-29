@@ -24,6 +24,7 @@ import {
   type MangoConfig,
   RUNTIME_CONFIG_ENV_KEYS,
 } from '../../../lib/config';
+import { HUB_LOG_FILE_ENV, HUB_SERVICE_UNIT_ENV } from '../../../lib/hub-launch-env';
 import { getLogsDir, getRunDir } from '../../../lib/mango-paths';
 import { isStandaloneExecutable } from '../../../lib/runtime-paths';
 import { readTomlDocument } from '../../../lib/toml';
@@ -38,7 +39,7 @@ import {
   type HubExecutableProbe,
   resolveHubExecutable,
 } from '../domain/hub-executable';
-import { HUB_SERVICE_IDENTITY, HUB_SERVICE_UNIT_ENV } from '../domain/hub-service-identity';
+import { HUB_SERVICE_IDENTITY } from '../domain/hub-service-identity';
 
 /**
  * Configuration this hub may hold in its environment that a unit must still not
@@ -143,7 +144,7 @@ export function buildHubServiceDefinition(input: HubServiceDefinitionInput): Use
   }
   if (input.target?.host !== undefined) env.API_HOST = input.target.host;
   if (input.target?.port !== undefined) env.API_PORT = String(input.target.port);
-  env.MANGO_LOG_FILE = input.logFile;
+  env[HUB_LOG_FILE_ENV] = input.logFile;
   env[HUB_SERVICE_UNIT_ENV] = input.unitName;
 
   return {
