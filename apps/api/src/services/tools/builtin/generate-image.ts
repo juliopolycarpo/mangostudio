@@ -14,6 +14,7 @@ import {
 } from '../../../modules/generation/application/image-interruption';
 import { resolveModel } from '../../../modules/generation/application/resolve-model';
 import { generateId } from '../../../utils/id';
+import { recordProviderTurn } from '../../providers/core/provider-observability';
 import { warmProviderForRequest } from '../../providers/core/provider-readiness';
 import { getProvider } from '../../providers/core/provider-registry';
 import type { ImageGenerationRequest, ImageGenerationResult } from '../../providers/types';
@@ -188,14 +189,18 @@ export async function* generateImagesForToolPlan(
     });
     const { promptSettings } = await getSavedAppSettings(getDb(), context.userId);
     systemPrompt = promptSettings.imageSystemPrompt.trim() || undefined;
-    providerGenerateImage = (request) => {
+    providerGenerateImage = async (request) => {
       if (!provider.generateImage) {
-        return Promise.reject(
-          new Error('The resolved provider does not support image generation.')
-        );
+        throw new Error('The resolved provider does not support image generation.');
       }
 
-      return provider.generateImage(request);
+      const result = await provider.generateImage(request);
+      recordProviderTurn({
+        userId: context.userId,
+        provider: provider.providerType,
+        kind: 'image',
+      });
+      return result;
     };
   } catch (error) {
     yield* failEveryPlannedImage(plan, error, modelName);
