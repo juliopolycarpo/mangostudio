@@ -72,7 +72,38 @@
       "label": "API: Start Debugger (attach)",
       "type": "shell",
       "command": "bun",
-      "args": ["--inspect-wait=ws://localhost:6499/", "run", "--cwd", "apps/api", "src/index.ts"],
+      "args": [
+        "--inspect-wait=ws://localhost:6499/",
+        "run",
+        "--cwd",
+        "apps/api",
+        "src/dev.ts",
+        "serve"
+      ],
+      "isBackground": true,
+      "problemMatcher": [
+        {
+          "pattern": [{ "regexp": ".", "file": 1, "location": 2, "message": 3 }],
+          "background": {
+            "activeOnStart": true,
+            "beginsPattern": ".",
+            "endsPattern": "Listening"
+          }
+        }
+      ]
+    },
+    {
+      "label": "API: Start Test Debugger (attach)",
+      "type": "shell",
+      "command": "bun",
+      "args": [
+        "../../scripts/with-test-home.ts",
+        "bun",
+        "--inspect-wait=ws://localhost:6499/",
+        "test",
+        "${file}"
+      ],
+      "options": { "cwd": "${workspaceFolder}/apps/api" },
       "isBackground": true,
       "problemMatcher": [
         {
