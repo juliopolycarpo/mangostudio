@@ -4029,11 +4029,11 @@ async fn the_hard_deadline_fires_while_the_stream_never_pauses() {
     rig.close("one").await;
 }
 
-/// An ACP listing covers one workspace. Asked without one it used to run from the private probe
-/// directory, where no session lives, and answer with an empty page.
+/// An ACP or Codex listing covers one workspace. Asked without one it used to run from the private
+/// probe directory, where no session lives, and answer with an empty page.
 #[tokio::test]
-async fn listing_an_acp_target_without_a_workspace_is_refused_before_any_launch() {
-    for target_id in [TargetId::Cursor, TargetId::Antigravity] {
+async fn listing_a_one_workspace_target_without_a_workspace_is_refused_before_any_launch() {
+    for target_id in [TargetId::Cursor, TargetId::Antigravity, TargetId::Codex] {
         let rig = rig(RigOptions::default()).await;
         let listing = |workspace_path| ListSessionsParams {
             target_id,
@@ -4047,7 +4047,7 @@ async fn listing_an_acp_target_without_a_workspace_is_refused_before_any_launch(
             .supervisor
             .list_sessions(listing(None), &rig.hub, &CancellationToken::new())
             .await
-            .expect_err("an ACP listing without a workspace must be refused");
+            .expect_err("a listing without a workspace must be refused");
         let detail = |key: &str| error.details.as_ref().and_then(|details| details.get(key));
         assert_eq!(
             (detail("kind"), detail("listing")),
@@ -4075,10 +4075,13 @@ async fn listing_an_acp_target_without_a_workspace_is_refused_before_any_launch(
     }
 }
 
-/// Codex keeps one history per account, so no workspace is a real question to ask it.
+/// A live session has a workspace of its own, which stands in for one the request does not name.
 #[tokio::test]
-async fn listing_codex_without_a_workspace_still_asks_the_vendor() {
+async fn listing_beside_a_live_session_covers_that_sessions_workspace() {
     let rig = rig(RigOptions::default()).await;
+    rig.open_target(TargetId::Codex, "one")
+        .await
+        .expect("the session opens");
     rig.supervisor
         .list_sessions(
             ListSessionsParams {
@@ -4086,14 +4089,14 @@ async fn listing_codex_without_a_workspace_still_asks_the_vendor() {
                 workspace_path: None,
                 cursor: None,
                 limit: None,
-                session_id: None,
+                session_id: Some("one".into()),
                 timeout_ms: 5_000,
             },
             &rig.hub,
             &CancellationToken::new(),
         )
         .await
-        .expect("Codex lists without a workspace");
+        .expect("the session's workspace is listed");
     assert_eq!(rig.log.listings.load(Ordering::SeqCst), 1);
 }
 
