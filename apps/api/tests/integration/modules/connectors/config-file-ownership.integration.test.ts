@@ -9,6 +9,7 @@ import { readTomlStringSections } from '../../../../src/lib/toml';
 import { addConnector } from '../../../../src/modules/connectors/application/add-connector';
 import { listConnectors } from '../../../../src/modules/connectors/application/list-connectors';
 import { removeConnector } from '../../../../src/modules/connectors/application/remove-connector';
+import { persistSecret } from '../../../../src/modules/connectors/infrastructure/secret-persistence';
 import { makeOpenAISuccessFetch, withFetch } from '../../../support/connectors';
 import { insertTestUser } from '../../../support/factories';
 
@@ -117,6 +118,25 @@ describe('config-file connector ownership', () => {
 
     expect(storedKey()).toBeUndefined();
   });
+
+  // `persistSecret` alone is what a hub killed before it saved the row leaves behind.
+  it.each(['another user', 'the same user'])(
+    'gives %s the name of a key whose connector was never saved',
+    async (who) => {
+      const killed = await insertTestUser();
+      const adder = who === 'the same user' ? killed : await insertTestUser();
+      await persistSecret('unsaved', CONNECTOR_NAME, 'openai', 'config-file', 'sk-live-left-over');
+
+      const { id } = await withFetch(makeOpenAISuccessFetch(globalThis.fetch), () =>
+        addOwnedKey(adder.id, 'sk-live-second-key')
+      );
+
+      expect(storedKey()).toBe('sk-live-second-key');
+      expect(
+        readTomlStringSections(getConfig().configFilePath).openai_api_keys_private?.[CONNECTOR_NAME]
+      ).toBe(id);
+    }
+  );
 
   it('accepts one of two adds that arrive together', async () => {
     const first = await insertTestUser();

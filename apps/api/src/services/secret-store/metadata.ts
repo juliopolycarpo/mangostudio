@@ -68,6 +68,16 @@ export async function listConfigFileSecretNames(provider: string): Promise<strin
   return rows.map((row) => row.name);
 }
 
+/** Whether a connector with this id exists, whichever user owns it. */
+export async function hasSecretMetadata(id: string): Promise<boolean> {
+  const row = await getDb()
+    .selectFrom('secret_metadata')
+    .select('id')
+    .where('id', '=', id)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
 /** The `config.toml` connectors that belong to one user, of every user and provider. */
 export async function listOwnedConfigFileSecrets(): Promise<
   Array<Pick<SecretMetadataRow, 'id' | 'name' | 'provider'>>

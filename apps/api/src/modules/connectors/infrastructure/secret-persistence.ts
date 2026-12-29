@@ -17,6 +17,7 @@ import {
   privateKeysSection,
 } from '../../../services/providers/core/secret-service';
 import {
+  hasSecretMetadata,
   listConfigFileSecretNames,
   listEnvironmentSecrets,
   listOwnedConfigFileSecrets,
@@ -117,6 +118,10 @@ export async function markPrivateConfigFileKeys(): Promise<void> {
 /**
  * Whether a provider's config-file key name is in use: by a connector of any
  * user, or by a key written into the file by hand. A placeholder is not a key.
+ *
+ * A key the hub stored for a connector that no row has is not in use either: the
+ * hub stopped between the key and the row, or the row is gone. No sync gives
+ * such a key to anybody, so a new connector may take the name and replace it.
  */
 // Usage: if (await isConfigFileKeyNameTaken('openai', 'work')) refuse();
 export async function isConfigFileKeyNameTaken(
@@ -124,10 +129,15 @@ export async function isConfigFileKeyNameTaken(
   name: string
 ): Promise<boolean> {
   if ((await listConfigFileSecretNames(provider)).includes(name)) return true;
-  const sections = readTomlStringSections(getConfig().configFilePath);
-  const keys = new Map(
-    Object.entries(sections[PROVIDER_SECRET_CONFIG[provider].tomlSection] ?? {})
+  const { tomlSection } = PROVIDER_SECRET_CONFIG[provider];
+  const connectorId = privateConnectorIdOf(
+    readTomlDocument(getConfig().configFilePath),
+    tomlSection,
+    name
   );
+  if (typeof connectorId === 'string') return hasSecretMetadata(connectorId);
+  const sections = readTomlStringSections(getConfig().configFilePath);
+  const keys = new Map(Object.entries(sections[tomlSection] ?? {}));
   return !isPlaceholderConfigSecretValue(keys.get(name) ?? '');
 }
 
