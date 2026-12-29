@@ -65,8 +65,6 @@ const listModelsWithCache = withModelCache(
 );
 
 interface PreparedDeepSeekRuntime {
-  readonly apiKey: string;
-  readonly baseUrl: string;
   readonly client: ReturnType<typeof createDeepSeekClient>;
 }
 
@@ -74,12 +72,7 @@ async function loadPreparedRuntime(
   userId: string,
   modelName?: string
 ): Promise<PreparedDeepSeekRuntime> {
-  const { apiKey, baseUrl } = await resolveClientConfig(userId, modelName);
-  return {
-    apiKey,
-    baseUrl,
-    client: createDeepSeekClient({ apiKey, baseUrl }),
-  };
+  return { client: createDeepSeekClient(await resolveClientConfig(userId, modelName)) };
 }
 
 const lifecycle = createProviderLifecycle<PreparedDeepSeekRuntime>({

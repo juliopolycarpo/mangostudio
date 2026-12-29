@@ -173,7 +173,6 @@ function describeUnlistedClaudeModel(modelId: string): ModelInfo {
 }
 
 interface PreparedAnthropicRuntime {
-  readonly apiKey: string;
   readonly client: ReturnType<typeof createAnthropicClient>;
 }
 
@@ -181,11 +180,7 @@ async function loadPreparedRuntime(
   userId: string,
   modelName?: string
 ): Promise<PreparedAnthropicRuntime> {
-  const apiKey = await secretService.resolveApiKey(userId, modelName);
-  return {
-    apiKey,
-    client: createAnthropicClient(apiKey),
-  };
+  return { client: createAnthropicClient(await secretService.resolveApiKey(userId, modelName)) };
 }
 
 const lifecycle = createProviderLifecycle<PreparedAnthropicRuntime>({
