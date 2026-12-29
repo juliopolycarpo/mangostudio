@@ -50,6 +50,55 @@ describe('ChatFeed — MessageParts interleaved rendering', () => {
     jest.clearAllMocks();
   });
 
+  it.each([
+    ['pending', 'active'],
+    ['accepted', 'muted'],
+  ] as const)('marks an MCP question that is %s as %s', async (status, tone) => {
+    const parts: MessagePart[] = [
+      {
+        type: 'mcp_elicitation',
+        elicitationId: 'form-1',
+        toolCallId: 'call-1',
+        serverSlug: 'weather',
+        message: 'Which city?',
+        fields: [],
+        status,
+      },
+    ];
+    const { container } = render(<ChatFeed chatId="chat-1" messages={[makeMessage({ parts })]} />);
+    await flushAsyncRender();
+
+    expect(container.querySelector('.chat-timeline-item--card')).toHaveClass(
+      `chat-timeline-item--${tone}`
+    );
+  });
+
+  it('stops marking a question as waiting once a later message follows it', async () => {
+    const parts: MessagePart[] = [
+      {
+        type: 'question',
+        toolCallId: 'ask-1',
+        questions: [
+          { question: 'Which one?', header: 'Pick', options: [{ label: 'A' }, { label: 'B' }] },
+        ],
+      },
+    ];
+    const asking = makeMessage({ parts });
+    const reply = makeMessage({ id: 'msg-2', role: 'user', text: 'A' });
+    const tone = (container: HTMLElement) =>
+      container.querySelector('.chat-timeline-item--card')?.className;
+    const feed = (messages: Message[]) => (
+      <ChatFeed chatId="chat-1" messages={messages} onQuestionSubmit={() => {}} />
+    );
+
+    const { container, rerender } = render(feed([asking]));
+    await flushAsyncRender();
+    expect(tone(container)).toContain('chat-timeline-item--active');
+
+    rerender(feed([asking, reply]));
+    expect(tone(container)).toContain('chat-timeline-item--muted');
+  });
+
   // The turn reports a tool-loop stop twice — an event with the numbers, an
   // error with the sentence. Drawn separately, a red-glyph divider sat directly
   // above a danger card saying the same thing.

@@ -182,3 +182,23 @@ describe('the coarse-pointer touch floor', () => {
     expect(Number(rowHeight) * 16).toBe(Number(floorHeight));
   });
 });
+
+describe('the reduced-motion rule', () => {
+  // Every class that sets `animation` is more specific than `*::after`, so without it the
+  // question beads and the streaming caret went on moving.
+  it('stops animations for people who asked for less motion, whatever sets them', async () => {
+    const css = withoutComments(await Bun.file(STYLESHEETS[0]).text());
+    const at = css.indexOf('@media (prefers-reduced-motion: reduce)');
+    const { body } = block(css, css.indexOf('{', at));
+    const declarations = [...body.matchAll(/^\s*((?:animation|transition)-[a-z-]+): ([^;]+);/gm)];
+
+    expect(declarations.map(([, property]) => property)).toEqual([
+      'animation-duration',
+      'animation-iteration-count',
+      'transition-duration',
+    ]);
+    for (const [, property, value] of declarations) {
+      expect(value, `${property} in the reduced-motion rule`).toEndWith('!important');
+    }
+  });
+});

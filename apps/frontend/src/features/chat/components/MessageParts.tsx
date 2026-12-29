@@ -225,19 +225,25 @@ export function MessageParts({
                   <McpMediaPartBlock part={part} />
                 </TimelineItem>
               );
-            case 'question':
+            case 'question': {
+              const onSubmit = isStreaming ? undefined : onQuestionSubmit;
               return (
-                <TimelineItem key={`${part.toolCallId}-question`} variant="card" tone="active">
-                  <QuestionCard
-                    messageId={messageId}
-                    part={part}
-                    onSubmit={isStreaming ? undefined : onQuestionSubmit}
-                  />
+                <TimelineItem
+                  key={`${part.toolCallId}-question`}
+                  variant="card"
+                  tone={onSubmit ? 'active' : 'muted'}
+                >
+                  <QuestionCard messageId={messageId} part={part} onSubmit={onSubmit} />
                 </TimelineItem>
               );
+            }
             case 'mcp_elicitation':
               return (
-                <TimelineItem key={part.elicitationId} variant="card" tone="active">
+                <TimelineItem
+                  key={part.elicitationId}
+                  variant="card"
+                  tone={part.status === 'pending' ? 'active' : 'muted'}
+                >
                   <ElicitationCard part={part} />
                 </TimelineItem>
               );

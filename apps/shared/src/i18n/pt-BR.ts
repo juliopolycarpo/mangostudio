@@ -951,10 +951,10 @@ export const messages = {
       deleteTitle: 'Excluir este conector?',
       deleteConfirm: 'Isso remove o conector e suas credenciais armazenadas.',
       addModalTitle: 'Adicionar conector',
-      addModalDescription: 'Escolha o provider, configure a chave de API e o armazenamento.',
+      addModalDescription: 'Escolha o provedor, configure a chave de API e o armazenamento.',
       chatgptAddModalDescription:
         'Conecte uma assinatura ChatGPT pelo navegador. Nenhuma chave de API é necessária.',
-      providerLabel: 'Provider',
+      providerLabel: 'Provedor',
       baseUrlLabel: 'URL base',
       baseUrlRequired: 'A URL base é obrigatória para conectores compatíveis com OpenAI.',
       baseUrlPlaceholder: 'https://api.example.com/v1',
@@ -1715,11 +1715,11 @@ export const messages = {
     metrics: {
       title: 'Métricas',
       description:
-        'Seu uso de cada provider, com a taxa de acerto de cache e os timeouts de probes de todo o hub.',
+        'Seu uso de cada provedor, com a taxa de acerto de cache e os timeouts de probes de todo o hub.',
       refresh: 'Atualizar',
       chatgptUsageEmpty: 'Nenhum dado de uso disponível para esta conta ainda.',
       failedToLoad: 'Falha ao carregar métricas',
-      empty: 'Nenhuma métrica de provider foi registrada ainda.',
+      empty: 'Nenhuma métrica de provedor foi registrada ainda.',
       generatedAtLabel: 'Última atualização: {value}',
       totalProbeTimeoutsLabel: 'Timeouts de probe: {value}',
       cacheSectionTitle: 'Taxa de acerto de cache',
@@ -1728,7 +1728,7 @@ export const messages = {
       usageTextTurnsLabel: 'Turnos de texto',
       usageImageGenerationsLabel: 'Gerações de imagem',
       usageInputTokensLabel: '~Tokens',
-      usageInputTokensHint: 'Estimativa, não cobrança. Reportado pelo provider quando disponível.',
+      usageInputTokensHint: 'Estimativa, não cobrança. Reportado pelo provedor quando disponível.',
       usageLastUsedLabel: 'Último uso',
       usageLastUsedAgoLabel: 'há {time}',
       cacheLabel: 'Cache',
@@ -1746,13 +1746,13 @@ export const messages = {
     },
     logs: {
       title: 'Logs',
-      description: 'Timeouts recentes de probes de provider capturados pelo processo atual.',
+      description: 'Timeouts recentes de probes de provedor capturados pelo processo atual.',
       refresh: 'Atualizar',
       failedToLoad: 'Falha ao carregar logs',
       generatedAtLabel: 'Última atualização: {value}',
-      empty: 'Nenhum evento recente de timeout de probe de provider.',
+      empty: 'Nenhum evento recente de timeout de probe de provedor.',
       emptyHint:
-        'Um timeout aparece aqui quando um provider demora a responder a uma verificação de saúde ou à listagem de modelos.',
+        'Um timeout aparece aqui quando um provedor demora a responder a uma verificação de saúde ou à listagem de modelos.',
       operationLabel: 'Operação',
       externalAgentDiscovery: {
         title: 'Descoberta de agentes externos',
@@ -5307,7 +5307,7 @@ export const messages = {
       probeFailed:
         'N\u00e3o foi poss\u00edvel perguntar a esta m\u00e1quina quais CLIs de agente ela tem. Isso n\u00e3o \u00e9 o mesmo que n\u00e3o ter nenhuma \u2014 tente de novo, ou pule este passo e escolha depois.',
       noModels:
-        'Nenhum provider de modelo está configurado, então o MangoStudio não consegue responder sozinho. Adicione uma chave em Configura\u00e7\u00f5es \u2192 Conectores depois da configura\u00e7\u00e3o, ou escolha uma CLI de agente abaixo.',
+        'Nenhum provedor de modelo está configurado, então o MangoStudio não consegue responder sozinho. Adicione uma chave em Configura\u00e7\u00f5es \u2192 Conectores depois da configura\u00e7\u00e3o, ou escolha uma CLI de agente abaixo.',
       signedIn: 'Conectado',
       signedOut: 'Não conectado',
       signInUnknown: 'Estado de login desconhecido',
