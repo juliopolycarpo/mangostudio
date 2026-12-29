@@ -59,9 +59,9 @@ transação.
 
 O hub resolve a seleção e a envia em todo método de spawn — `shell.run`, `install.run`,
 `terminal.open` e `external-agent.open`. O `commands/toolchain.rs` do runtime monta o ambiente base uma
-vez por spawn: no máximo um diretório por runtime vai para o início do `PATH`, mais `NVM_DIR`,
-`FNM_DIR` ou `BUN_INSTALL` quando o diretório veio daquele gerenciador e a variável ainda não
-estava definida. Cada consumidor aplica sua própria política de segredos por cima.
+vez por spawn: no máximo um diretório por runtime vai para o início do `PATH`; quando ele
+vem do nvm, do fnm ou da pasta do próprio Bun, `NVM_DIR`, `FNM_DIR` ou `BUN_INSTALL` indica essa
+pasta. Uma variável do hub que indica uma pasta inexistente do nvm ou do fnm é substituída. Cada consumidor aplica sua própria política de segredos por cima.
 
 `auto` significa "o que um login shell veria", calculado sem executar nenhum profile: o alias
 `default` do nvm (incluindo cadeias `lts/*` e os aliases por listagem `node`, `stable` e um major

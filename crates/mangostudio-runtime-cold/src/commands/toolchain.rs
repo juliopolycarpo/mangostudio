@@ -336,10 +336,8 @@ fn managed(
     }
     Some(Resolved {
         dir,
-        manager: host
-            .non_blank_var(key)
-            .is_none()
-            .then(|| (key, root.into())),
+        // Also when the user's own variable leads nowhere: the command must not see another folder.
+        manager: (host.non_blank_var(key) != Some(root)).then(|| (key, root.into())),
         reason: Some(RuntimeAutoReason::ManagerDefault),
     })
 }
@@ -395,10 +393,7 @@ fn auto_nvm(host: &PathEnv, fs: &dyn ToolchainFs) -> Option<Resolved> {
         "linux",
         &[&root, "versions", "node", &format!("v{version}"), "bin"],
     );
-    let mut found = managed(host, fs, "NVM_DIR", &root, dir, "node")?;
-    // Also when the user's own NVM_DIR leads nowhere: the command must not see another folder.
-    found.manager = Some(("NVM_DIR", root));
-    Some(found)
+    managed(host, fs, "NVM_DIR", &root, dir, "node")
 }
 
 fn nvm_default(fs: &dyn ToolchainFs, root: &str) -> Option<String> {
@@ -631,6 +626,26 @@ mod tests {
         assert_eq!(env["FNM_DIR"], "C:\\fnm");
         assert_eq!(env["PATH"], format!("{dir};/base"));
         assert!(!env.contains_key("NVM_DIR"));
+    }
+
+    #[test]
+    fn fnm_dir_names_the_folder_whose_node_is_used() {
+        let dir = fnm_default_alias_bin_dir("linux", "/home/test/.local/share/fnm");
+        let mut fs = FakeFs::default();
+        fs.files
+            .insert(join_path("linux", &[&dir, "node"]), String::new());
+        for inherited in [None, Some("/gone/fnm")] {
+            let mut host = host("linux");
+            if let Some(root) = inherited {
+                host.env.insert("FNM_DIR".into(), root.into());
+            }
+            let env = build(&host, Some(&auto()), &fs);
+            assert_eq!(env["PATH"], format!("{dir}:/base"));
+            assert_eq!(
+                env["FNM_DIR"], "/home/test/.local/share/fnm",
+                "FNM_DIR of a command that started with {inherited:?}"
+            );
+        }
     }
 
     #[test]
