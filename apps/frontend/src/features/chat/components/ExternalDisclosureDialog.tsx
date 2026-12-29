@@ -40,8 +40,6 @@ export interface ExternalDisclosureDialogProps {
   targetId: ExternalAgentTargetId;
   /** The level this chat is set to, when one is known. Shown, never chosen here. */
   permissionLevel?: ExternalPermissionLevel;
-  /** True when this is a review rather than a first activation. */
-  reviewOnly?: boolean;
   /** True while the acknowledgement is being stored, which gates the vendor. */
   busy?: boolean;
   onAccept: () => void;
@@ -51,7 +49,6 @@ export interface ExternalDisclosureDialogProps {
 export function ExternalDisclosureDialog({
   targetId,
   permissionLevel,
-  reviewOnly = false,
   busy = false,
   onAccept,
   onCancel,
@@ -69,13 +66,11 @@ export function ExternalDisclosureDialog({
       footer={
         <>
           <Button type="button" variant="secondary" onClick={onCancel} disabled={busy}>
-            {reviewOnly ? labels.close : labels.cancel}
+            {labels.cancel}
           </Button>
-          {reviewOnly ? null : (
-            <Button type="button" onClick={onAccept} loading={busy}>
-              {busy ? labels.accepting : labels.accept}
-            </Button>
-          )}
+          <Button type="button" onClick={onAccept} loading={busy}>
+            {busy ? labels.accepting : labels.accept}
+          </Button>
         </>
       }
     >

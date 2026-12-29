@@ -307,18 +307,14 @@ describe('POST /respond/stream — context and continuation', () => {
       chatOverrides: { id: 'test-chat' },
       selectFrom: (table: string) => {
         if (table === 'messages') {
+          const columns = { select: () => ({ execute: () => Promise.resolve(messageRows) }) };
           return {
-            select: () => ({
+            where: () => ({
               where: () => ({
-                where: () => ({
-                  // timestamp DESC, then rowid DESC (tie-break).
+                // timestamp DESC, then rowid DESC (tie-break).
+                orderBy: () => ({
                   orderBy: () => ({
-                    orderBy: () => ({
-                      limit: () => ({
-                        where: () => ({ execute: () => Promise.resolve(messageRows) }),
-                        execute: () => Promise.resolve(messageRows),
-                      }),
-                    }),
+                    limit: () => ({ where: () => columns, ...columns }),
                   }),
                 }),
               }),

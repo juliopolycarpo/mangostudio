@@ -29,7 +29,6 @@ import { drainOperationStream } from '../../operations/application/drain-operati
 import {
   claimOperation,
   finishOperation,
-  OperationConflictError,
   OperationExpiredError,
   operationReceipt,
   readOperation,
@@ -62,6 +61,7 @@ import {
   TurnRecoveryValidationError,
 } from '../application/turn-recovery';
 import { modelUnavailableResponse } from './model-unavailable-response';
+import { operationRefusalResponse } from './operation-refusal-response';
 import { turnEventStreamResponse } from './turn-event-stream';
 
 /**
@@ -394,13 +394,8 @@ export const respondStreamRoutes = (app: Elysia) =>
             throw error;
           }
         } catch (error) {
-          if (error instanceof OperationConflictError || error instanceof OperationExpiredError) {
-            const expired = error instanceof OperationExpiredError;
-            return apiErrorStatus(expired ? 410 : 409, {
-              error: error.message,
-              code: expired ? ERROR_CODES.OPERATION_EXPIRED : ERROR_CODES.CONFLICT,
-            });
-          }
+          const refusal = operationRefusalResponse(error);
+          if (refusal) return refusal;
           throw error;
         }
       })

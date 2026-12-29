@@ -7,7 +7,6 @@
  * probe mutates anything.
  */
 
-import { Database as SQLiteDatabase } from 'bun:sqlite';
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 
 import { normalizeLibraryLocationSettings } from '@mangostudio/shared/app-settings';
@@ -46,6 +45,7 @@ import { probeRuntimeCache } from '../../../cli/runtime-cache-probe';
 import { probeRuntimeSlots, type RuntimeSlotProbe } from '../../../cli/runtime-slot-probe';
 import { collectSkillsDoctorChecks } from '../../../cli/skills-doctor-checks';
 import { probeSshClient, type SshClientProbe } from '../../../cli/ssh-client-probe';
+import { readDbRows } from '../../../db/read-db-rows';
 import type { McpServerSelect } from '../../../db/types';
 import {
   BUILD_INFO_FILENAME,
@@ -586,29 +586,4 @@ function listMcpServerRows(config: MangoConfig, userId?: string): McpServerSelec
     'SELECT * FROM mcp_servers WHERE ?1 IS NULL OR userId = ?1 ORDER BY createdAt ASC',
     [userId ?? null]
   );
-}
-
-/**
- * Runs a read-only query against the SQLite file, returning [] on any failure
- * (missing file, absent table on a fresh install). Doctor never creates or
- * migrates the database. A null user parameter means every account, so one
- * statement serves both the scoped and the local read.
- */
-function readDbRows<T>(
-  config: MangoConfig,
-  query: string,
-  parameters: readonly (string | null)[]
-): T[] {
-  const dbPath = config.database.path;
-  if (dbPath === ':memory:' || !existsSync(dbPath)) return [];
-
-  let db: SQLiteDatabase | null = null;
-  try {
-    db = new SQLiteDatabase(dbPath, { readonly: true });
-    return db.query(query).all(...parameters) as unknown as T[];
-  } catch {
-    return [];
-  } finally {
-    db?.close();
-  }
 }
