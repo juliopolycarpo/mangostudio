@@ -354,6 +354,18 @@ interface MessageUncheckpointedSourcesTable {
   createdAt: number;
 }
 
+/** A runtime write without a known outcome; see migration 080. */
+interface MessagePendingWritesTable {
+  id: string;
+  chatId: string;
+  messageId: string;
+  /** `file` | `shell`. */
+  source: string;
+  /** JSON array of paths. */
+  paths: string;
+  createdAt: number;
+}
+
 interface EnvironmentInstallRunsTable {
   id: string;
   userId: string;
@@ -658,6 +670,7 @@ export interface Database {
   message_checkpoint_deltas: MessageCheckpointDeltasTable;
   file_checkpoints: FileCheckpointsTable;
   message_uncheckpointed_sources: MessageUncheckpointedSourcesTable;
+  message_pending_writes: MessagePendingWritesTable;
   environment_install_runs: EnvironmentInstallRunsTable;
   library_divergence_acks: LibraryDivergenceAcksTable;
   library_backups: LibraryBackupsTable;

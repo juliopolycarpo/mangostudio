@@ -21,6 +21,7 @@ const PORTABLE_TABLES = new Set([
   'chat_todos',
   'file_checkpoints',
   'message_uncheckpointed_sources',
+  'message_pending_writes',
   'user_tool_identities',
   'environments',
   'mcp_servers',

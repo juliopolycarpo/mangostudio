@@ -44,8 +44,13 @@ import {
 } from '@mangostudio/shared/runtime-contract';
 import { mapWithConcurrency } from '@mangostudio/shared/utils/concurrency';
 
+import { getDb } from '../../db/database';
 import { createDiagnosticLogger } from '../../lib/logger';
 import { noteUncheckpointedSource } from '../../modules/file-checkpoints/application/note-uncheckpointed-source';
+import {
+  openPendingWrite,
+  settlePendingWrite,
+} from '../../modules/file-checkpoints/infrastructure/uncheckpointed-source-repository';
 import type { RuntimeClient } from '../runtime-client/runtime-client';
 import type { TargetPaths } from '../runtime-client/target-paths';
 import { withMutationPersistence } from './file-mutation-snapshot';
@@ -298,6 +303,8 @@ export async function runWithWorkspaceCheckpoint<T>(
   // wrote while the baseline was being taken is in neither listing's "before"
   // and must not read as the command's.
   const window = { startedAt: Date.now(), endedAt: Date.now() };
+  // The rows are written after the command: a hub that dies first would leave none.
+  const settle = await recordPendingShellWrite(context);
   try {
     return await run();
   } finally {
@@ -314,6 +321,34 @@ export async function runWithWorkspaceCheckpoint<T>(
       });
     }
     if (!fullyCovered) await noteUncheckpointedSource(context, 'shell');
+    await settle?.();
+  }
+}
+
+/** Bookkeeping like the `shell` note itself, so neither half of it fails the command. */
+async function recordPendingShellWrite(
+  context: ToolContext
+): Promise<(() => Promise<void>) | undefined> {
+  const messageId = context.assistantMessageId;
+  if (!messageId) return undefined;
+  const db = context.db ?? getDb();
+  const warn = (error: unknown) =>
+    logger.warn('shell_pending_write_not_updated', {
+      chatId: context.chatId,
+      messageId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  try {
+    const id = await openPendingWrite(db, {
+      chatId: context.chatId,
+      messageId,
+      source: 'shell',
+      paths: [],
+    });
+    return () => settlePendingWrite(db, id).catch(warn);
+  } catch (error) {
+    warn(error);
+    return undefined;
   }
 }
 

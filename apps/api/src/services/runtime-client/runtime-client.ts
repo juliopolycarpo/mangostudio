@@ -41,6 +41,7 @@ import { applyHubIsolationClaim, type HubSession } from './hub-session';
 import { detailString } from './remote-error-details';
 import { isRequestNotSent, noReplyOf } from './request-not-sent';
 import { createTargetPaths, type TargetPaths } from './target-paths';
+import { noteRuntimeFailure } from './unchanged-files';
 
 const logger = createDiagnosticLogger('runtime-client');
 
@@ -382,7 +383,9 @@ export class RuntimeClient {
       ) {
         this.onUnavailable?.();
       }
-      throw translateRuntimeError(error);
+      const failure = translateRuntimeError(error);
+      noteRuntimeFailure(error, failure);
+      throw failure;
     }
   }
 

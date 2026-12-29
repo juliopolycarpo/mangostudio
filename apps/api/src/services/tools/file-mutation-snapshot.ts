@@ -32,9 +32,14 @@ import {
   insertCheckpointRow,
   updateCheckpointAfterHash,
 } from '../../modules/file-checkpoints/infrastructure/checkpoint-repository';
+import {
+  openPendingWrite,
+  settlePendingWrite,
+} from '../../modules/file-checkpoints/infrastructure/uncheckpointed-source-repository';
 import { isActiveTurn } from '../../modules/generation/application/active-turn-registry';
 import { scheduleGitFileMutationInvalidation } from '../../modules/git/application/git-realtime-service';
 import { getRuntimeClient, runtimeStagesSnapshots } from '../runtime-client';
+import { provesNothingChanged } from '../runtime-client/unchanged-files';
 import type { ToolContext } from './types';
 
 const BINARY_SNIFF_BYTES = 8192;
@@ -108,8 +113,10 @@ export async function snapshotCaptureParams(context: ToolContext): Promise<{
  * order, so nesting them is deadlock-free.
  *
  * The lock serializes mutation and persist. It does not undo the filesystem
- * write if blob or database I/O then fails, so that path still reports a tool
- * failure for a mutation that already landed and has no row to revert.
+ * write if the hub dies, the runtime is lost or blob or database I/O fails in
+ * between. A builtin call is therefore on record as a pending write from before
+ * the request until its rows are stored, and one that stays there makes revert
+ * say that it is not complete. A shell capture has a record of its own.
  *
  * `source` says how the rows were found. Builtin mutators (the default) snapshot
  * one path under its lock; `shell` rows come from comparing the workspace around
@@ -128,10 +135,61 @@ export async function withMutationPersistence<T>(
     return { result, captured: mutations.map(() => emptyCapturedBefore()) };
   }
 
+  const messageId = context.assistantMessageId;
   return await withPersistenceLocks(paths, async () => {
-    const { result, mutations } = await mutate();
-    return { result, captured: await persistLockedMutations(context, mutations, source) };
+    const settle = source === 'builtin' ? await recordPendingFileWrite(context, paths) : undefined;
+    let outcome: RuntimeMutationResult<T>;
+    try {
+      outcome = await mutate();
+    } catch (error) {
+      if (provesNothingChanged(error)) await settle?.();
+      else {
+        logger.warn('file_write_outcome_unknown', {
+          chatId: context.chatId,
+          messageId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      throw error;
+    }
+    const captured = await persistLockedMutations(context, outcome.mutations, source);
+    await settle?.();
+    return { result: outcome.result, captured };
   });
+}
+
+/**
+ * Records the write before the runtime is asked for it, and returns the call
+ * that removes the record. A record that cannot be stored refuses the write:
+ * nothing has changed yet, and a change nobody can name is worse. One that
+ * cannot be removed stays, which only warns more than it has to.
+ */
+async function recordPendingFileWrite(
+  context: ToolContext,
+  paths: readonly string[]
+): Promise<(() => Promise<void>) | undefined> {
+  const messageId = context.assistantMessageId;
+  if (!messageId) return undefined;
+  // A call cancelled while it waited for the lock is never sent.
+  context.signal?.throwIfAborted();
+  const db = context.db ?? getDb();
+  const id = await openPendingWrite(db, {
+    chatId: context.chatId,
+    messageId,
+    source: 'file',
+    paths,
+  });
+  return async () => {
+    try {
+      await settlePendingWrite(db, id);
+    } catch (error) {
+      logger.warn('pending_write_not_settled', {
+        chatId: context.chatId,
+        messageId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
 }
 
 /**

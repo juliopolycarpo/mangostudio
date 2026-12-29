@@ -33,6 +33,7 @@ const TABLES_WITHOUT_IMAGE_URLS: Readonly<Record<string, string>> = {
   library_backups: 'library backup records',
   library_divergence_acks: 'library divergence acknowledgements',
   mcp_servers: 'MCP server definitions',
+  message_pending_writes: 'paths of file writes without an outcome',
   message_uncheckpointed_sources: 'file checkpoint source markers',
   observability_snapshot: 'observability counters',
   product_operations: 'idempotency records',

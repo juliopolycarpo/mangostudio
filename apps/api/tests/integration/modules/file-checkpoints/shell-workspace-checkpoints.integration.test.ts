@@ -44,6 +44,7 @@ import { initFixtureRepository, runFixtureGit } from '../../../support/git-repos
 import { anotherOwnGroup } from '../../../support/recorded-file-access';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 import { isShellAvailable } from '../../../support/shell-availability';
+import { waitUntil } from '../../../support/wait-until';
 
 const hasBash = isShellAvailable('bash');
 const hasGit = Bun.which('git') !== null;
@@ -247,6 +248,19 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
 
     expect(await storedSources()).toEqual([]);
     expect(await revert()).toEqual({ revertedFiles: 0, uncheckpointedSources: [] });
+  });
+
+  it('still names the shell when the hub dies while a command runs', async () => {
+    await initRepository({ 'a.txt': 'a-original\n' });
+    // The command writes, then waits: the preview is read as a restarted hub would find it.
+    const running = runBash("printf 'a-shell\\n' > a.txt; while [ ! -e go ]; do sleep 0.05; done");
+    await waitUntil(() => read('a.txt') === 'a-shell\n', 'the command wrote a.txt');
+
+    expect(await revert()).toEqual({ revertedFiles: 0, uncheckpointedSources: ['shell'] });
+
+    writeFileSync(join(workdir, 'go'), '');
+    await running;
+    expect(await storedSources()).toEqual([]);
   });
 
   it('keeps today’s disclosure when the option is off', async () => {

@@ -77,6 +77,7 @@ import { fileCheckpointOwner } from './076_file_checkpoint_owner';
 import { forgetDefaultImageTimeout } from './077_forget_default_image_timeout';
 import { mcpServerSecretSlot } from './078_mcp_server_secret_slot';
 import { pendingRemovals } from './079_pending_removals';
+import { messagePendingWrites } from './080_message_pending_writes';
 
 export const allMigrations = {
   '001_initial_schema': initialSchema,
@@ -158,4 +159,5 @@ export const allMigrations = {
   '077_forget_default_image_timeout': forgetDefaultImageTimeout,
   '078_mcp_server_secret_slot': mcpServerSecretSlot,
   '079_pending_removals': pendingRemovals,
+  '080_message_pending_writes': messagePendingWrites,
 };

@@ -17,6 +17,10 @@ interface RevertFileChangesDialogProps {
   isReverting: boolean;
   /** Classes of write this turn made that the revert will leave in place. */
   uncheckpointedSources?: ReadonlyArray<UncheckpointedWriteSource>;
+  /** With the `file` source: what a file tool could have changed without a copy. */
+  unrecordedPaths?: ReadonlyArray<string>;
+  /** No file has a stored copy, so confirming restores nothing. */
+  nothingRecorded?: boolean;
   /**
    * Some rows were found by comparing the workspace around a shell command, so
    * the revert can also undo another process's edit. Said only when true: most
@@ -34,6 +38,8 @@ interface RevertFileChangesDialogProps {
 export function RevertFileChangesDialog({
   isReverting,
   uncheckpointedSources,
+  unrecordedPaths = [],
+  nothingRecorded,
   includesShellCapture,
   pathsChangedByOthers = [],
   conflict,
@@ -47,7 +53,7 @@ export function RevertFileChangesDialog({
   return (
     <ConfirmDialog
       title={labels.confirmTitle}
-      description={labels.confirmBody}
+      description={nothingRecorded ? labels.confirmBodyNothingRecorded : labels.confirmBody}
       confirmLabel={labels.confirmAction}
       cancelLabel={labels.cancel}
       isPending={isReverting}
@@ -64,6 +70,17 @@ export function RevertFileChangesDialog({
         <Callout tone="warning" title={labels.changedByOthersNote}>
           <ul className="max-h-32 overflow-y-auto font-mono text-xs">
             {pathsChangedByOthers.map((path) => (
+              <li key={path} className="break-all">
+                {path}
+              </li>
+            ))}
+          </ul>
+        </Callout>
+      )}
+      {uncheckpointedSources?.includes('file') && (
+        <Callout tone="warning" title={labels.unrecordedFileNote}>
+          <ul className="max-h-32 overflow-y-auto font-mono text-xs">
+            {unrecordedPaths.map((path) => (
               <li key={path} className="break-all">
                 {path}
               </li>

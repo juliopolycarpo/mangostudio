@@ -364,6 +364,8 @@ export const messages = {
       confirmTitle: 'Reverter as alterações em arquivos desta mensagem?',
       confirmBody:
         'Isso restaura ou remove arquivos alterados neste turno do assistente. Edições suas depois disso podem impedir a reversão.',
+      confirmBodyNothingRecorded:
+        'Nenhuma cópia foi salva do que este turno pode ter alterado, então não há arquivos para restaurar.',
       confirmAction: 'Reverter arquivos',
       shellCaptureNote:
         'As alterações de comandos de shell são encontradas comparando os arquivos antes e depois, então esta reversão também pode desfazer edições que outro programa fez enquanto um comando rodava.',
@@ -376,6 +378,10 @@ export const messages = {
         'Este turno também executou ferramentas MCP. Quaisquer arquivos que elas tenham alterado não têm checkpoint e não serão revertidos.',
       uncheckpointedBoth:
         'Este turno também executou comandos de shell e ferramentas MCP. Quaisquer alterações feitas por comandos de shell ou ferramentas MCP não têm checkpoint e não serão revertidas.',
+      unrecordedFileNote:
+        'Uma ferramenta de arquivo deste turno parou antes de o conteúdo anterior ser salvo. Confira estes arquivos: a reversão pode não restaurá-los.',
+      revertedWithUnrecorded:
+        'Uma ferramenta de arquivo parou antes de o conteúdo anterior ser salvo, então parte das alterações dela pode continuar.',
       // Pares Um/Outro: o resultado da reversão é reescrito por combinação de
       // fontes sem cobertura (ver `uncheckpointed-copy.ts`), e cada frase
       // concorda com a contagem.

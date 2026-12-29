@@ -370,6 +370,8 @@ export const messages: CoreMessages = {
       confirmTitle: 'Revert this message’s file changes?',
       confirmBody:
         'This restores or removes files touched during this assistant turn. Changes you made afterward may block the revert.',
+      confirmBodyNothingRecorded:
+        'No copy was saved of what this turn may have changed, so there are no files to restore.',
       confirmAction: 'Revert files',
       shellCaptureNote:
         'Shell command changes are found by comparing files before and after, so this revert can also undo edits another program made while a command ran.',
@@ -382,6 +384,10 @@ export const messages: CoreMessages = {
         'This turn also ran MCP tools. Any files they changed are not checkpointed and will not be reverted.',
       uncheckpointedBoth:
         'This turn also ran shell commands and MCP tools. Any changes made by shell commands or MCP tools are not checkpointed and will not be reverted.',
+      unrecordedFileNote:
+        'A file tool in this turn stopped before the old contents were saved. Check these files: reverting may not restore them.',
+      revertedWithUnrecorded:
+        'A file tool stopped before the old contents were saved, so some of its changes may remain.',
       // One/Other pairs: the revert result is restated per combination of
       // uncovered sources (see `uncheckpointed-copy.ts`), and each sentence
       // agrees with its count.

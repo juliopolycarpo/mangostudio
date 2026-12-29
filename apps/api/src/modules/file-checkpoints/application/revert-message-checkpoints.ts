@@ -34,7 +34,10 @@ import {
   listActiveCheckpointsForMessage,
   markCheckpointsReverted,
 } from '../infrastructure/checkpoint-repository';
-import { listUncheckpointedSourcesForMessage } from '../infrastructure/uncheckpointed-source-repository';
+import {
+  listUncheckpointedSourcesForMessage,
+  listUnrecordedPathsByMessage,
+} from '../infrastructure/uncheckpointed-source-repository';
 import { stateLeftBefore } from './outside-changes';
 
 export class FileCheckpointConflictError extends Error {
@@ -56,7 +59,8 @@ export class FileCheckpointConflictError extends Error {
  * turn that also wrote through a shell command or an MCP server: those writes
  * were never snapshotted, so nothing here restores them. `uncheckpointedSources`
  * is the count's qualifier and is reported even when there was nothing to
- * revert.
+ * revert. `unrecordedPaths` names what a file tool without a known outcome could
+ * have changed.
  */
 export async function revertMessageFileCheckpoints(
   db: Kysely<Database>,
@@ -64,8 +68,11 @@ export async function revertMessageFileCheckpoints(
   messageId: string
 ): Promise<RevertChatFileCheckpointsResponse> {
   const uncheckpointedSources = await listUncheckpointedSourcesForMessage(db, chatId, messageId);
+  const unrecorded = await listUnrecordedPathsByMessage(db, chatId, [messageId]);
+  const unrecordedPaths = unrecorded.get(messageId);
+  const notReverted = { uncheckpointedSources, ...(unrecordedPaths ? { unrecordedPaths } : {}) };
   const rows = await listActiveCheckpointsForMessage(db, chatId, messageId);
-  if (rows.length === 0) return { revertedFiles: 0, uncheckpointedSources };
+  if (rows.length === 0) return { revertedFiles: 0, ...notReverted };
 
   const reverted = revertedStateByPath(rows);
   const expected = [...finalStateByPath(rows)].map(([path, afterHash]) => {
@@ -118,7 +125,7 @@ export async function revertMessageFileCheckpoints(
   await markCheckpointsReverted(db, rows, Date.now());
   // Every tab still offers this revert until it reads the chat again.
   publishChatListInvalidation(runtimeContext.userId);
-  return { ...result, uncheckpointedSources };
+  return { ...result, ...notReverted };
 }
 
 /**
