@@ -10,8 +10,7 @@
 import { getConfig } from '../../../lib/config';
 import type { ChatGptTokenBundle } from '../../../modules/connectors/infrastructure/chatgpt/oauth-client';
 import { getModelContextLimit } from '../core/context-policy';
-import { PROVIDER_PROBE_TIMEOUT_MS, withAbortTimeout } from '../core/probe-timeout';
-import { recordProviderProbeTimeout } from '../core/provider-observability';
+import { withProviderProbe } from '../core/probe-timeout';
 import type { ModelInfo } from '../types';
 import { buildChatGptHeaders } from './client';
 
@@ -140,7 +139,8 @@ export async function fetchChatGptModelIds(
   bundle: ChatGptTokenBundle,
   fetchImpl: FetchLike = fetch
 ): Promise<string[]> {
-  const response = await withAbortTimeout(
+  const response = await withProviderProbe(
+    { provider: 'chatgpt', operation: 'model-list', message: 'ChatGPT model discovery timed out.' },
     (signal) =>
       fetchImpl(`${getConfig().chatgpt.apiBaseUrl}/models`, {
         headers: {
@@ -148,14 +148,6 @@ export async function fetchChatGptModelIds(
           ...buildChatGptHeaders(bundle),
         },
         signal,
-      }),
-    'ChatGPT model discovery timed out.',
-    PROVIDER_PROBE_TIMEOUT_MS,
-    () =>
-      recordProviderProbeTimeout({
-        provider: 'chatgpt',
-        operation: 'model-list',
-        message: 'ChatGPT model discovery timed out.',
       })
   );
 

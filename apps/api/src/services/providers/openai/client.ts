@@ -5,12 +5,8 @@
 import OpenAI from 'openai';
 
 import { getOrCreateCachedClient } from '../core/client-cache';
-import { PROVIDER_PROBE_TIMEOUT_MS, withAbortTimeout } from '../core/probe-timeout';
-import {
-  recordProviderCacheHit,
-  recordProviderCacheMiss,
-  recordProviderProbeTimeout,
-} from '../core/provider-observability';
+import { PROVIDER_PROBE_TIMEOUT_MS, withProviderProbe } from '../core/probe-timeout';
+import { recordProviderCacheHit, recordProviderCacheMiss } from '../core/provider-observability';
 
 const BASE_URL = 'https://api.openai.com/v1';
 const clientCache = new Map<string, OpenAI>();
@@ -75,15 +71,8 @@ export async function validateOpenAIAuthContext(ctx: OpenAIAuthContext): Promise
     timeoutMs: PROVIDER_PROBE_TIMEOUT_MS,
     maxRetries: 0,
   });
-  await withAbortTimeout(
-    (signal) => client.models.list({ signal }),
-    'OpenAI API validation timed out.',
-    PROVIDER_PROBE_TIMEOUT_MS,
-    () =>
-      recordProviderProbeTimeout({
-        provider: 'openai',
-        operation: 'healthcheck',
-        message: 'OpenAI API validation timed out.',
-      })
+  await withProviderProbe(
+    { provider: 'openai', operation: 'healthcheck', message: 'OpenAI API validation timed out.' },
+    (signal) => client.models.list({ signal })
   );
 }

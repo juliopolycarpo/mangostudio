@@ -2,8 +2,7 @@ import type { ProviderProbeOperation } from '@mangostudio/shared/observability';
 import { isReasoningModel } from '@mangostudio/shared/utils/model-detection';
 
 import { getModelContextLimit } from '../core/context-policy';
-import { withAbortTimeout } from '../core/probe-timeout';
-import { recordProviderProbeTimeout } from '../core/provider-observability';
+import { withProviderProbe } from '../core/probe-timeout';
 import type { ModelInfo } from '../types';
 import { acceptsDeepSeekImages } from './attachments';
 import { normalizeDeepSeekBaseUrl } from './options';
@@ -82,7 +81,13 @@ export async function fetchDeepSeekModels(params: {
   const fetchImpl = params.fetchImpl ?? fetch;
   const { operation, timeoutMessage } = params.probe ?? MODEL_LIST_PROBE;
 
-  return withAbortTimeout(
+  return withProviderProbe(
+    {
+      provider: 'deepseek',
+      operation,
+      message: timeoutMessage,
+      timeoutMs: MODELS_REQUEST_TIMEOUT_MS,
+    },
     async (abortSignal) => {
       const signal = params.signal ? AbortSignal.any([abortSignal, params.signal]) : abortSignal;
 
@@ -103,10 +108,7 @@ export async function fetchDeepSeekModels(params: {
       return modelIds
         .map(toDeepSeekModelInfo)
         .sort((a, b) => a.displayName.localeCompare(b.displayName));
-    },
-    timeoutMessage,
-    MODELS_REQUEST_TIMEOUT_MS,
-    () => recordProviderProbeTimeout({ provider: 'deepseek', operation, message: timeoutMessage })
+    }
   );
 }
 

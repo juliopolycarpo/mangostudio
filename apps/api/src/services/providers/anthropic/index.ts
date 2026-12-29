@@ -9,9 +9,8 @@ import { isReasoningModel } from '@mangostudio/shared/utils/model-detection';
 
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
 import { listModelsFromSources, withModelCache } from '../core/model-cache';
-import { withAbortTimeout } from '../core/probe-timeout';
+import { withProviderProbe } from '../core/probe-timeout';
 import { createProviderLifecycle } from '../core/provider-lifecycle';
-import { recordProviderProbeTimeout } from '../core/provider-observability';
 import { buildAnthropicReplay } from '../core/replay-builder';
 import { createProviderSecretService } from '../core/secret-service';
 import type {
@@ -116,16 +115,13 @@ async function listKeyModels(apiKey: string): Promise<ModelInfo[]> {
   const client = createAnthropicClient(apiKey);
   const models: ModelInfo[] = [];
 
-  const modelPage = await withAbortTimeout(
-    (signal) => client.models.list({ limit: 100 }, { signal }),
-    'Anthropic model listing timed out.',
-    undefined,
-    () =>
-      recordProviderProbeTimeout({
-        provider: 'anthropic',
-        operation: 'model-list',
-        message: 'Anthropic model listing timed out.',
-      })
+  const modelPage = await withProviderProbe(
+    {
+      provider: 'anthropic',
+      operation: 'model-list',
+      message: 'Anthropic model listing timed out.',
+    },
+    (signal) => client.models.list({ limit: 100 }, { signal })
   );
 
   for await (const model of modelPage) {
@@ -295,16 +291,13 @@ const anthropicProvider: AIProvider = {
 
   async healthcheck({ apiKey }: ProviderHealthcheckRequest): Promise<void> {
     const client = new Anthropic({ apiKey });
-    await withAbortTimeout(
-      (signal) => client.models.list({ limit: 1 }, { signal }),
-      'Anthropic API validation timed out.',
-      undefined,
-      () =>
-        recordProviderProbeTimeout({
-          provider: 'anthropic',
-          operation: 'healthcheck',
-          message: 'Anthropic API validation timed out.',
-        })
+    await withProviderProbe(
+      {
+        provider: 'anthropic',
+        operation: 'healthcheck',
+        message: 'Anthropic API validation timed out.',
+      },
+      (signal) => client.models.list({ limit: 1 }, { signal })
     );
   },
 };

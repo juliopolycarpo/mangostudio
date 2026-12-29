@@ -8,9 +8,8 @@ import { isImageModelId, isReasoningModel } from '@mangostudio/shared/utils/mode
 
 import { validateBaseUrl } from '../core/base-url-policy';
 import { listModelsFromSources, withModelCache } from '../core/model-cache';
-import { PROVIDER_PROBE_TIMEOUT_MS, withAbortTimeout } from '../core/probe-timeout';
+import { PROVIDER_PROBE_TIMEOUT_MS, withProviderProbe } from '../core/probe-timeout';
 import { createProviderLifecycle } from '../core/provider-lifecycle';
-import { recordProviderProbeTimeout } from '../core/provider-observability';
 import { createProviderSecretService } from '../core/secret-service';
 import { generateChatCompletionText, streamChatCompletionText } from '../openai/chat-completions';
 import {
@@ -98,16 +97,13 @@ async function listEndpointModels(baseUrl: string, apiKey: string): Promise<Mode
   // so callers make no assumptions until verified.
   const supportsStructuredOutput = endpoint === 'openrouter' || endpoint === 'deepseek';
 
-  const modelsPage = await withAbortTimeout(
-    (signal) => client.models.list({ signal }),
-    `OpenAI-compatible model listing timed out for ${baseUrl}.`,
-    PROVIDER_PROBE_TIMEOUT_MS,
-    () =>
-      recordProviderProbeTimeout({
-        provider: 'openai-compatible',
-        operation: 'model-list',
-        message: `OpenAI-compatible model listing timed out for ${baseUrl}.`,
-      })
+  const modelsPage = await withProviderProbe(
+    {
+      provider: 'openai-compatible',
+      operation: 'model-list',
+      message: `OpenAI-compatible model listing timed out for ${baseUrl}.`,
+    },
+    (signal) => client.models.list({ signal })
   );
   for await (const model of modelsPage) {
     if (
@@ -221,16 +217,13 @@ const openAICompatibleProvider: AIProvider = {
       timeoutMs: PROVIDER_PROBE_TIMEOUT_MS,
       maxRetries: 0,
     });
-    await withAbortTimeout(
-      (signal) => client.models.list({ signal }),
-      `OpenAI-compatible healthcheck timed out for ${baseUrl}.`,
-      PROVIDER_PROBE_TIMEOUT_MS,
-      () =>
-        recordProviderProbeTimeout({
-          provider: 'openai-compatible',
-          operation: 'healthcheck',
-          message: `OpenAI-compatible healthcheck timed out for ${baseUrl}.`,
-        })
+    await withProviderProbe(
+      {
+        provider: 'openai-compatible',
+        operation: 'healthcheck',
+        message: `OpenAI-compatible healthcheck timed out for ${baseUrl}.`,
+      },
+      (signal) => client.models.list({ signal })
     );
   },
 };
