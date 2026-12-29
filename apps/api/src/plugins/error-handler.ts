@@ -13,6 +13,7 @@
 import { type ApiErrorResponse, ERROR_CODES } from '@mangostudio/shared/errors';
 import { Elysia, ElysiaStatus, NotFound, ParseError, status, ValidationError } from 'elysia';
 
+import { DISK_FULL_MESSAGE, isDiskFull } from '../lib/disk-full';
 import { environmentUnavailableResponse } from '../lib/environment-unavailable';
 import { generationDeadlineResponse } from '../lib/generation-deadline-response';
 import { negotiateErrorRepresentation } from './error-negotiation';
@@ -138,6 +139,10 @@ export const errorHandler = new Elysia({ name: 'error-handler' })
       // The raw error is deliberately logged server-side — it is the only record
       // of what actually failed — while the client is told nothing about it.
       console.error(`[error-handler][${error instanceof Error ? error.name : 'unknown'}]`, error);
-      return status(500, { error: 'An internal error occurred', code: ERROR_CODES.INTERNAL });
+      // The one internal fault the person at the screen can fix.
+      return status(500, {
+        error: isDiskFull(error) ? DISK_FULL_MESSAGE : 'An internal error occurred',
+        code: ERROR_CODES.INTERNAL,
+      });
     }
   );

@@ -1,6 +1,7 @@
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type { TurnInterruptionReasonCode } from '@mangostudio/shared/turn-recovery';
 
+import { DISK_FULL_MESSAGE, isDiskFull } from '../../../lib/disk-full';
 import {
   environmentUnavailableText,
   isEnvironmentUnavailable,
@@ -22,7 +23,7 @@ export interface TurnFailureDescription {
  * What a failed turn tells the user, shared by every route that records one.
  * An unreachable environment gets the fixed text the HTTP routes use; the
  * diagnostic (paths, usernames) stays in the hub log, and so does a key that a
- * vendor's own text quotes.
+ * vendor's own text quotes. A full disk says so in words a user can act on.
  */
 export function describeTurnFailure(error: unknown): TurnFailureDescription {
   const rawMessage = error instanceof Error ? error.message : 'Stream generation failed';
@@ -33,7 +34,9 @@ export function describeTurnFailure(error: unknown): TurnFailureDescription {
     ? environmentUnavailableText(unavailable)
     : error instanceof GenerationDeadlineError
       ? GENERATION_DEADLINE_MESSAGE
-      : vendorErrorText(rawMessage);
+      : isDiskFull(error)
+        ? DISK_FULL_MESSAGE
+        : vendorErrorText(rawMessage);
   const code = unavailable ? ERROR_CODES.ENVIRONMENT_UNAVAILABLE : getErrorCode(error);
   return { rawMessage, message, ...(code ? { code } : {}) };
 }

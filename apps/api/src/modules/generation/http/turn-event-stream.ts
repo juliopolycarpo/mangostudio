@@ -8,6 +8,7 @@
 
 import type { SSEErrorEvent } from '@mangostudio/shared/streaming';
 
+import { DISK_FULL_MESSAGE, isDiskFull } from '../../../lib/disk-full';
 import { environmentUnavailableBody } from '../../../lib/environment-unavailable';
 import { getErrorCode } from '../../../lib/error-code';
 import { SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_INTERVAL_MS } from '../../../lib/hub-connection-limits';
@@ -62,9 +63,14 @@ export function turnEventStreamResponse(options: TurnEventStreamOptions): Respon
           // answer 503 with, not the manager's diagnostic (paths, usernames).
           const unavailable = environmentUnavailableBody(err);
           const code = unavailable?.code ?? getErrorCode(err);
+          const message = isDiskFull(err)
+            ? DISK_FULL_MESSAGE
+            : err instanceof Error
+              ? err.message
+              : fallbackError;
           const errorEvent: SSEErrorEvent = {
             type: 'error',
-            error: unavailable?.error ?? (err instanceof Error ? err.message : fallbackError),
+            error: unavailable?.error ?? message,
             ...(code ? { code } : {}),
             done: true,
           };

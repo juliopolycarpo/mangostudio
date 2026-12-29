@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 
+import { DISK_FULL_MESSAGE } from '../../../../src/lib/disk-full';
 import {
   EnvironmentUnavailableError,
   environmentUnavailableText,
@@ -22,6 +23,16 @@ describe('describeTurnFailure', () => {
       rawMessage: 'vendor exploded',
       message: 'vendor exploded',
       code: 'vendor_code',
+    });
+  });
+
+  it('says that the disk of the hub is full instead of quoting SQLite', () => {
+    const error = Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' });
+
+    expect(describeTurnFailure(error)).toEqual({
+      rawMessage: 'database or disk is full',
+      message: DISK_FULL_MESSAGE,
+      code: 'SQLITE_FULL',
     });
   });
 
