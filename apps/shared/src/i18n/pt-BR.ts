@@ -372,6 +372,7 @@ export const messages = {
       changedByOthersNote:
         'Você ou outro programa também alterou estes arquivos durante este turno. A reversão remove essas alterações também. Copie antes o que quiser manter.',
       cancel: 'Cancelar',
+      close: 'Fechar',
       uncheckpointedShell:
         'Este turno também executou comandos de shell. Quaisquer alterações feitas por comandos de shell não têm checkpoint e não serão revertidas.',
       uncheckpointedMcp:

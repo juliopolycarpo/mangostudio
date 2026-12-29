@@ -19,7 +19,7 @@ interface RevertFileChangesDialogProps {
   uncheckpointedSources?: ReadonlyArray<UncheckpointedWriteSource>;
   /** With the `file` source: what a file tool could have changed without a copy. */
   unrecordedPaths?: ReadonlyArray<string>;
-  /** No file has a stored copy, so confirming restores nothing. */
+  /** No file has a stored copy, so there is nothing to confirm. */
   nothingRecorded?: boolean;
   /**
    * Some rows were found by comparing the workspace around a shell command, so
@@ -54,8 +54,8 @@ export function RevertFileChangesDialog({
     <ConfirmDialog
       title={labels.confirmTitle}
       description={nothingRecorded ? labels.confirmBodyNothingRecorded : labels.confirmBody}
-      confirmLabel={labels.confirmAction}
-      cancelLabel={labels.cancel}
+      confirmLabel={nothingRecorded ? undefined : labels.confirmAction}
+      cancelLabel={nothingRecorded ? labels.close : labels.cancel}
       isPending={isReverting}
       onConfirm={onConfirm}
       onCancel={onCancel}

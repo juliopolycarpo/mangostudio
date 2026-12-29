@@ -378,6 +378,7 @@ export const messages: CoreMessages = {
       changedByOthersNote:
         'You or another program also changed these files during this turn. Reverting removes those changes too. Copy anything you want to keep first.',
       cancel: 'Cancel',
+      close: 'Close',
       uncheckpointedShell:
         'This turn also ran shell commands. Any changes made by shell commands are not checkpointed and will not be reverted.',
       uncheckpointedMcp:

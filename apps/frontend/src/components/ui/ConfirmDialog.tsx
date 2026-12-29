@@ -8,7 +8,8 @@ interface ConfirmDialogProps {
   readonly description: ReactNode;
   /** The thing the question is about, quoted under the sentence. Omit when the title names it. */
   readonly entityName?: string;
-  readonly confirmLabel: string;
+  /** Omit when there is nothing to confirm; the dialog then only dismisses. */
+  readonly confirmLabel?: string;
   readonly cancelLabel: string;
   readonly isPending?: boolean;
   /** Nothing can be confirmed until something `children` explains has changed. */
@@ -66,14 +67,16 @@ export function ConfirmDialog({
           <Button variant="secondary" onClick={onCancel} disabled={isPending} autoFocus>
             {cancelLabel}
           </Button>
-          <Button
-            variant="danger"
-            loading={isPending}
-            disabled={confirmDisabled}
-            onClick={onConfirm}
-          >
-            {confirmLabel}
-          </Button>
+          {confirmLabel ? (
+            <Button
+              variant="danger"
+              loading={isPending}
+              disabled={confirmDisabled}
+              onClick={onConfirm}
+            >
+              {confirmLabel}
+            </Button>
+          ) : null}
         </>
       }
     >

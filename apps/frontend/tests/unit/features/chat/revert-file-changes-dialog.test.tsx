@@ -115,4 +115,25 @@ describe('RevertFileChangesDialog', () => {
     expect(screen.getByText(labels.confirmTitle)).toBeTruthy();
     expect(screen.queryByText(labels.uncheckpointedBoth)).toBeNull();
   });
+
+  it('offers only Close, and still lists the files, when nothing was recorded', async () => {
+    const onCancel = jest.fn();
+    render(
+      <RevertFileChangesDialog
+        isReverting={false}
+        nothingRecorded
+        uncheckpointedSources={['file']}
+        unrecordedPaths={['/home/me/project/todo.md']}
+        onConfirm={jest.fn()}
+        onCancel={onCancel}
+      />
+    );
+
+    expect(screen.queryByRole('button', { name: labels.confirmAction })).toBeNull();
+    expect(screen.queryByRole('button', { name: labels.cancel })).toBeNull();
+    expect(screen.getByRole('listitem').textContent).toBe('/home/me/project/todo.md');
+    const closers = screen.getAllByRole('button', { name: labels.close });
+    await userEvent.setup().click(closers.at(-1) as HTMLElement);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
 });
