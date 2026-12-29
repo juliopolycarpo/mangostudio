@@ -5,6 +5,8 @@
  * answers ("model: claude-x", "Model Not Exist") do not say what to do next.
  */
 
+import { droppedSocketText } from '../../../lib/dropped-connection';
+
 /** The error a turn on a retired or unknown model ends with. */
 export class ModelNotOfferedError extends Error {
   constructor(
@@ -59,7 +61,8 @@ export function asModelNotOffered(
  */
 export function describeProviderFailure(modelId: string, error: unknown, fallback: string): string {
   if (!(error instanceof Error)) return fallback;
-  return (asModelNotOffered(modelId, error) ?? error).message;
+  // The event carries text only, so a dropped socket is named before its cause is lost.
+  return droppedSocketText(error) ?? (asModelNotOffered(modelId, error) ?? error).message;
 }
 
 /**

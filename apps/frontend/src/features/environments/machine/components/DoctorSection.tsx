@@ -31,11 +31,11 @@ function sortChecks(checks: readonly MachineCheck[]): MachineCheck[] {
   return [...checks].sort((a, b) => ORDER[a.status] - ORDER[b.status]);
 }
 
-function CheckIcon({ status }: { readonly status: MachineCheckStatus }) {
+function CheckIcon({ check: { status, quiet } }: { readonly check: MachineCheck }) {
   if (status === 'ok') {
     return <CircleCheck size={ICON_MD} className="mt-0.5 shrink-0 text-success" />;
   }
-  return <FindingIcon severity={status} />;
+  return <FindingIcon severity={status} quiet={quiet} />;
 }
 
 /** The worst thing the doctor found, as the badge's tone. */
@@ -98,7 +98,7 @@ export function DoctorSection() {
                 className="flex items-start gap-2 text-sm"
                 data-check-status={check.status}
               >
-                <CheckIcon status={check.status} />
+                <CheckIcon check={check} />
                 <div className="min-w-0">
                   <span className="font-medium text-fg">{text.label}</span>
                   <span className="text-fg-muted"> — {text.detail}</span>

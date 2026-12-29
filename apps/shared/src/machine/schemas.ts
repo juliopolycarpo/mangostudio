@@ -106,6 +106,8 @@ export const MachineCheckSchema = Type.Object({
       maxProperties: MACHINE_CHECK_PARAMS_MAX,
     })
   ),
+  /** A `warn` row that is detail, not a problem: it is not counted among the warnings. */
+  quiet: Type.Optional(Type.Boolean()),
 });
 export type MachineCheck = Static<typeof MachineCheckSchema>;
 

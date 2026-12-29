@@ -93,9 +93,8 @@ export function I18nProvider({ children, dictionaries = localeDictionaries }: I1
     if (renderedLocale) document.documentElement.lang = renderedLocale;
   }, [renderedLocale]);
 
-  const changeLocale = useCallback(
+  const showLocale = useCallback(
     (next: Locale) => {
-      writeBrowserStorage('localStorage', LOCALE_STORAGE_KEY, next);
       latestSwitch.current += 1;
       const request = latestSwitch.current;
       void dictionaries.load(next).then((resolved) => {
@@ -104,6 +103,23 @@ export function I18nProvider({ children, dictionaries = localeDictionaries }: I1
     },
     [dictionaries]
   );
+
+  const changeLocale = useCallback(
+    (next: Locale) => {
+      writeBrowserStorage('localStorage', LOCALE_STORAGE_KEY, next);
+      showLocale(next);
+    },
+    [showLocale]
+  );
+
+  // The choice is per browser, not on the hub: another tab hears of it from storage only.
+  useEffect(() => {
+    const follow = (event: StorageEvent) => {
+      if (event.key === LOCALE_STORAGE_KEY) showLocale(detectLocale());
+    };
+    window.addEventListener('storage', follow);
+    return () => window.removeEventListener('storage', follow);
+  }, [showLocale]);
 
   const value = useMemo(
     () => (active ? { dictionary: active, setLocale: changeLocale } : null),

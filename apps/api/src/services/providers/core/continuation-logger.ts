@@ -14,7 +14,13 @@ import { createDiagnosticLogger } from '../../../lib/logger';
 type LogMetadata = Record<string, string | number | boolean>;
 const continuationLogger = createDiagnosticLogger('continuation');
 
-function logEvent(event: string, metadata: LogMetadata): void {
+/** A healthy turn: detail for whoever is tracing continuation, nothing to act on. */
+function logTrace(event: string, metadata: LogMetadata): void {
+  continuationLogger.debug(event, metadata);
+}
+
+/** A turn that lost its provider continuation and fell back. */
+function logFallback(event: string, metadata: LogMetadata): void {
   continuationLogger.warn(event, metadata);
 }
 
@@ -34,7 +40,7 @@ export interface DegradeParams {
 }
 
 export function logDegrade(params: DegradeParams): void {
-  logEvent('degrade', {
+  logFallback('degrade', {
     chatId: params.chatId,
     provider: params.provider,
     model: params.model,
@@ -54,7 +60,7 @@ export interface ValidContinuationParams {
 }
 
 export function logValidContinuation(params: ValidContinuationParams): void {
-  logEvent('valid_continue', {
+  logTrace('valid_continue', {
     chatId: params.chatId,
     provider: params.provider,
     model: params.model,
@@ -70,7 +76,7 @@ export interface StateUpdateParams {
 }
 
 export function logStateUpdate(params: StateUpdateParams): void {
-  logEvent('updated', {
+  logTrace('updated', {
     chatId: params.chatId,
     provider: params.provider,
     mode: params.mode,
@@ -103,7 +109,7 @@ export interface ContextInfoParams {
 }
 
 export function logContextInfo(params: ContextInfoParams): void {
-  logEvent('context', {
+  logTrace('context', {
     chatId: params.chatId,
     provider: params.provider,
     model: params.model,
@@ -125,7 +131,7 @@ export interface ProviderDegradeParams {
 }
 
 export function logProviderDegrade(params: ProviderDegradeParams): void {
-  logEvent('provider_degrade', {
+  logFallback('provider_degrade', {
     ...(params.chatId ? { chatId: params.chatId } : {}),
     provider: params.provider,
     ...(params.model ? { model: params.model } : {}),

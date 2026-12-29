@@ -65,6 +65,7 @@ describe('continuation-logger', () => {
       expect(entries).toHaveLength(1);
       const entry = entries[0];
       expect(entry.event).toBe('degrade');
+      expect(entry.level).toBe('warn');
       expect(entry.chatId).toBe('chat_001');
       expect(entry.provider).toBe('openai');
       expect(entry.model).toBe('gpt-4o');
@@ -102,6 +103,7 @@ describe('continuation-logger', () => {
       });
       expect(entries).toHaveLength(1);
       expect(entries[0].event).toBe('valid_continue');
+      expect(entries[0].level).toBe('debug');
       expect(entries[0].mode).toBe('responses');
     });
   });
@@ -117,6 +119,7 @@ describe('continuation-logger', () => {
       });
       expect(entries).toHaveLength(1);
       expect(entries[0].event).toBe('updated');
+      expect(entries[0].level).toBe('debug');
       expect(entries[0].hasCursor).toBe(true);
     });
 
@@ -161,6 +164,7 @@ describe('continuation-logger', () => {
       });
       expect(entries).toHaveLength(1);
       expect(entries[0].event).toBe('context');
+      expect(entries[0].level).toBe('debug');
       expect(entries[0].inputTokens).toBe(1500);
       expect(entries[0].limit).toBe(1_048_576);
       expect(entries[0].ratio).toBe(0.0014);
@@ -178,6 +182,7 @@ describe('continuation-logger', () => {
       });
       expect(entries).toHaveLength(1);
       expect(entries[0].event).toBe('provider_degrade');
+      expect(entries[0].level).toBe('warn');
       expect(entries[0].status).toBe(404);
     });
 

@@ -3,10 +3,7 @@
 use std::path::Path;
 
 /// Sets `0o600` on `path`, reporting `false` rather than an error when it
-/// could not — the caller has somewhere honest to put a `false` (a warning
-/// that this machine's credentials file is readable by other accounts), and
-/// `writeCredentials` on the TypeScript side treats a failed `chmod` the
-/// same way.
+/// could not; the module above says what callers do with that.
 pub(super) fn restrict_to_owner(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).is_ok()

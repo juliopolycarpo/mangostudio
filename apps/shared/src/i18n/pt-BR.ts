@@ -291,6 +291,7 @@ export const messages = {
       summarizedChatReady: 'Chat resumido iniciado a partir de “{title}”',
       compactFailed: 'Falha ao compactar o chat',
       summarizedChatFailed: 'Falha ao iniciar o chat resumido',
+      namedNotice: '“{title}”: {message}',
     },
     recovery: {
       title: 'Turno do agente interrompido',

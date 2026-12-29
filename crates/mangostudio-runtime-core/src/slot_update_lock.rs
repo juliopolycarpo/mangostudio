@@ -18,7 +18,8 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::runtime_home::lock::{
-    current_hostname, held_locks, holder_is_gone, is_windows_access_denied, release_held_lock,
+    ReclaimGuard, current_hostname, held_locks, holder_is_gone, is_windows_access_denied,
+    release_held_lock,
 };
 
 const LOCK_NAME: &str = "runtime-update.lock";
@@ -47,6 +48,7 @@ pub struct SlotUpdateLock {
 impl SlotUpdateLock {
     /// Claims `<slot>/runtime-update.lock`; refuses a live holder and reclaims
     /// a dead same-host holder, including an earlier process that had this pid.
+    /// A reclaim marker such a holder left behind is removed by the same rule.
     /// Foreign holders require explicit cleanup, because an age check cannot
     /// fence a paused process on another host.
     pub fn acquire(slot_dir: &Path, token: String) -> io::Result<Self> {
@@ -65,9 +67,9 @@ impl SlotUpdateLock {
         let reclaim_path = path.with_extension("lock.reclaim");
 
         for attempt in 0..2 {
-            // A stranded marker needs explicit operator cleanup. Removing it
-            // automatically races another reclaimer's path-based unlink.
-            if past_delete_pending(|| reclaim_path.try_exists(), pause)? {
+            if past_delete_pending(|| reclaim_path.try_exists(), pause)?
+                && !remove_stranded_marker(&path, &reclaim_path)
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::WouldBlock,
                     format!(
@@ -223,6 +225,9 @@ fn reclaim_abandoned(path: &Path, reclaim_path: &Path) -> bool {
     else {
         return false;
     };
+    // Recorded as held before it names an owner, so that another thread of this
+    // process never reads this pid in it and takes it for a leftover.
+    held_locks().push(reclaim_path.to_path_buf());
     let result = (|| -> io::Result<bool> {
         let marker = Owner {
             token: format!("reclaim-{}", std::process::id()),
@@ -233,21 +238,46 @@ fn reclaim_abandoned(path: &Path, reclaim_path: &Path) -> bool {
         reclaim.sync_all()?;
         // Read, judged and unlinked with releases held off; see `held_locks`.
         let held = held_locks();
-        let raw = fs::read(path)?;
-        let owner = serde_json::from_slice::<Owner>(&raw).ok();
-        let same_host = owner.as_ref().is_some_and(|owner| {
-            current_hostname().is_ok_and(|host| owner.host.eq_ignore_ascii_case(&host))
-        });
-        let abandoned =
-            same_host && holder_is_gone(owner.expect("same_host requires owner").pid, path, &held);
+        let abandoned = owner_is_gone(path, &held)?;
         if abandoned {
             fs::remove_file(path)?;
         }
         Ok(abandoned)
     })();
     drop(reclaim);
-    let _ = fs::remove_file(reclaim_path);
+    release_held_lock(reclaim_path, || {
+        let _ = fs::remove_file(reclaim_path);
+    });
     result.is_ok_and(|reclaimed| reclaimed)
+}
+
+/// Whether the file at `path` names a process of this host that no longer holds
+/// it. A body that names no owner proves nothing.
+fn owner_is_gone(path: &Path, held: &[PathBuf]) -> io::Result<bool> {
+    let Ok(owner) = serde_json::from_slice::<Owner>(&fs::read(path)?) else {
+        return Ok(false);
+    };
+    Ok(
+        current_hostname().is_ok_and(|host| owner.host.eq_ignore_ascii_case(&host))
+            && holder_is_gone(owner.pid, path, held),
+    )
+}
+
+/// Removes the reclaim marker a killed process left, and says whether it did.
+///
+/// The marker is only ever removed by the process that created it or, once that
+/// one is gone, by the holder of the [`ReclaimGuard`]. Asking again under the
+/// guard therefore means the marker removed is the one judged: a new one cannot
+/// be created while it is there. Without OS locks it stays for the operator.
+fn remove_stranded_marker(lock_path: &Path, marker: &Path) -> bool {
+    let abandoned = || owner_is_gone(marker, &held_locks()).unwrap_or(false);
+    if !abandoned() {
+        return false;
+    }
+    let Some(_guard) = ReclaimGuard::try_acquire_exclusive(lock_path) else {
+        return false;
+    };
+    abandoned() && fs::remove_file(marker).is_ok()
 }
 
 #[cfg(test)]
@@ -256,6 +286,24 @@ mod tests {
 
     fn slot(name: &str) -> crate::test_support::ScratchDir {
         crate::test_support::scratch_dir(&format!("mango-slot-lock-{name}"))
+    }
+
+    /// The pid of a process that has already exited.
+    fn exited_pid() -> u32 {
+        let mut exited = if cfg!(windows) {
+            std::process::Command::new("cmd")
+                .args(["/C", "exit", "0"])
+                .spawn()
+                .unwrap()
+        } else {
+            std::process::Command::new("sh")
+                .args(["-c", "exit 0"])
+                .spawn()
+                .unwrap()
+        };
+        let dead_pid = exited.id();
+        exited.wait().unwrap();
+        dead_pid
     }
 
     #[test]
@@ -276,19 +324,7 @@ mod tests {
     fn dead_local_holder_is_reclaimed_and_old_token_cannot_release_replacement() {
         let dir = slot("reclaim");
         let path = dir.join(LOCK_NAME);
-        let mut exited = if cfg!(windows) {
-            std::process::Command::new("cmd")
-                .args(["/C", "exit", "0"])
-                .spawn()
-                .unwrap()
-        } else {
-            std::process::Command::new("sh")
-                .args(["-c", "exit 0"])
-                .spawn()
-                .unwrap()
-        };
-        let dead_pid = exited.id();
-        exited.wait().unwrap();
+        let dead_pid = exited_pid();
         let dead = Owner {
             token: "dead".into(),
             pid: dead_pid,
@@ -336,8 +372,79 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    fn owner_bytes(pid: u32) -> Vec<u8> {
+        serde_json::to_vec(&Owner {
+            token: "left".into(),
+            pid,
+            host: current_hostname().unwrap(),
+        })
+        .unwrap()
+    }
+
+    /// Regression: a kill during a reclaim left the marker, and every later update refused.
     #[test]
-    fn abandoned_reclaim_marker_requires_explicit_cleanup() {
+    fn a_reclaim_marker_left_by_a_dead_process_is_taken_over() {
+        let dir = slot("dead-marker");
+        let marker = dir.join("runtime-update.lock.reclaim");
+        let dead_pid = exited_pid();
+        for with_lock in [true, false] {
+            fs::write(&marker, owner_bytes(dead_pid)).unwrap();
+            if with_lock {
+                fs::write(dir.join(LOCK_NAME), owner_bytes(dead_pid)).unwrap();
+            }
+
+            let claim = SlotUpdateLock::acquire(&dir, "new".into());
+
+            let received = claim.as_ref().err().map(ToString::to_string);
+            assert!(
+                claim.is_ok() && !marker.exists(),
+                "expected the slot claimed and the marker gone (lock left: {with_lock}) | \
+                 received: {received:?}, marker present: {}",
+                marker.exists()
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_reclaim_marker_stays_while_its_owner_lives_or_another_waiter_guards_it() {
+        let dir = slot("guarded-marker");
+        let marker = dir.join("runtime-update.lock.reclaim");
+        let mut live = if cfg!(windows) {
+            std::process::Command::new("cmd")
+        } else {
+            std::process::Command::new("cat")
+        }
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+        let refused = |case: &str| {
+            let kind = SlotUpdateLock::acquire(&dir, "new".into())
+                .err()
+                .map(|error| error.kind());
+            assert_eq!(
+                (kind, marker.exists()),
+                (Some(io::ErrorKind::WouldBlock), true),
+                "expected (error, marker kept) for {case}: (Some(WouldBlock), true)"
+            );
+        };
+
+        fs::write(&marker, owner_bytes(live.id())).unwrap();
+        refused("a live owner");
+
+        fs::write(&marker, owner_bytes(exited_pid())).unwrap();
+        let guard = ReclaimGuard::try_acquire_exclusive(&dir.join(LOCK_NAME)).unwrap();
+        refused("a marker another waiter is removing");
+        drop(guard);
+
+        live.kill().unwrap();
+        live.wait().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_reclaim_marker_naming_no_owner_requires_explicit_cleanup() {
         let dir = slot("abandoned-marker");
         let marker = dir.join("runtime-update.lock.reclaim");
         fs::write(&marker, b"").unwrap();

@@ -7,11 +7,10 @@
 //! (`owner_only/windows.rs`) for how this crate does it without spawning
 //! `icacls.exe`.
 //!
-//! The answer is a `bool` rather than a `Result`, on both platforms: the
-//! caller has
-//! somewhere honest to put a `false` — a warning that this machine's
-//! credentials file is readable by other accounts on it — and a hard
-//! failure here would take down a write that otherwise succeeded.
+//! The answer is a `bool` rather than a `Result`, on both platforms, and the
+//! caller decides what a `false` costs. [`super::atomic::write_new_file`]
+//! refuses the write, so a private file is never published unprotected; a
+//! caller re-restricting a file already in place can only warn.
 
 use std::path::Path;
 

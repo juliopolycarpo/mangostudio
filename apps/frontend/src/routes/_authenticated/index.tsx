@@ -40,6 +40,7 @@ function ChatRoute() {
   return (
     <ChatPage
       chatId={app.currentChatId}
+      chatTitle={app.currentChatTitle}
       onSubmit={(prompt, attachments) => app.handleSubmit(prompt, attachments)}
       disabled={app.isGenerating}
       isGenerating={app.isGenerating}

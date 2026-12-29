@@ -6,6 +6,7 @@ import type {
   VersionManagerStatus,
 } from '@mangostudio/shared/environments';
 
+import { countDoctorWarnings } from '../../../src/cli/doctor-checks';
 import { collectEnvironmentDoctorSection } from '../../../src/cli/environment-doctor-checks';
 
 function manager(
@@ -100,6 +101,12 @@ describe('collectEnvironmentDoctorSection', () => {
       rows.map((row) => row.status),
       `(doctor rows): expected only warnings | received: ${rows.map((row) => `${row.label}=${row.status}`).join(', ')}`
     ).toEqual(['warn', 'warn', 'warn', 'warn']);
+    // git and node are needed, so they count; nvm and Codex are detail, as on the Health page.
+    const counted = countDoctorWarnings(rows);
+    expect(
+      counted,
+      `(doctor warning count): expected 2, for git and node | received: ${counted}`
+    ).toBe(2);
   });
 
   it('lists fnm once, with what the version manager probe knows', async () => {

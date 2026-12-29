@@ -276,7 +276,6 @@ function assertContractName(kind: 'method' | 'topic', name: string): void {
   );
 }
 
-/** Strips TypeBox's symbol metadata so the catalog is plain JSON. */
 /** A schema violation rendered as a JSON pointer plus TypeBox's message. */
 interface Violation {
   readonly path: string;
@@ -309,6 +308,7 @@ function offendingProperty(error: TLocalizedValidationError): string | undefined
   return undefined;
 }
 
+/** Strips TypeBox's symbol metadata so the catalog is plain JSON. */
 function plainSchema(schema: TSchema): Record<string, unknown> {
   return JSON.parse(JSON.stringify(schema)) as Record<string, unknown>;
 }
