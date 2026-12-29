@@ -6,6 +6,7 @@
 
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
+import { EXTERNAL_QUESTION_CHOICE_LABEL_KEY } from '@mangostudio/shared/external-agents/values';
 import { en, ptBR } from '@mangostudio/shared/i18n';
 import type {
   ExternalActivityPart,
@@ -336,6 +337,52 @@ describe('external approval card', () => {
       /reviewer|revisor/i.test(sentence),
       `(${locale} autoReviewedHint): expected no reviewer named | received: ${sentence}`
     ).toBe(false);
+  });
+
+  it.each([
+    [undefined, en.externalAgents.approval.questionTitle],
+    ['expired', en.externalAgents.approval.questionExpired],
+    ['user', en.externalAgents.approval.questionAnswered],
+  ] as const)('heads a question as a question (%s)', (decisionSource, heading) => {
+    renderParts([
+      turnPart({ status: 'active' }),
+      approvalPart({
+        ...(decisionSource && { decisionSource }),
+        ...(decisionSource === 'user' && { decision: 'main' }),
+        options: [
+          {
+            id: 'main',
+            rawLabel: 'main',
+            labelKey: EXTERNAL_QUESTION_CHOICE_LABEL_KEY,
+            isDestructive: false,
+          },
+        ],
+      }),
+    ]);
+
+    expect(screen.getByText(heading)).toBeInTheDocument();
+    expect(screen.queryByText(en.externalAgents.approval.title)).toBeNull();
+  });
+
+  it('shows the command prefix of a standing rule as a command', () => {
+    renderParts([
+      turnPart({ status: 'active' }),
+      approvalPart({
+        options: [
+          {
+            id: 'acceptWithExecpolicyAmendment',
+            rawLabel: 'Allow, and always allow commands starting with ["npm","publish"]',
+            isDestructive: true,
+          },
+        ],
+      }),
+    ]);
+
+    expect(
+      screen.getByRole('button', {
+        name: 'Allow, and always allow commands starting with npm publish',
+      })
+    ).toBeInTheDocument();
   });
 
   it('renders an abandoned approval as expired rather than as a live control', () => {

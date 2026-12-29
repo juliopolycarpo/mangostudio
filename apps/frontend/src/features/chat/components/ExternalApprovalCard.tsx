@@ -23,6 +23,7 @@
  */
 
 import type { ExternalApprovalOption } from '@mangostudio/shared/external-agents';
+import { EXTERNAL_QUESTION_CHOICE_LABEL_KEY } from '@mangostudio/shared/external-agents/values';
 import type { ExternalApprovalPart } from '@mangostudio/shared/types';
 import { AlertTriangle, Check } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -34,6 +35,8 @@ import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
 import { answerExternalApproval } from '@/services/external-agent-service';
+
+import { readableRuleLabel } from '../lib/approval-rule-label';
 
 export interface ExternalApprovalCardProps {
   part: ExternalApprovalPart;
@@ -92,11 +95,23 @@ export function ExternalApprovalCard({ part, chatId = null }: ExternalApprovalCa
     }
   };
 
+  // A vendor's question rides this card, and only its choices carry the key.
+  const isQuestion = part.options.every(
+    (option) => option.labelKey === EXTERNAL_QUESTION_CHOICE_LABEL_KEY
+  );
+
   return (
     <SectionCard
       label={headingFor(
         decisionSource ?? (expired ? 'expired' : answeredOption ? 'user' : undefined),
-        labels
+        isQuestion
+          ? {
+              title: labels.questionTitle,
+              answered: labels.questionAnswered,
+              expired: labels.questionExpired,
+              cancelled: labels.questionCancelled,
+            }
+          : labels
       )}
       className="w-full max-w-(--timeline-card-max) text-sm text-fg"
     >
@@ -226,13 +241,14 @@ function AnsweredOption({ option, label }: { option: ExternalApprovalOption; lab
  *
  * `labelKey` exists only for option ids MangoStudio itself recognizes, so a
  * vendor that supplied no text still gets a readable button. When the vendor
- * wrote the label, that is what the button says.
+ * wrote the label, that is what the button says; a command prefix inside it is
+ * only respelled, never reworded.
  */
 function optionLabel(
   option: ExternalApprovalOption,
   labels: { option: Record<string, string> }
 ): string {
-  if (option.rawLabel) return option.rawLabel;
+  if (option.rawLabel) return readableRuleLabel(option.id, option.rawLabel);
   const key = option.labelKey?.split('.').at(-1);
   return (key ? labels.option[key] : undefined) ?? option.id;
 }

@@ -484,8 +484,18 @@ fn question_asked_becomes_a_card_whose_options_are_the_choices() {
                 "title": "Branch",
                 "detail": "Which branch should I use?",
                 "options": [
-                    { "id": "main", "rawLabel": "main", "isDestructive": false },
-                    { "id": "develop", "rawLabel": "develop", "isDestructive": false },
+                    {
+                        "id": "main",
+                        "labelKey": "mangostudio:question-choice",
+                        "rawLabel": "main",
+                        "isDestructive": false,
+                    },
+                    {
+                        "id": "develop",
+                        "labelKey": "mangostudio:question-choice",
+                        "rawLabel": "develop",
+                        "isDestructive": false,
+                    },
                 ],
                 "expiresAtMs": EXPIRES_AT_MS,
             },
