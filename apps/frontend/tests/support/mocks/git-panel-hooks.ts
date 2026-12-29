@@ -25,6 +25,8 @@ export const gitPanelHooks = {
   error: null as Error | null,
   loading: false,
   fetching: false,
+  /** When `data` was read. */
+  readAt: 0,
   refetch: jest.fn(),
   /** The header's Refresh: every Git read of the chat. */
   refreshAll: jest.fn(),
@@ -105,6 +107,7 @@ void mock.module('../../../src/features/workspace/hooks/use-git-state', () => ({
     error: hooks.error,
     isLoading: hooks.loading,
     isFetching: hooks.fetching,
+    dataUpdatedAt: hooks.readAt,
     refetch: hooks.refetch,
   }),
   useInitRepo: () => ({
@@ -169,6 +172,7 @@ export function resetGitPanelHooks(): void {
   hooks.error = null;
   hooks.loading = false;
   hooks.fetching = false;
+  hooks.readAt = 0;
   hooks.initPending = false;
   hooks.initError = null;
   hooks.refetch.mockReset();
