@@ -101,6 +101,7 @@ function relativeFormatter(locale: string): Intl.RelativeTimeFormat {
 /**
  * "2 days ago" in the active locale. `Intl` rather than a date library because
  * the whole need is one relative phrase, and the platform already localizes it.
+ * Whole units only: rounding up would say "60 minutes ago".
  */
 export function formatRelativeTime(
   timestampMs: number,
@@ -110,7 +111,7 @@ export function formatRelativeTime(
   const elapsed = timestampMs - nowMs;
   const formatter = relativeFormatter(locale);
   for (const [unit, span] of RELATIVE_UNITS) {
-    if (Math.abs(elapsed) >= span) return formatter.format(Math.round(elapsed / span), unit);
+    if (Math.abs(elapsed) >= span) return formatter.format(Math.trunc(elapsed / span), unit);
   }
-  return formatter.format(Math.round(elapsed / 1000), 'second');
+  return formatter.format(Math.trunc(elapsed / 1000), 'second');
 }

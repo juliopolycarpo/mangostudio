@@ -115,6 +115,12 @@ describe('formatRelativeTime', () => {
     expect(formatRelativeTime(NOW, 'en', NOW)).toBe('now');
   });
 
+  it('counts whole units, so the largest one never overflows', () => {
+    expect(formatRelativeTime(NOW - 60 * MINUTE + 1000, 'en', NOW)).toBe('59 minutes ago');
+    expect(formatRelativeTime(NOW - DAY + 1000, 'en', NOW)).toBe('23 hours ago');
+    expect(formatRelativeTime(NOW - 500, 'en', NOW)).toBe('now');
+  });
+
   it('constructs one formatter per locale, however many rows go through it', () => {
     // Locales nothing else in the suite touches, so the shared cache cannot
     // make this vacuous by already holding an entry.
