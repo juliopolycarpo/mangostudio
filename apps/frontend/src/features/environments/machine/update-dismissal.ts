@@ -8,21 +8,14 @@
  * version already dismissed, never an ordering question.
  */
 
+import { readBrowserStorage, writeBrowserStorage } from '@/lib/browser-storage';
+
 const UPDATE_DISMISSED_KEY = 'mangostudio:update-dismissed';
 
 export function readDismissedUpdateVersion(): string | null {
-  try {
-    return window.localStorage.getItem(UPDATE_DISMISSED_KEY);
-  } catch {
-    return null;
-  }
+  return readBrowserStorage('localStorage', UPDATE_DISMISSED_KEY);
 }
 
 export function dismissUpdateVersion(version: string): void {
-  try {
-    window.localStorage.setItem(UPDATE_DISMISSED_KEY, version);
-  } catch {
-    // Best-effort like every other panel preference: the banner just shows
-    // again next time when storage is unavailable.
-  }
+  writeBrowserStorage('localStorage', UPDATE_DISMISSED_KEY, version);
 }

@@ -14,6 +14,8 @@
  * loses persistence across reloads and keeps everything else.
  */
 
+import { readBrowserStorage, writeBrowserStorage } from '@/lib/browser-storage';
+
 const KEY_PREFIX = 'mangostudio:composer-draft:';
 /** A chat that does not exist yet still has a draft: the one being written now. */
 const NEW_CHAT_KEY = 'new';
@@ -30,29 +32,11 @@ function storageKey(chatId: string | null): string {
   return `${KEY_PREFIX}${chatId ?? NEW_CHAT_KEY}`;
 }
 
-function readStored(chatId: string | null): string {
-  try {
-    return sessionStorage.getItem(storageKey(chatId)) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function writeStored(chatId: string | null, text: string): void {
-  try {
-    if (text) sessionStorage.setItem(storageKey(chatId), text);
-    else sessionStorage.removeItem(storageKey(chatId));
-  } catch {
-    // Storage refused (disabled, or quota). The in-memory draft still holds
-    // for this session, which is the part the user notices.
-  }
-}
-
 export function getComposerDraft(chatId: string | null): string {
   const cacheKey = chatId ?? NEW_CHAT_KEY;
   const cached = drafts.get(cacheKey);
   if (cached !== undefined) return cached;
-  const stored = readStored(chatId);
+  const stored = readBrowserStorage('sessionStorage', storageKey(chatId)) ?? '';
   drafts.set(cacheKey, stored);
   return stored;
 }
@@ -61,7 +45,7 @@ export function setComposerDraft(chatId: string | null, text: string): void {
   const cacheKey = chatId ?? NEW_CHAT_KEY;
   if (drafts.get(cacheKey) === text) return;
   drafts.set(cacheKey, text);
-  writeStored(chatId, text);
+  writeBrowserStorage('sessionStorage', storageKey(chatId), text || null);
   for (const listener of listeners) listener();
 }
 

@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import { writeBrowserStorage } from '@/lib/browser-storage';
 import type { CodeThemeId } from '@/lib/code-themes';
 
 const STORAGE_KEY = 'mango-studio-theme';
@@ -115,11 +116,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   // Persist config & apply data attributes whenever config or resolved theme changes.
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
-    } catch {
-      // ignore write failures (private browsing, quota exceeded, etc.)
-    }
+    writeBrowserStorage('localStorage', STORAGE_KEY, JSON.stringify(config));
     document.documentElement.dataset.theme = resolvedTheme;
     document.documentElement.dataset.fontSize = config.fontSize;
     document.documentElement.dataset.chatDensity = config.chatDensity;

@@ -21,12 +21,22 @@ describe('browser storage', () => {
     expect(window[area].getItem('key')).toBe('value');
   });
 
+  it.each(['localStorage', 'sessionStorage'] as const)('removes a key from %s for null', (area) => {
+    writeBrowserStorage(area, 'key', 'value');
+
+    writeBrowserStorage(area, 'key', null);
+
+    // The raw read: a stored "null" would also pass a truthiness check.
+    expect(window[area].getItem('key')).toBeNull();
+  });
+
   it.each(['localStorage', 'sessionStorage'] as const)(
     'reads nothing from a blocked %s',
     (area) => {
       restore = blockBrowserStorage();
 
       expect(() => writeBrowserStorage(area, 'key', 'value')).not.toThrow();
+      expect(() => writeBrowserStorage(area, 'key', null)).not.toThrow();
       expect(readBrowserStorage(area, 'key')).toBeNull();
     }
   );
