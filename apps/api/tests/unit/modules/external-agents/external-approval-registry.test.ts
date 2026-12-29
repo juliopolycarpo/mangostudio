@@ -159,7 +159,7 @@ describe('external approval registry', () => {
     const { registry } = setup();
     await registry.answer(ANSWER);
 
-    expect(registry.resolvePending('chat-1', 'turn-1', 'expired', 4_000)).toEqual([]);
+    registry.resolvePending('chat-1', 'turn-1');
     await expect(registry.answer(ANSWER)).resolves.toEqual({
       status: 'rejected',
       reason: 'not-found',
@@ -200,13 +200,17 @@ describe('external approval registry', () => {
     expect(forwarded).toEqual(['approve']);
   });
 
-  it('expires everything a finished turn left outstanding', () => {
-    const { registry } = setup();
+  it('drops everything a finished turn left outstanding', async () => {
+    const { registry, forwarded } = setup();
 
-    const resolutions = registry.resolvePending('chat-1', 'turn-1', 'expired', 4_000);
+    registry.resolvePending('chat-1', 'turn-1');
 
-    expect(resolutions).toEqual([{ requestId: 'req-1', source: 'expired', resolvedAt: 4_000 }]);
     expect(registry.pendingCount('chat-1')).toBe(0);
+    await expect(registry.answer(ANSWER)).resolves.toEqual({
+      status: 'rejected',
+      reason: 'not-found',
+    });
+    expect(forwarded).toEqual([]);
   });
 
   it('leaves the other turn approvals alone when one turn ends', () => {
@@ -217,7 +221,7 @@ describe('external approval registry', () => {
       forward: () => Promise.resolve(),
     });
 
-    registry.resolvePending('chat-1', 'turn-1', 'expired', 4_000);
+    registry.resolvePending('chat-1', 'turn-1');
 
     expect(registry.pendingCount('chat-1')).toBe(1);
   });

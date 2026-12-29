@@ -56,10 +56,6 @@ export type McpElicitationCancelReason = Extract<
 
 interface PendingElicitation {
   userId: string;
-  serverId: string;
-  serverSlug: string;
-  toolCallId: string;
-  part: McpElicitationPart;
   settle: (
     status: McpElicitationTerminalStatus,
     reason: McpElicitationTerminalReason,
@@ -155,10 +151,6 @@ export function createPendingElicitation(
 
     pending.set(elicitationId, {
       userId: input.userId,
-      serverId: input.serverId,
-      serverSlug: input.serverSlug,
-      toolCallId: input.toolCallId,
-      part,
       settle,
       cleanup: () => input.signal?.removeEventListener('abort', onAbort),
     });

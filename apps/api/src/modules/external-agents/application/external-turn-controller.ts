@@ -49,7 +49,6 @@ import {
   type ExternalTurnTerminalReason,
   type ExternalTurnWaitCause,
   type ExternalUsage,
-  unansweredApprovalSourceForTerminal,
 } from '@mangostudio/shared/external-agents';
 import { RuntimeConsentDeniedError } from '@mangostudio/shared/runtime-contract';
 import type { TurnInterruptionReasonCode } from '@mangostudio/shared/turn-recovery';
@@ -271,7 +270,6 @@ interface ExternalTurnObserver {
     readonly status: 'accepted' | 'rejected' | 'delivery-unknown';
     readonly reasonCode?: ExternalSteerRejectionReason;
   }): void;
-  onTerminal?(reason: ExternalTurnTerminalReason, error?: ExternalAgentError): void;
   /**
    * The turn has waited longer than one backoff cap for the runtime to take it, for `cause`; or,
    * with `undefined`, it no longer is. Reported after the transcript recorded it, like every other
@@ -1487,12 +1485,7 @@ export function createExternalTurnController(
     // registry to late answers.
     if (nativeTurnId) {
       handle.endTurn(nativeTurnId);
-      approvals.resolvePending(
-        input.chatId,
-        nativeTurnId,
-        unansweredApprovalSourceForTerminal(reason),
-        at
-      );
+      approvals.resolvePending(input.chatId, nativeTurnId);
     }
 
     await context.writer.flush();
@@ -1538,8 +1531,6 @@ export function createExternalTurnController(
     if (reason === 'completed') {
       void recordTurnCompletedActivity(input.userId, input.chatId, db);
     }
-
-    input.observer?.onTerminal?.(reason, transcript.turnPart.error);
 
     return {
       userMessageId: context.userMessageId,

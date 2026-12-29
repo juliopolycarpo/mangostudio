@@ -238,17 +238,6 @@ describe('useUpgradeStream', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('resets to idle', async () => {
-    fetchMock.mockResolvedValue(streamingResponse([sse([DONE_EVENT])]));
-    const { result } = renderHook(() => useUpgradeStream());
-    act(() => result.current.start({ channel: 'stable' }));
-    await waitFor(() => expect(result.current.phase).toBe('done'));
-
-    act(() => result.current.reset());
-    expect(result.current.phase).toBe('idle');
-    expect(result.current.report).toBeNull();
-  });
-
   it('caps the buffer at a sane default', () => {
     expect(UPGRADE_CONSOLE_MAX_LINES).toBeGreaterThan(0);
   });

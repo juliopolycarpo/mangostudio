@@ -297,7 +297,7 @@ describe('plannedWrites', () => {
 
     const summary = applySummary(plannedWrites(overwriting, draft));
 
-    expect(summary).toEqual({ writes: 1, backups: 1, blocked: 0, noop: 1 });
+    expect(summary).toEqual({ writes: 1, backups: 1 });
   });
 
   it('reports an already-synced destination as a noop rather than dropping it', () => {

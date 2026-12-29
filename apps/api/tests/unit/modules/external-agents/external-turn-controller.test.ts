@@ -181,7 +181,6 @@ function startTurn(
     readonly attachments?: readonly ExternalAgentAttachment[];
     readonly observer?: {
       readonly onSteer?: (steer: unknown) => void;
-      readonly onTerminal?: (reason: ExternalTurnResult['reason']) => void;
       readonly onEvent?: (event: ExternalAgentEvent) => void;
       readonly onSession?: (session: {
         readonly sessionId: string;
@@ -469,19 +468,11 @@ describe('external turn controller', () => {
     const admittedChat = await getOwnedChat(chatId, userId, db);
     expect(admittedChat?.runner.kind).toBe('external');
     const { runtime, controller } = harness();
-    const terminalReasons: ExternalTurnResult['reason'][] = [];
     await sql`CREATE TRIGGER reject_external_chat_recency_write
       BEFORE UPDATE OF updatedAt ON chats WHEN OLD.id = ${sql.lit(chatId)}
       BEGIN SELECT RAISE(ABORT, 'controlled external chat recency write failure'); END`.execute(db);
     try {
-      const running = startTurn(controller, {
-        admittedChat,
-        observer: {
-          onTerminal(reason) {
-            terminalReasons.push(reason);
-          },
-        },
-      }).then(
+      const running = startTurn(controller, { admittedChat }).then(
         (result) => result,
         (error: unknown) => error
       );
@@ -493,7 +484,6 @@ describe('external turn controller', () => {
       expect(stored.text).toBe('done');
       expect(turnPartOf(stored.parts)).toMatchObject({ terminalReason: 'completed' });
       expect(result).toMatchObject({ reason: 'completed' });
-      expect(terminalReasons).toEqual(['completed']);
     } finally {
       await sql`DROP TRIGGER reject_external_chat_recency_write`.execute(db);
     }
