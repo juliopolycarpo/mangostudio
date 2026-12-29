@@ -102,6 +102,46 @@ describe('HealthPage', () => {
     expect(informational.querySelectorAll('.lucide-circle-dashed')).toHaveLength(2);
   });
 
+  it('reads the unmarked absences of an older runtime the same way', async () => {
+    scenario
+      .respondWithJson('GET', '/api/tool-identities', { body: { identities: {} } })
+      .respondWithJson('GET', '/api/environments', { body: [LOCAL] })
+      .respondWithJson('GET', '/api/environments/runtimes', {
+        body: [
+          runtimeStatus({
+            id: 'git',
+            health: 'missing',
+            findings: [{ code: 'not-found', params: { runtime: 'git' } }],
+          }),
+        ],
+      })
+      .respondWithJson('GET', '/api/environments/version-managers', {
+        body: [
+          versionManagerStatus({
+            id: 'nvm',
+            installed: false,
+            findings: [{ code: 'not-found', params: { manager: 'nvm' } }],
+          }),
+        ],
+      })
+      .respondWithJson('GET', '/api/environments/agents', {
+        body: [
+          agentCliStatus({
+            targetId: 'codex',
+            health: 'missing',
+            findings: [{ code: 'cli-not-installed', params: { targetId: 'codex' } }],
+          }),
+        ],
+      });
+
+    await renderWithRouter(<HealthPage />);
+
+    await waitFor(() => expect(screen.getAllByTestId('health-list')).toHaveLength(2));
+    const [needsAction, informational] = screen.getAllByTestId('health-list') as HTMLElement[];
+    expect(within(needsAction).getAllByTestId('health-entry')).toHaveLength(1);
+    expect(within(informational).getAllByTestId('health-entry')).toHaveLength(2);
+  });
+
   it('keeps warnings between what needs action and what is informational', async () => {
     scenario
       .respondWithJson('GET', '/api/tool-identities', { body: { identities: {} } })

@@ -129,9 +129,9 @@ describe('displayName', () => {
 });
 
 describe('findingSeverity', () => {
-  it('treats cli-not-installed as fail', () => {
+  it('treats an agent CLI that is not installed as detail, not a failure', () => {
     expect(findingSeverity({ code: 'cli-not-installed', params: { targetId: 'codex' } })).toBe(
-      'fail'
+      'warn'
     );
   });
 

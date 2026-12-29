@@ -181,11 +181,6 @@ a numbered entry to [`decisions.md`](./decisions.md).
 
 ## Open follow-ups
 
-- **Analyzer severity for optional tools.** A finding reads as neutral ("For information")
-  only when the runtime's analyzer marks it `severity: 'info'`. One it leaves unmarked
-  falls back to the frontend's code table in `features/environments/format.ts`, where
-  `not-found` is a fail, so an absent optional tool can still show as a fault. The fix
-  belongs in the analyzer, not the frontend.
 - **Real image aspect ratios.** Gallery tiles, their skeletons and the generating-image
   skeleton reserve a square, because `GeneratedImageArtifact` carries no dimensions.
   Drawing each image at its own ratio needs a contract change in `apps/shared`.

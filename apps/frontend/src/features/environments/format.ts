@@ -26,6 +26,7 @@ import type {
 import {
   findingSeverity,
   findingTemplateParams,
+  isQuietFinding,
   TOOLCHAIN_RUNTIME_IDS,
 } from '@mangostudio/shared/environments/values';
 import type { CoreMessages, LoadedMessages } from '@mangostudio/shared/i18n';
@@ -41,6 +42,7 @@ import { displayName, type ToolNameLookup } from './tool-display-name';
 export {
   type FindingSeverity,
   findingSeverity,
+  isQuietFinding,
   pathPosition,
 } from '@mangostudio/shared/environments/values';
 
@@ -127,17 +129,6 @@ export function describeFinding(
   // something readable, exactly as `displayName` does — never crash the page.
   const template = (t.environments.findings as Record<string, string | undefined>)[finding.code];
   return template ? formatMessage(template, params) : finding.code;
-}
-
-/**
- * Whether the analyzer marked a finding `info`: detail that is not a problem —
- * an optional tool that is simply not there, a stale install below a floor, a
- * floor that belongs to a disabled consumer. It lands with the warnings (see
- * {@link findingSeverity}) but is drawn without a warning's triangle, because
- * "absent and optional" is neutral, not a thing to fix.
- */
-export function isQuietFinding(finding: RuntimeFinding): boolean {
-  return finding.severity === 'info';
 }
 
 /**

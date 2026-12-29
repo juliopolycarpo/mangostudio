@@ -8,7 +8,7 @@
 use super::binary_scan::RuntimeDefinition;
 use super::types::{
     ConsumerVersionRequirement, MinimumRuntimeVersion, RuntimeFinding, RuntimeFindingCode,
-    RuntimeFindingSeverity, RuntimeHealth, RuntimeInstallation, RuntimeStatus, SemVer,
+    RuntimeFindingSeverity, RuntimeHealth, RuntimeId, RuntimeInstallation, RuntimeStatus, SemVer,
     finding_params, wire_str,
 };
 
@@ -135,10 +135,16 @@ pub fn analyze_runtime_scan(
     // dead shim). Neither should hide the other, so this does not gate on
     // `scan.failures` being empty — see this module's own mutation test.
     if first_canonical.is_none() {
-        findings.push(RuntimeFinding::new(
-            RuntimeFindingCode::NotFound,
-            &[("runtime", wire_str(&definition.id))],
-        ));
+        // MangoStudio's setup needs Node and Git. Any other tool is optional,
+        // so its absence is detail and not a fault.
+        let required = matches!(definition.id, RuntimeId::Node | RuntimeId::Git);
+        findings.push(RuntimeFinding {
+            severity: (!required).then_some(RuntimeFindingSeverity::Info),
+            ..RuntimeFinding::new(
+                RuntimeFindingCode::NotFound,
+                &[("runtime", wire_str(&definition.id))],
+            )
+        });
     }
     if let Some(first_canonical) = first_canonical
         && effective.is_none()
@@ -374,6 +380,22 @@ mod tests {
         assert_eq!(status.health, RuntimeHealth::Missing);
         assert_eq!(status.findings.len(), 1);
         assert_eq!(status.findings[0].code, RuntimeFindingCode::NotFound);
+    }
+
+    #[test]
+    fn only_a_missing_node_or_git_is_more_than_detail() {
+        for (id, expected) in [
+            (RuntimeId::Node, None),
+            (RuntimeId::Git, None),
+            (RuntimeId::Bun, Some(RuntimeFindingSeverity::Info)),
+            (RuntimeId::Fnm, Some(RuntimeFindingSeverity::Info)),
+            (RuntimeId::Codex, Some(RuntimeFindingSeverity::Info)),
+        ] {
+            let definition = RuntimeDefinition { id, ..definition() };
+            let status =
+                analyze_runtime_scan(&definition, &RuntimeScanResult::default(), &base_options());
+            assert_eq!(status.findings[0].severity, expected, "{id:?}");
+        }
     }
 
     /// Mutation test 2: reinstate the old `scan.failures.length === 0`

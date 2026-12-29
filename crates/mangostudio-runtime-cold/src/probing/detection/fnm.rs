@@ -203,9 +203,9 @@ pub async fn detect_fnm(
             default_alias: None,
             default_version: None,
             current_version: None,
-            findings: vec![super::types::RuntimeFinding::new(
-                super::types::RuntimeFindingCode::NotFound,
-                &[("manager", "fnm".to_string())],
+            findings: vec![super::types::RuntimeFinding::absent_manager(
+                "fnm",
+                path_env.non_blank_var("FNM_DIR").is_some(),
             )],
         };
     };
@@ -321,6 +321,29 @@ mod tests {
             latest_by_major: BTreeMap::new(),
             live_data_available: false,
             manager_version: Some("1.38.1".to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_absent_fnm_is_detail_unless_fnm_dir_names_it() {
+        let schedule = schedule();
+        for (fnm_dir, expected) in [
+            (None, super::super::types::RuntimeFindingSeverity::Info),
+            (
+                Some("/opt/fnm"),
+                super::super::types::RuntimeFindingSeverity::Warn,
+            ),
+        ] {
+            let mut path_env = posix_env();
+            if let Some(fnm_dir) = fnm_dir {
+                path_env
+                    .env
+                    .insert("FNM_DIR".to_string(), fnm_dir.to_string());
+            }
+            let fs = Arc::new(FakeFnmFs::default());
+            let status = detect_fnm(fs, &path_env, options(&schedule)).await;
+
+            assert_eq!(status.findings[0].severity, Some(expected), "{fnm_dir:?}");
         }
     }
 
