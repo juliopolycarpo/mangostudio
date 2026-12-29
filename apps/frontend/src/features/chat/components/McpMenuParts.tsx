@@ -211,7 +211,7 @@ function McpServerMenuSection({
               icon={<SquareSlash size={ICON_MD} />}
               title={prompt.name}
               detail={prompt.description}
-              disabled={busy}
+              busy={busy}
               onClick={() => onPromptClick(server.id, prompt)}
             />
           ))}
@@ -228,7 +228,8 @@ function McpServerMenuSection({
               icon={<FileText size={ICON_MD} />}
               title={resource.name}
               detail={resource.uri}
-              disabled={busy || !chatId}
+              busy={busy}
+              disabled={!chatId}
               onClick={() => onResourceClick(server.id, resource.uri)}
             />
           ))}
@@ -253,21 +254,25 @@ function McpEntryButton({
   icon,
   title,
   detail,
-  disabled,
+  busy,
+  disabled = false,
   onClick,
 }: {
   icon: ReactNode;
   title: string;
   detail?: string | null;
-  disabled: boolean;
+  /** An entry is being read. Not `disabled`, which would drop the focus and Escape with it. */
+  busy: boolean;
+  disabled?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       disabled={disabled}
-      onClick={onClick}
-      className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-50"
+      aria-disabled={busy || undefined}
+      onClick={busy ? undefined : onClick}
+      className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
     >
       <span className="mt-0.5 shrink-0 text-fg-muted">{icon}</span>
       <span className="min-w-0">
