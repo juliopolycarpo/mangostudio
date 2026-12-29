@@ -149,6 +149,14 @@ Um hub que escuta além do loopback e não tem nenhuma conta mostra um aviso ao 
 o abrir primeiro fica com a primeira conta. Crie a sua antes de expor o hub: inicie-o uma vez em
 `localhost`, cadastre-se e reinicie-o com o host público.
 
+#### Excluir um chat ou uma conta
+
+Uma exclusão apaga primeiro as linhas e depois os arquivos que só elas nomeavam: anexos, imagens
+geradas que nada mais referencia e as cópias guardadas para desfazer alterações. O hub grava esses
+nomes junto com a exclusão, então um hub que para no meio remove os arquivos ao iniciar. Um arquivo
+que ele não consegue remover, como um aberto por outro programa, é tentado de novo na próxima
+exclusão ou início, e o log mostra `not_removed_yet`.
+
 #### Excluir uma conta
 
 Configurações > Conta exclui a conta depois de pedir a senha dela. O hub para o que a conta tem em

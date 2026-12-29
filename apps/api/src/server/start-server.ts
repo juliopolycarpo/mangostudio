@@ -36,7 +36,6 @@ import {
   writeState,
 } from '../lib/server-state';
 import { unclaimedHubWarning } from '../lib/unclaimed-hub';
-import { finishAccountDeletions } from '../modules/accounts/application/account-leftovers';
 import { warmUpLibraryLocationDefaults } from '../modules/app-settings/application/app-settings-service';
 import { markPrivateConfigFileKeys } from '../modules/connectors/infrastructure/secret-persistence';
 import { onEnvironmentWithdrawn } from '../modules/environments/application/environment-service';
@@ -50,6 +49,7 @@ import { stopRunningReplies } from '../modules/generation/application/reply-shut
 import { reconcileStaleTurns } from '../modules/generation/application/turn-recovery';
 import { HUB_SERVICE_UNIT_ENV } from '../modules/machine/domain/hub-service-identity';
 import { drainProductOperationWork } from '../modules/operations/application/product-operation-work';
+import { finishPendingRemovals } from '../modules/removals/application/pending-removals';
 import { terminalSessionService } from '../modules/terminals/application/terminal-session-service';
 import { runPruneRetry } from '../modules/updates/application/prune-retry';
 import { updateChecker } from '../modules/updates/application/update-check';
@@ -149,8 +149,8 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
   staleTurnReconcileSweep = startStaleTurnReconcileSweep(() =>
     reconcileStaleTurns({ reasonCode: 'unknown', isActive: isActiveTurn }, getDb())
   );
-  // What an account deletion could not remove before the hub stopped.
-  void finishAccountDeletions(getDb()).then(() => eraseDeletedText(getDb()));
+  // What a chat or account deletion could not remove before the hub stopped.
+  void finishPendingRemovals(getDb()).then(() => eraseDeletedText(getDb()));
   stopTerminalIdleReaper = terminalSessionService.startIdleReaper();
   // Never under `bun test`: a check hits a real host, and nothing in the test
   // suite should depend on GitHub being reachable or on a 24h timer outliving

@@ -86,7 +86,7 @@ As imagens são armazenadas no sistema de arquivos sob o diretório configurado 
 
 **Acesso por URL:** imagens são servidas por `GET /images/:filename`. A rota exige sessão ou chave de API, e uma imagem da galeria só é servida ao dono.
 
-**Recuperação de espaço:** os arquivos não são ligados às linhas por chave estrangeira, então a API os remove por conta própria. Excluir um chat ou uma conta apaga os arquivos que suas linhas referenciavam, exceto qualquer arquivo que outra linha ainda referencie. Um arquivo de uma conta excluída que não pode ser removido é tentado de novo no próximo início.
+**Recuperação de espaço:** os arquivos não são ligados às linhas por chave estrangeira, então a API os remove por conta própria. Excluir um chat ou uma conta apaga os arquivos que suas linhas referenciavam, exceto qualquer arquivo que outra linha ainda referencie. Os nomes a remover são gravados na mesma transação que apaga as linhas, então um hub que para antes de apagar os arquivos os remove ao iniciar. Um arquivo que não pode ser removido continua nessa lista e é tentado de novo na próxima exclusão ou início.
 
 Nada procura arquivos que nenhuma linha cita. Um arquivo assim pode vir de um turno que morreu entre gravar a imagem e registrá-la, mas também pode pertencer a um banco mais novo que você guardou para voltar uma versão (veja [backup](../backup.md)). A API não consegue distinguir os dois casos, então mantém ambos.
 

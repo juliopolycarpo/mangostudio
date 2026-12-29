@@ -6,12 +6,15 @@ import type {
   FileCheckpointRowSource,
   FileCheckpointSelect,
 } from '../../../db/types';
+import { createDiagnosticLogger } from '../../../lib/logger';
 import { pathWithAbove, separatorOf } from '../domain/nested-paths';
 import { checkpointBlobSize, deleteCheckpointBlobIfUnreferenced } from './checkpoint-blob-store';
 import { deleteMessageUncheckpointedSources } from './uncheckpointed-source-repository';
 
 const MAX_CHECKPOINT_MESSAGES_PER_CHAT = 50;
 const MAX_CHECKPOINT_BYTES_PER_CHAT = 256 * 1024 * 1024;
+
+const logger = createDiagnosticLogger('checkpoint-repository');
 
 /**
  * The message's snapshot of what currently sits at `path`, or undefined when
@@ -161,14 +164,27 @@ export async function listChatCheckpointBlobKeys(
 /**
  * Drops blobs no surviving row points at. Callers must delete the rows first:
  * a blob is only unreferenced once its last manifest row is gone.
+ *
+ * @returns the keys whose blob could not be removed
  */
 export async function releaseCheckpointBlobs(
   db: Kysely<Database>,
   blobKeys: readonly string[]
-): Promise<void> {
+): Promise<string[]> {
+  const left: string[] = [];
   for (const blobKey of blobKeys) {
-    await deleteCheckpointBlobIfUnreferenced(blobKey, (key) => isBlobKeyReferenced(db, key));
+    try {
+      await deleteCheckpointBlobIfUnreferenced(blobKey, (key) => isBlobKeyReferenced(db, key));
+    } catch (error) {
+      // One stuck blob must not keep the rest on disk.
+      logger.warn('release_failed', {
+        blobKey,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      left.push(blobKey);
+    }
   }
+  return left;
 }
 
 /**

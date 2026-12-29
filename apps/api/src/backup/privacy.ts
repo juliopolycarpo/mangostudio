@@ -73,8 +73,6 @@ export function redactBackupDatabase(db: Database, checkpoints: boolean): void {
     db.exec(
       "UPDATE mcp_servers SET envJson='{}', argsJson='[]', command=NULL, url=NULL, enabled=0"
     );
-  // They name files and keychain entries of the machine the backup came from.
-  if (tables.has('account_deletions')) db.exec('UPDATE account_deletions SET leftoversJson=NULL');
   if (tables.has('user_provider_settings')) redactProviderSettings(db);
   for (const table of ['user_tool_settings', 'user_agent_settings']) {
     // These are arbitrary tool/agent payloads, not a finite credential schema.

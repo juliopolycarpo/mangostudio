@@ -26,12 +26,9 @@ import { createDiagnosticLogger } from '../../../lib/logger';
 import { apiKeyConnections } from '../../../plugins/api-key-connections';
 import { invalidateUnifiedCatalog } from '../../../services/providers/catalog';
 import { forgetAccountObservability } from '../../../services/providers/core/provider-observability';
+import { finishPendingRemovals, recordRemoval } from '../../removals/application/pending-removals';
 import { deleteRowsWithoutCascade } from '../infrastructure/owned-rows';
-import {
-  type AccountLeftovers,
-  finishAccountDeletions,
-  listAccountFiles,
-} from './account-leftovers';
+import { listAccountFiles } from './account-files';
 import { stopAccountWork } from './account-live-work';
 import { removeAccountSecrets } from './account-secrets';
 import { deleteAccountSessions, type SessionOwner } from './account-sessions';
@@ -44,7 +41,7 @@ export type DeleteAccountResult = 'deleted' | 'wrong-password' | 'busy';
 export interface DeleteAccountDeps {
   readonly stopWork: typeof stopAccountWork;
   readonly removeSecrets: typeof removeAccountSecrets;
-  readonly finishLeftovers: typeof finishAccountDeletions;
+  readonly finishLeftovers: typeof finishPendingRemovals;
   readonly eraseText: typeof eraseDeletedText;
   /** How long to wait for requests that were being handled when the deletion began. */
   readonly workLimitMs: number;
@@ -117,18 +114,9 @@ async function deleteRows(
       const databaseCopies = (await hasAnyAccount(trx))
         ? []
         : await listDatabaseCopies(getConfig().database.path);
-      await trx
-        .insertInto('account_deletions')
-        .values({
-          id: crypto.randomUUID(),
-          deletedAt: Date.now(),
-          leftoversJson: JSON.stringify({
-            ...files,
-            keychainEntries,
-            databaseCopies,
-          } satisfies AccountLeftovers),
-        })
-        .execute();
+      const id = crypto.randomUUID();
+      await trx.insertInto('account_deletions').values({ id, deletedAt: Date.now() }).execute();
+      await recordRemoval(trx, { ...files, keychainEntries, databaseCopies }, id);
       return sessions.map(({ id }) => id);
     })
   );
@@ -152,7 +140,7 @@ export async function deleteAccount(
   {
     stopWork = stopAccountWork,
     removeSecrets = removeAccountSecrets,
-    finishLeftovers = finishAccountDeletions,
+    finishLeftovers = finishPendingRemovals,
     eraseText = eraseDeletedText,
     workLimitMs = WORK_LIMIT_MS,
   }: Partial<DeleteAccountDeps> = {}

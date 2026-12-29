@@ -224,9 +224,10 @@ it('remembers that accounts were deleted, without what was left of them', async 
       provider: { getMigrations: () => Promise.resolve(allMigrations) },
     }).migrateToLatest();
     if (error) throw new Error('Backup privacy fixture migration failed.', { cause: error });
+    await db.insertInto('account_deletions').values({ id: 'deletion', deletedAt: 1 }).execute();
     await db
-      .insertInto('account_deletions')
-      .values({ id: 'deletion', deletedAt: 1, leftoversJson: '{"attachments":["private.txt"]}' })
+      .insertInto('pending_removals')
+      .values({ id: 'deletion', createdAt: 1, leftoversJson: '{"attachments":["private.txt"]}' })
       .execute();
 
     redactBackupDatabase(sqlite, true);
@@ -234,8 +235,10 @@ it('remembers that accounts were deleted, without what was left of them', async 
     // Without the row a restored hub that was emptied would count as new and open sign-up.
     expect(await hadAccounts(db)).toBe(true);
     expect(await db.selectFrom('account_deletions').selectAll().execute()).toEqual([
-      { id: 'deletion', deletedAt: 1, leftoversJson: null },
+      { id: 'deletion', deletedAt: 1 },
     ]);
+    // The names are files of the machine the backup came from.
+    expect(await db.selectFrom('pending_removals').selectAll().execute()).toEqual([]);
   } finally {
     await db.destroy();
   }

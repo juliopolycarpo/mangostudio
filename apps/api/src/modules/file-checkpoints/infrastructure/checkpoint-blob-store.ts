@@ -192,8 +192,6 @@ export async function deleteCheckpointBlobIfUnreferenced(
   isStillReferenced: (key: string) => Promise<boolean>
 ): Promise<void> {
   if (await isStillReferenced(blobKey)) return;
-  const path = blobPathForKey(blobKey);
-  await Bun.file(path)
-    .delete()
-    .catch(() => undefined);
+  // A blob that is already gone is removed; any other failure reaches the caller.
+  await rm(blobPathForKey(blobKey), { force: true });
 }

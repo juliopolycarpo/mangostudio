@@ -27,7 +27,6 @@ import { hasAccountWork, isAccountClosed } from '../../../../src/lib/account-gat
 import { getConfig, getConfigEnvFilePath, loadConfigForTest } from '../../../../src/lib/config';
 import { getInstallLogPath } from '../../../../src/lib/mango-paths';
 import { readTomlStringSections } from '../../../../src/lib/toml';
-import { finishAccountDeletions } from '../../../../src/modules/accounts/application/account-leftovers';
 import { AccountKeyNotRemovedError } from '../../../../src/modules/accounts/application/account-secrets';
 import {
   deleteAccount,
@@ -42,6 +41,7 @@ import {
   storeCheckpointBlob,
 } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-blob-store';
 import { registerActiveTurn } from '../../../../src/modules/generation/application/active-turn-registry';
+import { finishPendingRemovals } from '../../../../src/modules/removals/application/pending-removals';
 import {
   buildToolImagePath,
   writeToolImage,
@@ -84,6 +84,7 @@ const createdUserIds: string[] = [];
 
 beforeEach(async () => {
   await getDb().deleteFrom('account_deletions').execute();
+  await getDb().deleteFrom('pending_removals').execute();
   images = useGeneratedImageDirectory();
   directory = mkdtempSync(join(tmpdir(), 'delete-account-'));
   loadConfigForTest({
@@ -112,12 +113,7 @@ const storedKeys = () =>
   Object.keys(readTomlStringSections(getConfig().configFilePath).openai_api_keys ?? {});
 
 /** The deletions that still name something to remove. */
-const unfinished = () =>
-  getDb()
-    .selectFrom('account_deletions')
-    .select('leftoversJson')
-    .where('leftoversJson', 'is not', null)
-    .execute();
+const unfinished = () => getDb().selectFrom('pending_removals').select('leftoversJson').execute();
 
 async function createPlainAccount() {
   const now = new Date().toISOString();
@@ -388,8 +384,8 @@ describe('deleting an account', () => {
     expect(await leaving.left()).toEqual([]);
     expect(await staying.left()).toEqual(EVERYTHING);
     expect(await checkpointBlobExists(staying.sharedBlob)).toBe(true);
-    const files = await getDb().selectFrom('account_deletions').select('leftoversJson').execute();
-    expect(files).toEqual([{ leftoversJson: null }]);
+    expect(await getDb().selectFrom('account_deletions').select('id').execute()).toHaveLength(1);
+    expect(await unfinished()).toEqual([]);
   });
 
   it('forgets how much it used each provider', async () => {
@@ -531,11 +527,11 @@ describe('a deletion that does not get through', () => {
 
     expect(await deleteAccount(getDb(), user.owner, { password: PASSWORD })).toBe('deleted');
     expect(testKeychain().store.size).toBe(2);
-    await finishAccountDeletions(getDb());
+    await finishPendingRemovals(getDb());
     expect(testKeychain().store.size).toBe(2);
 
     testKeychain().available = true;
-    await finishAccountDeletions(getDb());
+    await finishPendingRemovals(getDb());
     expect(testKeychain().store.size).toBe(0);
     expect(await unfinished()).toEqual([]);
   });
@@ -555,7 +551,7 @@ describe('a deletion that does not get through', () => {
         chmodSync(folder, 0o700);
       }
 
-      await finishAccountDeletions(getDb());
+      await finishPendingRemovals(getDb());
       expect(await leaving.left()).toEqual([]);
       expect(existsSync(folder)).toBe(false);
       expect(await unfinished()).toEqual([]);
@@ -576,7 +572,7 @@ describe('a deletion that does not get through', () => {
         chmodSync(images.dir, 0o700);
       }
 
-      await finishAccountDeletions(getDb());
+      await finishPendingRemovals(getDb());
       expect(await leaving.left()).toEqual([]);
       expect(await unfinished()).toEqual([]);
     }
@@ -610,7 +606,7 @@ describe('a deletion that does not get through', () => {
     const files = ['attachment', 'image', 'checkpoint', 'toolImage', 'installLog'];
     expect(await leaving.left()).toEqual(files);
 
-    await finishAccountDeletions(getDb());
+    await finishPendingRemovals(getDb());
 
     expect(await leaving.left()).toEqual([]);
   });
