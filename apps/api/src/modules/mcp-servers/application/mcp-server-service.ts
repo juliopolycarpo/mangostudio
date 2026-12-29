@@ -14,7 +14,7 @@ import { buildMcpToolName } from '@mangostudio/shared/mcp/tool-naming';
 import type { Kysely } from 'kysely';
 
 import type { Database, McpServerSelect } from '../../../db/types';
-import { findCredentialArguments } from '../../../lib/credential-arguments';
+import { HIDDEN_VALUE, hideCredentialArguments } from '../../../lib/credential-arguments';
 import { createKeyedLock } from '../../../lib/keyed-lock';
 import {
   disposeMcpServer,
@@ -55,7 +55,6 @@ import { analyzeMcpHttpUrl } from './mcp-credential-policy';
 const TEST_MCP_SERVER_TIMEOUT_MS = 10_000;
 
 /** Stands for a value a read-only key does not get. */
-const HIDDEN_VALUE = '[hidden]';
 
 /** One change of a server at a time: two edits would write to the same unused keychain entry. */
 const serverWriteLock = createKeyedLock();
@@ -78,14 +77,9 @@ export async function listMcpServers(
 
 /** Any variable may be a credential, whatever its name, so `env` keeps names only. */
 function withoutCredentials(server: McpServer): McpServer {
-  // The command goes first, so its position is 1 and the first argument has 2.
-  const hidden = new Set(
-    findCredentialArguments([server.command ?? '', ...server.args]).map(({ position }) => position)
-  );
   return {
     ...server,
-    command: hidden.has(1) ? HIDDEN_VALUE : server.command,
-    args: server.args.map((arg, index) => (hidden.has(index + 2) ? HIDDEN_VALUE : arg)),
+    ...hideCredentialArguments(server.command, server.args),
     env: Object.fromEntries(Object.keys(server.env).map((name) => [name, HIDDEN_VALUE])),
     url:
       server.url !== null && URL.canParse(server.url)

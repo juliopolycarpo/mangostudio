@@ -29,7 +29,10 @@ import type { Kysely } from 'kysely';
 
 import type { Database, McpSecretSlot, McpServerInsert, McpServerSelect } from '../../../db/types';
 import { compareText } from '../../../lib/compare-text';
-import { findCredentialArguments } from '../../../lib/credential-arguments';
+import {
+  findCredentialArguments,
+  hideCredentialArguments,
+} from '../../../lib/credential-arguments';
 import { disposeMcpServer } from '../../../services/mcp/connection-manager';
 import {
   initialSecretSlot,
@@ -274,7 +277,8 @@ async function buildPortabilityPlan(
         name: normalized.name,
         slug: normalized.slug,
         transport: normalized.transport,
-        ...(normalized.command !== null && { command: normalized.command }),
+        ...(normalized.command !== null &&
+          hideCredentialArguments(normalized.command, normalized.args)),
         ...(normalized.url !== null && { url: normalized.url }),
         ...(normalized.statedEnabled !== undefined && { enabled: normalized.statedEnabled }),
         fingerprint: normalized.fingerprint,

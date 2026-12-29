@@ -1557,6 +1557,8 @@ export const messages = {
         previewFailed: 'Não foi possível pré-visualizar esta configuração',
         applyFailed: 'Não foi possível aplicar esta configuração',
         reviewTitle: 'Revisar mudanças',
+        stdioTrustWarning:
+          'Os comandos abaixo são executados como processos locais com as permissões do seu usuário. Adicione apenas servidores confiáveis.',
         conflictsTitle: 'Conflitos',
         replacementTargetLabel: 'Servidor a substituir',
         replacementTargetNone: 'Nenhum servidor elegível',

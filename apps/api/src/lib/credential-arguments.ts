@@ -85,6 +85,30 @@ export function findCredentialArguments(
   );
 }
 
+/** What a view shows in place of a value it must not show. */
+export const HIDDEN_VALUE = '[hidden]';
+
+/**
+ * A command line for a view, with every word that holds a credential replaced.
+ *
+ * @example
+ * hideCredentialArguments('bunx', ['server', '--api-key=abc']);
+ * // { command: 'bunx', args: ['server', '[hidden]'] }
+ */
+export function hideCredentialArguments<Command extends string | null>(
+  command: Command,
+  args: readonly string[]
+): { command: Command | typeof HIDDEN_VALUE; args: string[] } {
+  // The command goes first, so its position is 1 and the first argument has 2.
+  const hidden = new Set(
+    findCredentialArguments([command ?? '', ...args]).map(({ position }) => position)
+  );
+  return {
+    command: hidden.has(1) ? HIDDEN_VALUE : command,
+    args: args.map((arg, index) => (hidden.has(index + 2) ? HIDDEN_VALUE : arg)),
+  };
+}
+
 function findInWords(words: readonly ScriptWord[], context: SearchContext): CredentialArgument[] {
   return words.flatMap(({ text, quoted }, index) => {
     const option = findOptionBefore(words, index);
