@@ -78,32 +78,35 @@ right depth quickly instead of scanning a flat list of files.
 
 ## Portuguese coverage and English fallbacks
 
-On 2026-11-06, 37 of the 59 tracked Markdown, MDX, and MDC pages outside
-`pt-br/` had a Portuguese counterpart at the same path. The
-[Portuguese entry point](./pt-br/README.md#documentação) links to this table of the
-22 pages available only in English.
+The pages under `docs/` in the table below are available only in English; every other one has a
+counterpart at the same path under `pt-br/`. The
+[Portuguese entry point](./pt-br/README.md#documentação) links here.
+`scripts/tests/docs-portuguese-coverage.unit.test.ts` fails when the table and the tree disagree.
 
-| English page (no Portuguese counterpart)                                           | Topic                           |
-| ---------------------------------------------------------------------------------- | ------------------------------- |
-| [`architecture/environment-installs.md`](./architecture/environment-installs.md)   | Environment install lifecycle   |
-| [`architecture/external-agents.md`](./architecture/external-agents.md)             | External agent ownership        |
-| [`architecture/frontend-build.md`](./architecture/frontend-build.md)               | Frontend build and test harness |
-| [`architecture/hub-runtime.md`](./architecture/hub-runtime.md)                     | Hub/runtime boundary            |
-| [`architecture/runtime-contract.md`](./architecture/runtime-contract.md)           | Runtime contract                |
-| [`architecture/runtime-dispatcher.md`](./architecture/runtime-dispatcher.md)       | Runtime dispatcher              |
-| [`operations/remote-runtimes.md`](./operations/remote-runtimes.md)                 | Remote runtimes                 |
-| [`protocol/README.md`](./protocol/README.md)                                       | Protocol guide index            |
-| [`protocol/adopt-rust.md`](./protocol/adopt-rust.md)                               | Rust protocol adoption          |
-| [`protocol/adopt-typescript.md`](./protocol/adopt-typescript.md)                   | TypeScript protocol adoption    |
-| [`protocol/build-a-contract.md`](./protocol/build-a-contract.md)                   | Build a protocol contract       |
-| [`protocol/conformance.md`](./protocol/conformance.md)                             | Protocol conformance            |
-| [`protocol/releasing.md`](./protocol/releasing.md)                                 | Protocol releases               |
-| [`protocol/versioning.md`](./protocol/versioning.md)                               | Protocol versioning             |
-| [`providers/cursor.md`](./providers/cursor.md)                                     | Cursor provider                 |
-| [`reference/bun-tooling.md`](./reference/bun-tooling.md)                           | Bun tooling                     |
-| [`reference/canary-validation.md`](./reference/canary-validation.md)               | Canary source qualification     |
-| [`reference/ci-gates.md`](./reference/ci-gates.md)                                 | CI gates                        |
-| [`reference/ci-optimization-evidence.md`](./reference/ci-optimization-evidence.md) | CI simplification evidence      |
-| [`reference/mcp.md`](./reference/mcp.md)                                           | MCP servers                     |
-| [`reference/skills.md`](./reference/skills.md)                                     | Skills                          |
-| [`reference/commands.md`](./reference/commands.md)                                 | Slash commands                  |
+| English page (no Portuguese counterpart)                                                                       | Topic                           |
+| -------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| [`architecture/environment-installs.md`](./architecture/environment-installs.md)                               | Environment install lifecycle   |
+| [`architecture/external-agents.md`](./architecture/external-agents.md)                                         | External agent ownership        |
+| [`architecture/frontend-build.md`](./architecture/frontend-build.md)                                           | Frontend build and test harness |
+| [`architecture/hub-runtime.md`](./architecture/hub-runtime.md)                                                 | Hub/runtime boundary            |
+| [`architecture/product-operations.md`](./architecture/product-operations.md)                                   | Product operations              |
+| [`architecture/runtime-contract.md`](./architecture/runtime-contract.md)                                       | Runtime contract                |
+| [`architecture/runtime-dispatcher.md`](./architecture/runtime-dispatcher.md)                                   | Runtime dispatcher              |
+| [`operations/remote-runtimes.md`](./operations/remote-runtimes.md)                                             | Remote runtimes                 |
+| [`protocol/README.md`](./protocol/README.md)                                                                   | Protocol guide index            |
+| [`protocol/adopt-rust.md`](./protocol/adopt-rust.md)                                                           | Rust protocol adoption          |
+| [`protocol/adopt-typescript.md`](./protocol/adopt-typescript.md)                                               | TypeScript protocol adoption    |
+| [`protocol/build-a-contract.md`](./protocol/build-a-contract.md)                                               | Build a protocol contract       |
+| [`protocol/conformance.md`](./protocol/conformance.md)                                                         | Protocol conformance            |
+| [`protocol/releasing.md`](./protocol/releasing.md)                                                             | Protocol releases               |
+| [`protocol/versioning.md`](./protocol/versioning.md)                                                           | Protocol versioning             |
+| [`providers/cursor.md`](./providers/cursor.md)                                                                 | Cursor provider                 |
+| [`reference/bun-tooling.md`](./reference/bun-tooling.md)                                                       | Bun tooling                     |
+| [`reference/canary-validation.md`](./reference/canary-validation.md)                                           | Canary source qualification     |
+| [`reference/ci-gates.md`](./reference/ci-gates.md)                                                             | CI gates                        |
+| [`reference/ci-optimization-evidence.md`](./reference/ci-optimization-evidence.md)                             | CI simplification evidence      |
+| [`reference/mcp.md`](./reference/mcp.md)                                                                       | MCP servers                     |
+| [`reference/skills.md`](./reference/skills.md)                                                                 | Skills                          |
+| [`reference/commands.md`](./reference/commands.md)                                                             | Slash commands                  |
+| [`reference/measurements/light-profile-lto.md`](./reference/measurements/light-profile-lto.md)                 | Light profile LTO measurements  |
+| [`reference/measurements/runtime-catalog-embedding.md`](./reference/measurements/runtime-catalog-embedding.md) | Runtime catalog embedding sizes |
