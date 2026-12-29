@@ -28,7 +28,13 @@ import { ICON_SM } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
 
 import { hashPrefix, resourceKeyLabel } from '../format';
-import { eliminatedGroups, isRemovable, type RemovalDraft, removalKey } from '../removal';
+import {
+  eliminatedGroups,
+  isRemovable,
+  type RemovalDraft,
+  removalKey,
+  versionOf,
+} from '../removal';
 import { BlockedReason } from './BlockedReason';
 import { ChoiceRow } from './ChoiceRow';
 import { InlineNote } from './InlineNote';
@@ -148,10 +154,9 @@ function RemovalRow({
   const checked = draft.removing.has(
     removalKey(entry.resourceKey, location.environmentId, location.locationId)
   );
+  const version = versionOf(location);
   const facts = [
-    ...(location.contentHash
-      ? [formatMessage(l.removal.version, { hash: `${hashPrefix(location.contentHash)}…` })]
-      : []),
+    ...(version ? [formatMessage(l.removal.version, { hash: `${hashPrefix(version)}…` })] : []),
     ...(location.modifiedAtMs !== undefined
       ? [
           formatMessage(l.detail.modified, {
@@ -201,7 +206,7 @@ function RemovalRow({
             {plural(
               { one: l.removal.eliminatesGroupOne, other: l.removal.eliminatesGroupOther },
               lostCopies,
-              { hash: `${hashPrefix(location.contentHash ?? '')}…` }
+              { hash: `${hashPrefix(version ?? '')}…` }
             )}
           </InlineNote>
         )}

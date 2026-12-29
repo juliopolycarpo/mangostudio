@@ -437,7 +437,11 @@ describe('destinationsByEnvironment', () => {
     const machines = destinationsByEnvironment(
       preview(
         destinations.map((candidate, index) =>
-          previewEntry({ resourceKey: `skill:s${index}`, destinations: [candidate] })
+          previewEntry({
+            resourceKey: `skill:s${index}`,
+            sourceGroups: [],
+            destinations: [candidate],
+          })
         )
       )
     );
@@ -450,7 +454,7 @@ describe('destinationsByEnvironment', () => {
   ])('offers a place one resource cannot use when that one comes $order', ({ destinations }) => {
     const place = offered(...destinations);
     expect(place?.blockedReason).toBeUndefined();
-    expect(place?.currentContentHash).toBeUndefined();
+    expect(place?.currentVersionHash).toBeUndefined();
   });
 
   it('blocks a place no resource can use', () => {
@@ -458,6 +462,22 @@ describe('destinationsByEnvironment', () => {
   });
 
   it('says what the place holds for a single resource', () => {
-    expect(offered(other)?.currentContentHash).toBe('7c21e8');
+    expect(offered(other)?.currentVersionHash).toBe('7c21e8');
+  });
+
+  it('names a converted copy by the version it belongs to', () => {
+    const cursor = destination({ locationId: 'cursor-rules', currentContentHash: 'wrapped' });
+    const source = sourceGroup({
+      contentHash: 'a3f9c1',
+      placements: [
+        { environmentId: 'local', locationId: 'mango-instructions' },
+        { environmentId: 'local', locationId: 'cursor-rules' },
+      ],
+    });
+    const [, places] =
+      destinationsByEnvironment(
+        preview([previewEntry({ sourceGroups: [source], destinations: [cursor] })])
+      )[0] ?? [];
+    expect(places?.[0]?.currentVersionHash).toBe('a3f9c1');
   });
 });
