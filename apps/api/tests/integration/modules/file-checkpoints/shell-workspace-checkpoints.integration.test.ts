@@ -254,12 +254,14 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
     await initRepository({ 'a.txt': 'a-original\n' });
     // The command writes, then waits: the preview is read as a restarted hub would find it.
     const running = runBash("printf 'a-shell\\n' > a.txt; while [ ! -e go ]; do sleep 0.05; done");
-    await waitUntil(() => read('a.txt') === 'a-shell\n', 'the command wrote a.txt');
+    try {
+      await waitUntil(() => read('a.txt') === 'a-shell\n', 'the command wrote a.txt');
 
-    expect(await revert()).toEqual({ revertedFiles: 0, uncheckpointedSources: ['shell'] });
-
-    writeFileSync(join(workdir, 'go'), '');
-    await running;
+      expect(await revert()).toEqual({ revertedFiles: 0, uncheckpointedSources: ['shell'] });
+    } finally {
+      writeFileSync(join(workdir, 'go'), '');
+      await running;
+    }
     expect(await storedSources()).toEqual([]);
   });
 
