@@ -36,6 +36,21 @@ describe('restateOnHubClock', () => {
     expect(restateOnHubClock(approval(0), HUB_NOW, HUB_NOW)).toEqual(approval(HUB_NOW));
   });
 
+  it.each([
+    ['behind', -2 * HOUR_MS],
+    ['ahead', 2 * HOUR_MS],
+  ])('keeps the age of a quota snapshot when the runtime clock is %s', (_label, offset) => {
+    const runtimeNow = HUB_NOW + offset;
+    const limits = (observedAtMs: number): ExternalAgentEvent => ({
+      type: 'account_limits',
+      limits: { targetId: 'codex', windows: [{ usedPercent: 42 }], observedAtMs },
+    });
+
+    const restated = restateOnHubClock(limits(runtimeNow - 1_000), runtimeNow, HUB_NOW);
+
+    expect(restated).toEqual(limits(HUB_NOW - 1_000));
+  });
+
   it('passes an event without a runtime time through', () => {
     const event: ExternalAgentEvent = { type: 'text_delta', text: 'a' };
 

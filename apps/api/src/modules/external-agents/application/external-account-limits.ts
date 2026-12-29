@@ -46,8 +46,11 @@ export async function refreshExternalAccountLimits(
       { timeoutMs: REFRESH_TIMEOUT_MS + 5_000 }
     );
     if (!result.limits) return undefined;
-    await persistExternalAccountLimits(key, result.limits);
-    return result.limits;
+    // Read during this call, but stamped with the runtime machine's clock, which staleness
+    // cannot be judged against.
+    const limits = { ...result.limits, observedAtMs: Date.now() };
+    await persistExternalAccountLimits(key, limits);
+    return limits;
   } catch (error) {
     logger.warn('Account-limits refresh failed', {
       targetId: key.targetId,

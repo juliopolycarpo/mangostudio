@@ -18,5 +18,9 @@ export function restateOnHubClock(
     const timeLeftMs = Math.max(0, event.request.expiresAtMs - emittedAtMs);
     return { ...event, request: { ...event.request, expiresAtMs: now + timeLeftMs } };
   }
+  if (event.type === 'account_limits') {
+    const ageMs = Math.max(0, emittedAtMs - event.limits.observedAtMs);
+    return { ...event, limits: { ...event.limits, observedAtMs: Math.max(0, now - ageMs) } };
+  }
   return event;
 }
