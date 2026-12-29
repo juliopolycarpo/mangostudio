@@ -21,7 +21,7 @@ use super::capability::{
     open_directory_if_present, open_existing_file, verify_opened_file,
 };
 use super::grep_prefilter::LinePrefilter;
-use super::io::{check_cancel, detail_flag, io_error, path_error, read};
+use super::io::{check_cancel, detail_flag, io_error, open_read_scoped, path_error};
 use super::policy::{CompiledPolicy, PathPolicy, absolute};
 use super::text::clip_line;
 use crate::result_value::object;
@@ -76,6 +76,9 @@ pub(super) struct GrepParams {
     pub include_dotfiles: bool,
     #[serde(default)]
     pub path_policy: PathPolicy,
+    /// Whether `resolved_path` is the one file to search. Set by [`grep`].
+    #[serde(skip)]
+    names_a_file: bool,
 }
 
 // The catalog carries Number, not Integer. JS compares integer counters to
@@ -234,6 +237,7 @@ pub(super) fn grep(
 
     if restricted_file.is_some() || metadata.as_ref().is_some_and(fs::Metadata::is_file) {
         params.max_file_size_bytes = params.max_file_size_bytes.max(NAMED_FILE_MAX_BYTES);
+        params.names_a_file = true;
         let display = params.resolved_path.to_string_lossy();
         let scan = match restricted_file {
             Some(file) => {
@@ -556,7 +560,8 @@ fn match_allowance(params: &GrepParams, collected: usize) -> usize {
 #[derive(Debug, PartialEq)]
 enum Scan {
     Complete,
-    /// Matches were left out, or the file used up [`GREP_FILE_BUDGET`].
+    /// Matches were left out, the file used up [`GREP_FILE_BUDGET`], or it grew
+    /// past the size limit while it was read.
     Incomplete,
     /// There was no file to search: it is gone, it is not a regular file, or no
     /// match allowance is left.
@@ -615,15 +620,19 @@ impl FileCounts {
     }
 }
 
-/// Shared prologue of a file scan: the byte length worth reading, or the outcome
-/// of a file that is not read.
+/// The check before a file is read: its reported length, or the outcome of a
+/// file that is not read.
+///
+/// Files of the kernel, such as those in `/proc`, report a length of 0 and still
+/// have content, so a named file is read whatever it reports. A search of a folder
+/// does not: reading one of them can block or never end.
 ///
 /// The metadata is taken lazily so an exhausted allowance costs no syscall.
 ///
 /// # Example
 ///
 /// ```ignore
-/// let len = match scannable_len(params, matches.len(), || fs::metadata(path)) {
+/// let len = match scannable_len(params, matches.len(), || file.metadata()) {
 ///     Ok(len) => len,
 ///     Err(scan) => return Ok(scan),
 /// };
@@ -637,11 +646,15 @@ fn scannable_len(
         return Err(Scan::Nothing);
     }
     let metadata = metadata().map_err(|error| Scan::failed(&error))?;
+    #[cfg(test)]
+    if let Some(change) = AFTER_LENGTH_CHECK.take() {
+        change();
+    }
     if !metadata.is_file() {
         return Err(Scan::Nothing);
     }
     match metadata.len() {
-        0 => Err(Scan::Complete),
+        0 if !params.names_a_file => Err(Scan::Complete),
         len if len > params.max_file_size_bytes as u64 => {
             Err(Scan::Skipped(SkipReason::Large(len)))
         }
@@ -658,12 +671,14 @@ fn scan_file(
     cancel: &CancellationToken,
     matches: &mut Vec<Value>,
 ) -> Result<Scan, RemoteError> {
-    let len = match scannable_len(params, matches.len(), || fs::metadata(absolute)) {
-        Ok(len) => len,
-        Err(scan) => return Ok(scan),
-    };
-    let observed = match read(policy, absolute, len, cancel) {
-        Ok(observed) => observed,
+    // Only a regular file is opened: opening a device can have effects.
+    match fs::metadata(absolute) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Ok(Scan::Nothing),
+        Err(error) => return Ok(Scan::failed(&error)),
+    }
+    let file = match open_read_scoped(policy, absolute) {
+        Ok(file) => file,
         // The file may disappear or become unreadable after metadata checked it.
         // One file must not fail a search over many.
         Err(error) => {
@@ -671,10 +686,13 @@ fn scan_file(
             return Ok(Scan::Skipped(SkipReason::Unreadable(error.message)));
         }
     };
-    scan_text(observed.bytes, display, params, matcher, cancel, matches)
+    scan_opened_file(file, display, params, matcher, cancel, matches)
 }
 
-/// Scans a file that was opened relative to a verified directory capability.
+/// Scans an opened file.
+///
+/// A file that grows past the size limit after its length was checked, such as a
+/// live log, is searched up to its last whole line within the limit.
 ///
 /// The caller owns the policy check performed on the open handle; this helper
 /// deliberately never reconstructs the file's ambient path.
@@ -708,10 +726,22 @@ fn scan_opened_file(
         }
         bytes.extend_from_slice(&chunk[..count]);
     }
-    if bytes.len() > params.max_file_size_bytes {
-        return Ok(Scan::Skipped(SkipReason::Large(bytes.len() as u64)));
+    let cut = bytes.len() > params.max_file_size_bytes;
+    if cut {
+        bytes.truncate(params.max_file_size_bytes);
+        let whole_lines = bytes.iter().rposition(|byte| *byte == b'\n');
+        bytes.truncate(whole_lines.map_or(0, |end| end + 1));
     }
-    scan_text(bytes, display, params, matcher, cancel, matches)
+    // An empty text has no line, not one empty line for `^$` to match.
+    let scan = if bytes.is_empty() {
+        Scan::Complete
+    } else {
+        scan_text(bytes, display, params, matcher, cancel, matches)?
+    };
+    Ok(match scan {
+        Scan::Complete if cut => Scan::Incomplete,
+        scan => scan,
+    })
 }
 
 /// Scans the content of a file unless it is binary.
@@ -927,6 +957,14 @@ thread_local! {
     /// thread, so a test can count one operation's compilations without
     /// seeing another test's.
     static COMPILATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once, between the next length check on this thread and the read, so a
+    /// test can change the file there.
+    static AFTER_LENGTH_CHECK: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 struct RegexInterruption {
@@ -1647,8 +1685,110 @@ mod tests {
             max_matches_per_file: 10,
             max_file_size_bytes: 1024 * 1024,
             include_dotfiles: false,
+            names_a_file: false,
             path_policy: PathPolicy::default(),
         }
+    }
+
+    /// Appends `added` to `path` right after the search has checked its length.
+    fn grow_after_length_check(path: &Path, added: &str) {
+        let (path, added) = (path.to_path_buf(), added.to_owned());
+        AFTER_LENGTH_CHECK.set(Some(Box::new(move || {
+            use std::io::Write as _;
+            let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+            file.write_all(added.as_bytes()).unwrap();
+        })));
+    }
+
+    fn lines_of(result: &Value) -> Vec<&str> {
+        result["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|found| found["text"].as_str().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn grep_searches_a_file_that_grows_after_the_length_check() {
+        let root = scratch_dir("filesystem-grep-grows");
+        let log = root.join("live.log");
+        for named in [true, false] {
+            fs::write(&log, "hit one\n").unwrap();
+            let searched: &Path = if named { &log } else { &root };
+            grow_after_length_check(&log, "hit two\n");
+
+            let result = grep(grep_params(searched, "hit"), &token())
+                .unwrap_or_else(|error| panic!("named {named}: {}", error.message));
+
+            assert_eq!(lines_of(&result), ["hit one", "hit two"], "named {named}");
+            assert_eq!(result["truncated"], false, "named {named}");
+            assert_eq!(result.get("skippedUnreadableFiles"), None, "named {named}");
+        }
+    }
+
+    #[test]
+    fn grep_searches_the_whole_lines_within_the_limit_of_a_file_that_grows_past_it() {
+        let root = scratch_dir("filesystem-grep-grows-past-limit");
+        let log = root.join("live.log");
+        // With a limit of 16 bytes the cut falls inside "hit three".
+        for (start, added, found) in [
+            ("hit one\n", "hit 2\nhit three\n", &["hit one", "hit 2"][..]),
+            ("hit", " and no line ending within the limit", &[][..]),
+        ] {
+            fs::write(&log, start).unwrap();
+            let mut params = grep_params(&root, "hit|^$");
+            params.max_file_size_bytes = 16;
+            grow_after_length_check(&log, added);
+
+            let result = grep(params, &token()).unwrap();
+
+            // The empty string after the last line ending matches `^$`, as in any file.
+            let lines: Vec<_> = lines_of(&result)
+                .into_iter()
+                .filter(|line| !line.is_empty())
+                .collect();
+            assert_eq!(lines, found, "{start:?} + {added:?}");
+            assert_eq!(result["truncated"], true, "{start:?} + {added:?}");
+            assert_eq!(result["filesScanned"], 1, "{start:?} + {added:?}");
+            assert_eq!(result.get("skippedLargeFiles"), None);
+            assert_eq!(result.get("skippedUnreadableFiles"), None);
+        }
+    }
+
+    #[test]
+    fn grep_reads_a_file_of_size_zero_only_when_it_is_named() {
+        let root = scratch_dir("filesystem-grep-size-zero");
+        let file = root.join("reports-nothing");
+        for (named, found) in [(true, &["hit"][..]), (false, &[][..])] {
+            fs::write(&file, "").unwrap();
+            let searched: &Path = if named { &file } else { &root };
+            grow_after_length_check(&file, "hit\n");
+
+            let result = grep(grep_params(searched, "hit"), &token()).unwrap();
+
+            assert_eq!(lines_of(&result), found, "named {named}");
+            assert_eq!(result["filesScanned"], 1, "named {named}");
+        }
+    }
+
+    #[test]
+    fn grep_finds_no_line_in_an_empty_named_file() {
+        let root = scratch_dir("filesystem-grep-empty-named");
+        let file = root.join("empty.txt");
+        fs::write(&file, "").unwrap();
+        let result = grep(grep_params(&file, "^$"), &token()).unwrap();
+        assert_eq!(result["matches"], json!([]));
+        assert_eq!(result["filesScanned"], 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn grep_reads_a_named_proc_file_that_reports_size_zero() {
+        let status = Path::new("/proc/self/status");
+        assert_eq!(fs::metadata(status).unwrap().len(), 0, "reported size");
+        let result = grep(grep_params(status, "^Name:"), &token()).unwrap();
+        assert_eq!(result["matches"].as_array().unwrap().len(), 1, "{result}");
     }
 
     #[test]
@@ -1661,7 +1801,7 @@ mod tests {
         params.max_file_size_bytes = 4;
         let len = |name: &str| scannable_len(&params, 0, || fs::metadata(root.join(name)));
         assert_eq!(len("small.txt"), Ok(3), "small regular file");
-        assert_eq!(len("empty.txt"), Err(Scan::Complete), "empty file");
+        assert_eq!(len("empty.txt"), Err(Scan::Complete), "size 0 in a folder");
         assert_eq!(
             len("large.txt"),
             Err(Scan::Skipped(SkipReason::Large(6))),
@@ -1669,6 +1809,10 @@ mod tests {
         );
         assert_eq!(len("."), Err(Scan::Nothing), "directory");
         assert_eq!(len("missing.txt"), Err(Scan::Nothing), "missing file");
+
+        params.names_a_file = true;
+        let named = scannable_len(&params, 0, || fs::metadata(root.join("empty.txt")));
+        assert_eq!(named, Ok(0), "size 0, named");
     }
 
     #[test]

@@ -354,7 +354,7 @@ pub(crate) fn open_read(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
-fn open_read_scoped(policy: &CompiledPolicy, path: &Path) -> Result<File, RemoteError> {
+pub(super) fn open_read_scoped(policy: &CompiledPolicy, path: &Path) -> Result<File, RemoteError> {
     if policy.is_unrestricted() {
         return open_read(path).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
