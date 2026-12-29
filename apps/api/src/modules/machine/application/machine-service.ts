@@ -382,9 +382,8 @@ export function createMachineService(deps: Partial<MachineServiceDeps> = {}): Ma
       const count = Math.min(Math.max(1, tail || MACHINE_LOG_TAIL_DEFAULT), MACHINE_LOG_TAIL_MAX);
       const file = await resolveHubLogFile(() => d.readState(), d.latestLogFile);
       if (!file) return { file: null, lines: [], truncated: false };
-      // A bounded suffix, not the whole file: `service.log` is append-only and
-      // nothing rotates it, so a long-lived hub's log is not something a page
-      // visit should read into memory end to end.
+      // A bounded suffix, not the whole file: rotation lets a hub log reach
+      // megabytes, which a page visit should not read into memory end to end.
       const recent = await d.readLogTail(file, count);
       if (recent === null) return { file, lines: [], truncated: false };
       return { file, lines: recent.lines, truncated: recent.truncated };

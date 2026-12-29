@@ -15,7 +15,7 @@ import { basename, join } from 'node:path';
 import { HUB_LOG_MAX_BYTES } from '@mangostudio/shared/machine/service';
 
 /** How many `serve -d` starts keep their log. */
-export const KEPT_SERVER_LOGS = 5;
+const KEPT_SERVER_LOGS = 5;
 
 /**
  * Keep `path` under `maxBytes`, with what it held before in `<path>.1`. True when it rotated;
@@ -37,7 +37,10 @@ export function rotateLogFile(path: string, maxBytes: number = HUB_LOG_MAX_BYTES
   return true;
 }
 
-/** The size of the file, or 0 when there is none. */
+/**
+ * The size of the file, or 0 when there is none. Opened for reading only: a Windows task's
+ * `Out-File` refuses a second writer, and a small log there must be left alone without an error.
+ */
 function readSize(path: string): number {
   let file: number;
   try {
