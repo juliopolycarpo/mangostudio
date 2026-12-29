@@ -418,14 +418,14 @@ O tipo `Messages` é inferido diretamente do dicionário `pt-BR.ts` (`as const`)
 - [`./reference/agent-playbooks.md`](./reference/agent-playbooks.md) — mapas de arquivos por feature
 - [`./reference/labels.md`](./reference/labels.md) — taxonomia de labels de classificação
 - [`./operations/deployment.md`](./operations/deployment.md) — deploy e builds standalone
+- [`./operations/backup.md`](./operations/backup.md) — backup dos dados do usuário
 - [`./operations/security.md`](./operations/security.md) — política e modelo de segurança
 - [`./CONTRIBUTING.md`](./CONTRIBUTING.md) — diretrizes de contribuição em Português
 
 ## Cobertura em Português e fallbacks
 
-Em 2026-11-06, 37 das 59 páginas Markdown, MDX e MDC de `docs/` fora de
-`pt-br/` tinham uma versão em português no mesmo caminho. Consulte a
-[lista das 22 páginas disponíveis apenas em inglês](../README.md#portuguese-coverage-and-english-fallbacks).
+As páginas de `docs/` têm uma versão em português no mesmo caminho dentro de `pt-br/`, exceto as da
+[lista das páginas disponíveis apenas em inglês](../README.md#portuguese-coverage-and-english-fallbacks).
 As pastas seguem a organização em inglês onde há traduções. Ao editar uma
 página que já tem tradução, atualize as duas versões na mesma tarefa.
 

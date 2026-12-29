@@ -177,11 +177,21 @@ Every PR also runs the repository security gates:
 
 ## Database Migrations
 
+If your change requires a schema migration, add the migration file under `apps/api/src/db/migrations/`, import and list it in `index.ts` there, and verify that it applies cleanly:
+
 ```bash
-bun run --filter @mangostudio/api migrate
+DATABASE_PATH=:memory: bun run --filter @mangostudio/api migrate
 ```
 
-If your change requires a schema migration, add the migration file under `apps/api/src/db/migrations/`, import and list it in `index.ts` there, and run the command above locally to verify it applies cleanly.
+In PowerShell:
+
+```powershell
+$env:DATABASE_PATH = ':memory:'
+bun run --filter @mangostudio/api migrate
+Remove-Item Env:DATABASE_PATH
+```
+
+`:memory:` applies every migration to an empty database and keeps nothing. Without `DATABASE_PATH` the command migrates your own database, by default `~/.mango/database.sqlite`, which older code then refuses to open.
 
 ## Security
 
