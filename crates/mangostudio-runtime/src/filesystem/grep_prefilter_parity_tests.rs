@@ -29,6 +29,7 @@ fn grep_params(root: &Path, pattern: &str) -> GrepParams {
         max_matches_per_file: 10,
         max_file_size_bytes: 1024 * 1024,
         include_dotfiles: false,
+        names_a_file: false,
         path_policy: PathPolicy::default(),
     }
 }

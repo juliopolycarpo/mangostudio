@@ -76,6 +76,9 @@ pub(super) struct GrepParams {
     pub include_dotfiles: bool,
     #[serde(default)]
     pub path_policy: PathPolicy,
+    /// Whether `resolved_path` is the one file to search. Set by [`grep`].
+    #[serde(skip)]
+    names_a_file: bool,
 }
 
 // The catalog carries Number, not Integer. JS compares integer counters to
@@ -234,6 +237,7 @@ pub(super) fn grep(
 
     if restricted_file.is_some() || metadata.as_ref().is_some_and(fs::Metadata::is_file) {
         params.max_file_size_bytes = params.max_file_size_bytes.max(NAMED_FILE_MAX_BYTES);
+        params.names_a_file = true;
         let display = params.resolved_path.to_string_lossy();
         let scan = match restricted_file {
             Some(file) => {
@@ -619,6 +623,10 @@ impl FileCounts {
 /// The check before a file is read: its reported length, or the outcome of a
 /// file that is not read.
 ///
+/// Files of the kernel, such as those in `/proc`, report a length of 0 and still
+/// have content, so a named file is read whatever it reports. A search of a folder
+/// does not: reading one of them can block or never end.
+///
 /// The metadata is taken lazily so an exhausted allowance costs no syscall.
 ///
 /// # Example
@@ -646,7 +654,7 @@ fn scannable_len(
         return Err(Scan::Nothing);
     }
     match metadata.len() {
-        0 => Err(Scan::Complete),
+        0 if !params.names_a_file => Err(Scan::Complete),
         len if len > params.max_file_size_bytes as u64 => {
             Err(Scan::Skipped(SkipReason::Large(len)))
         }
@@ -1677,6 +1685,7 @@ mod tests {
             max_matches_per_file: 10,
             max_file_size_bytes: 1024 * 1024,
             include_dotfiles: false,
+            names_a_file: false,
             path_policy: PathPolicy::default(),
         }
     }
@@ -1748,6 +1757,22 @@ mod tests {
     }
 
     #[test]
+    fn grep_reads_a_file_of_size_zero_only_when_it_is_named() {
+        let root = scratch_dir("filesystem-grep-size-zero");
+        let file = root.join("reports-nothing");
+        for (named, found) in [(true, &["hit"][..]), (false, &[][..])] {
+            fs::write(&file, "").unwrap();
+            let searched: &Path = if named { &file } else { &root };
+            grow_after_length_check(&file, "hit\n");
+
+            let result = grep(grep_params(searched, "hit"), &token()).unwrap();
+
+            assert_eq!(lines_of(&result), found, "named {named}");
+            assert_eq!(result["filesScanned"], 1, "named {named}");
+        }
+    }
+
+    #[test]
     fn grep_finds_no_line_in_an_empty_named_file() {
         let root = scratch_dir("filesystem-grep-empty-named");
         let file = root.join("empty.txt");
@@ -1755,6 +1780,15 @@ mod tests {
         let result = grep(grep_params(&file, "^$"), &token()).unwrap();
         assert_eq!(result["matches"], json!([]));
         assert_eq!(result["filesScanned"], 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn grep_reads_a_named_proc_file_that_reports_size_zero() {
+        let status = Path::new("/proc/self/status");
+        assert_eq!(fs::metadata(status).unwrap().len(), 0, "reported size");
+        let result = grep(grep_params(status, "^Name:"), &token()).unwrap();
+        assert_eq!(result["matches"].as_array().unwrap().len(), 1, "{result}");
     }
 
     #[test]
@@ -1767,7 +1801,7 @@ mod tests {
         params.max_file_size_bytes = 4;
         let len = |name: &str| scannable_len(&params, 0, || fs::metadata(root.join(name)));
         assert_eq!(len("small.txt"), Ok(3), "small regular file");
-        assert_eq!(len("empty.txt"), Err(Scan::Complete), "empty file");
+        assert_eq!(len("empty.txt"), Err(Scan::Complete), "size 0 in a folder");
         assert_eq!(
             len("large.txt"),
             Err(Scan::Skipped(SkipReason::Large(6))),
@@ -1775,6 +1809,10 @@ mod tests {
         );
         assert_eq!(len("."), Err(Scan::Nothing), "directory");
         assert_eq!(len("missing.txt"), Err(Scan::Nothing), "missing file");
+
+        params.names_a_file = true;
+        let named = scannable_len(&params, 0, || fs::metadata(root.join("empty.txt")));
+        assert_eq!(named, Ok(0), "size 0, named");
     }
 
     #[test]
