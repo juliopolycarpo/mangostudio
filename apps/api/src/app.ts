@@ -10,6 +10,7 @@ import { REALTIME_WRITER_ID_HEADER } from '@mangostudio/shared/realtime';
 import { Elysia, NotFound } from 'elysia';
 import { websocket } from 'elysia/websocket';
 
+import { allowedBrowserOrigins } from './lib/browser-origins';
 import { getConfig } from './lib/config';
 import { createDiagnosticLogger } from './lib/logger';
 import { accountRoutes } from './modules/accounts/http/account-routes';
@@ -195,7 +196,7 @@ export const app = new Elysia()
     }
   })
   // Enable CORS for frontend requests. The origin check is a function, not a
-  // snapshot of `getConfig().corsOrigins`: this module is evaluated once per
+  // snapshot of the allowed origins: this module is evaluated once per
   // process, and an array captured here would bind the CORS gate to whatever
   // config happened to be live at first import — under the shared-module-graph
   // test lane, that is whichever test file imported the app first. Entries are
@@ -206,7 +207,9 @@ export const app = new Elysia()
     cors({
       origin: (request) => {
         const requestOrigin = request.headers.get('Origin');
-        return requestOrigin !== null && getConfig().corsOrigins.includes(requestOrigin);
+        return (
+          requestOrigin !== null && allowedBrowserOrigins(request.headers).includes(requestOrigin)
+        );
       },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],

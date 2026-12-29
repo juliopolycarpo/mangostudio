@@ -16,6 +16,7 @@ import { API_KEY_HEADER } from '@mangostudio/shared/api-keys';
 
 import { getAuth } from '../auth';
 import { isAccountClosed } from '../lib/account-gate';
+import { allowedBrowserOrigins } from '../lib/browser-origins';
 import { getConfig } from '../lib/config';
 import type { BrowserSession } from './session-connections';
 
@@ -43,12 +44,11 @@ async function resolveCookieSession(headers: Headers): Promise<BrowserSession | 
   return { id, userId: resolved.user.id, expiresAt };
 }
 
-/** Every configured CORS origin, plus the Better Auth origin when it parses. */
-function configuredAllowedOrigins(): string[] {
-  const config = getConfig();
-  const origins = new Set(config.corsOrigins);
+/** Every origin the hub answers, plus the Better Auth origin when it parses. */
+function configuredAllowedOrigins(headers: Headers): string[] {
+  const origins = new Set(allowedBrowserOrigins(headers));
   try {
-    origins.add(new URL(config.auth.url).origin);
+    origins.add(new URL(getConfig().auth.url).origin);
   } catch {
     // Invalid auth URLs fail Better Auth initialization; keep route setup fail-soft.
   }
@@ -73,12 +73,15 @@ export function createBrowserSocketHandshake(
 ): (headers: Headers) => Promise<BrowserSocketHandshakeResult> {
   const resolveSession = dependencies.resolveSession ?? resolveCookieSession;
   const injectedOrigins = dependencies.allowedOrigins ? new Set(dependencies.allowedOrigins) : null;
-  const isAllowedOrigin = (origin: string): boolean =>
-    injectedOrigins ? injectedOrigins.has(origin) : configuredAllowedOrigins().includes(origin);
+  const isAllowedOrigin = (origin: string, headers: Headers): boolean =>
+    injectedOrigins
+      ? injectedOrigins.has(origin)
+      : configuredAllowedOrigins(headers).includes(origin);
 
   return async (headers: Headers): Promise<BrowserSocketHandshakeResult> => {
     const origin = headers.get('origin');
-    if (origin && !isAllowedOrigin(origin)) return { session: null, rejection: 'forbidden' };
+    if (origin && !isAllowedOrigin(origin, headers))
+      return { session: null, rejection: 'forbidden' };
     if (headers.has(API_KEY_HEADER)) return { session: null, rejection: 'unauthorized' };
 
     try {

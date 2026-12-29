@@ -175,6 +175,14 @@ conta pode rodar comandos nesta máquina. Depois da primeira conta, o cadastro f
 menos que `ALLOW_SIGN_UP=true` ou `allowSignUp = true` em `[security]` o abra. Veja
 [Contas](../operations/deployment.md#contas).
 
+Abra esse hub pelo endereço IP (`http://192.168.1.20:3001`). O login por um nome de host é recusado
+até a origem estar na lista, porque o dono de um domínio pode apontá-lo para o seu hub:
+
+```toml
+[server]
+allowedOrigins = ["http://studio.local:3001"]
+```
+
 Para detalhes de `service` (o que a unidade roda, a lista de variáveis de
 ambiente permitidas, a passagem de bastão na instalação, linger no Linux),
 `restart`, `logs`, modo background, instância única, arquivos de runtime, códigos

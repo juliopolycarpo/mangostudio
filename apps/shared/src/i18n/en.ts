@@ -31,6 +31,9 @@ export const messages: CoreMessages = {
     signupClosedHint:
       'If you need one, ask whoever runs this hub to set ALLOW_SIGN_UP=true and restart it.',
     forgotPassword: 'Forgot your password? Run this in a terminal on the hub’s computer:',
+    addressNotAllowed: 'This hub does not accept sign-in at {origin}.',
+    addressNotAllowedHint:
+      'Open it by IP address or on its own computer, or have {origin} added to allowedOrigins under [server] in config.toml.',
     hubUnreachable: 'Could not reach MangoStudio. Check that it is running, then try again.',
     logoutButton: 'Sign out',
     logoutLoading: 'Signing out…',

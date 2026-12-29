@@ -218,6 +218,33 @@ describe('auth routes', () => {
   it.each([
     { page: 'sign-in', Page: LoginPage, submit: en.auth.loginButton },
     { page: 'sign-up', Page: SignupPage, submit: en.auth.signupButton },
+  ])('names the address the hub does not accept on the $page page', async ({ Page, submit }) => {
+    const user = userEvent.setup();
+    const refuseAddress = (
+      _payload: unknown,
+      options?: { onError?: (ctx: { error: { code?: string } }) => void }
+    ) => {
+      options?.onError?.({ error: { code: 'INVALID_ORIGIN' } });
+      return Promise.resolve(undefined);
+    };
+    mockSignInEmail.mockImplementation(refuseAddress);
+    mockSignUpEmail.mockImplementation(refuseAddress);
+
+    render(<Page />);
+    const name = screen.queryByLabelText(/^name$/i);
+    if (name) await user.type(name, 'Ada Lovelace');
+    await user.type(screen.getByLabelText(/^email$/i), 'ada@example.com');
+    await user.type(screen.getByLabelText(/^password$/i), 'hunter2-pass');
+    await user.click(screen.getByRole('button', { name: submit }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(`does not accept sign-in at ${window.location.origin}`);
+    expect(alert).toHaveTextContent('allowedOrigins');
+  });
+
+  it.each([
+    { page: 'sign-in', Page: LoginPage, submit: en.auth.loginButton },
+    { page: 'sign-up', Page: SignupPage, submit: en.auth.signupButton },
   ])('says the hub is unreachable and gives the $page button back', async ({ Page, submit }) => {
     const user = userEvent.setup();
     // What the real client does when nothing answers: it rejects, without `onError`.

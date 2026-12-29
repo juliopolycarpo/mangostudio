@@ -2,6 +2,11 @@ import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { createLazyFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 
+import {
+  type AuthFailure,
+  authFailure,
+  AuthFailureCallout,
+} from '@/components/layout/AuthFailureCallout';
 import { BrandLockup } from '@/components/layout/BrandLockup';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -22,7 +27,7 @@ function SignupPage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [failure, setFailure] = useState<'refused' | 'closed' | 'unreachable' | null>(null);
+  const [failure, setFailure] = useState<'closed' | AuthFailure | null>(null);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -41,7 +46,9 @@ function SignupPage() {
           // what to do; see the sign-in page.
           // Someone else created the first account while this form was open.
           onError: ({ error }) => {
-            setFailure(error.code === ERROR_CODES.SIGN_UP_CLOSED ? 'closed' : 'refused');
+            setFailure(
+              error.code === ERROR_CODES.SIGN_UP_CLOSED ? 'closed' : authFailure(error.code)
+            );
           },
         }
       );
@@ -91,13 +98,7 @@ function SignupPage() {
         >
           <h1 className="text-title font-semibold text-fg">{t.auth.signupTitle}</h1>
 
-          {failure && (
-            <Callout
-              tone="danger"
-              role="alert"
-              title={failure === 'unreachable' ? t.auth.hubUnreachable : t.auth.signupError}
-            />
-          )}
+          {failure && <AuthFailureCallout failure={failure} refused={t.auth.signupError} />}
 
           <div className="space-y-3">
             <Input
