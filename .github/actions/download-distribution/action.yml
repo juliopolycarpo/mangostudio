@@ -39,9 +39,7 @@ inputs:
     required: false
     default: ""
   scope:
-    description: >
-      Manifest scope when no target is selected (all, checksums, assets, npm, or
-      packaged — packaged is a transitional alias of assets).
+    description: Manifest scope when no target is selected (all, checksums, assets or npm).
     required: false
     default: assets
   runtime-profile:

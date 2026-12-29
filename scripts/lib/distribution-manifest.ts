@@ -164,7 +164,7 @@ export interface ValidateDistributionManifestOptions {
 }
 
 /** Manifest validation slice for a downloaded distribution bundle. */
-export type DistributionManifestScope = 'all' | 'checksums' | 'assets' | 'npm' | 'packaged';
+export type DistributionManifestScope = 'all' | 'checksums' | 'assets' | 'npm';
 export type DistributionManifestExpectation = 'built' | 'downloaded';
 
 const MANIFEST_ROOTS = ['.mango/out', 'release-assets', 'dist-npm'] as const;
@@ -402,9 +402,7 @@ function selectFiles(
   switch (scope) {
     case 'checksums':
       return manifest.files.filter((file) => file.path === 'release-assets/SHA256SUMS');
-    // Transitional alias of assets; remove after one transition cycle.
     case 'assets':
-    case 'packaged':
       return manifest.files.filter((file) => file.path.startsWith('release-assets/'));
     case 'npm':
       return manifest.files.filter((file) => file.path.startsWith('dist-npm/'));

@@ -17,7 +17,7 @@ on:
         type: string
         default: ""
       frontend_artifact:
-        description: Verified canonical production frontend; empty consumes legacy frontend-dist.
+        description: Verified canonical production frontend; empty reports the bundle as unavailable.
         type: string
         default: ""
       check_producer_attempt:
@@ -100,19 +100,9 @@ jobs:
           artifact-ids: ${{ inputs.rust_artifact_id }}
           path: ./qa-rust-coverage
 
-      - name: Download frontend dist
-        if: inputs.frontend_artifact == ''
-        # continue-on-error: without the dist the collector still emits an
-        # envelope whose bundle entry is `unavailable`.
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: frontend-dist
-          path: ./frontend-dist
-
       - name: Collect QA metrics envelope
         env:
-          QA_FRONTEND_DIST: ${{ inputs.frontend_artifact != '' && (steps.frontend.outcome == 'success' && './apps/frontend/dist' || './frontend-unavailable') || './frontend-dist' }}
+          QA_FRONTEND_DIST: ${{ steps.frontend.outcome == 'success' && './apps/frontend/dist' || './frontend-unavailable' }}
           QA_CHECK_PRODUCER_ATTEMPT: ${{ inputs.check_producer_attempt }}
           QA_CHECK_REPORT: ./qa-check-evidence/check-evidence.json
           QA_CHECK_INVOCATION_ID: ${{ inputs.check_invocation_id }}

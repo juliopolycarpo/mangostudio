@@ -224,8 +224,9 @@ jobs:
       # Stage 2 of #2698: key the unstamped binary by everything that
       # determines it (scripts/lib/runtime-input-digest.ts). Main pushes of the
       # shipping profile only; a pull request build is light and publishes
-      # nothing reusable. Nothing consumes the digest yet, so this step, the
-      # two after the build and their warning cannot fail the job.
+      # nothing reusable. Without a digest the job compiles instead of reusing
+      # a binary, so this step, the two after the build and their warning
+      # cannot fail it.
       - name: Compute runtime input digest
         id: digest
         if: inputs.mode == 'artifact' && inputs.profile == 'shipping' && github.event_name == 'push' && github.ref == 'refs/heads/main'

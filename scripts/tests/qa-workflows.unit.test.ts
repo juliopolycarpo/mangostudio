@@ -136,7 +136,6 @@ describe('unprivileged collection side', () => {
     expect(upload).toContain(
       `name: frontend-${'$'}{{ inputs.source_sha }}-${'$'}{{ github.run_attempt }}`
     );
-    expect(qaCollectStep('Download frontend dist')).toContain('name: frontend-dist');
     expect(qaCollectStep(COLLECT_STEP)).toContain(
       "steps.frontend.outcome == 'success' && './apps/frontend/dist' || './frontend-unavailable'"
     );
