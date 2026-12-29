@@ -254,7 +254,9 @@ export function RunnerSelector({
           role="listbox"
           aria-label={labels.label}
           aria-describedby={hasTurns ? historyId : undefined}
-          className="dropdown-panel app-scrollbar absolute top-full left-0 mt-1 max-h-[70vh] w-80 overflow-y-auto p-1"
+          // The cap keeps it on a phone, where a 44px menu button and its insets
+          // start the trigger 60px from the left edge.
+          className="dropdown-panel app-scrollbar absolute top-full left-0 mt-1 max-h-[70vh] w-80 max-w-[calc(100vw-4.25rem)] overflow-y-auto p-1"
         >
           {/* Once for the list: every row that says "Start a new chat" means the same. */}
           {hasTurns ? (
@@ -584,7 +586,8 @@ function ExternalRow({
             ) : null}
           </span>
         </button>
-        {descriptor.capabilities.accountUsage && selectable ? (
+        {/* No quota before the notice: it would squeeze the name beside the notice button. */}
+        {descriptor.capabilities.accountUsage && selectable && !disclosureRequired ? (
           <div className="flex h-8 shrink-0 items-center pr-2">
             <ExternalAccountLimitsChipFor descriptor={descriptor} />
           </div>
