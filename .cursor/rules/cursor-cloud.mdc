@@ -17,9 +17,9 @@ installed; if you need a refresh, use `bun install --ignore-scripts`.
   `/exec-daemon/node` (not nvm). Node-shebang bins (`turbo`, `tsc`, `lefthook`)
   run there; that is fine. Do not add `NODE_OPTIONS=--experimental-strip-types`
   or `bun --bun` — those were Vite-era workarounds. Vite is gone.
-- **Dev server:** `CI=1 bun run dev` (or `CI=1 bun run dev --api`). One process,
-  `http://localhost:3001`. `CI=1` only switches Turbo from TUI to stream logs.
-  There is no `:5173` and `apps/frontend` has no `dev` script.
+- **Dev server:** `bun run dev` (or `bun run dev --api`). One process,
+  `http://localhost:3001`. The runner starts the API without Turbo, so there is
+  no TUI to turn off with `CI=1`. There is no `:5173` and `apps/frontend` has no `dev` script.
 - **No frontend HMR.** After a UI edit: `bun run --filter @mangostudio/frontend build`,
   then refresh. The API keeps serving the previous `dist/` until that rebuild.
 - **Required secret:** the API refuses to boot without `BETTER_AUTH_SECRET` (min 32 chars)
