@@ -612,9 +612,10 @@ function assertValidAllowedOrigins(origins: string[]): void {
  * `localhost:` as its protocol and an empty hostname — so a login that silently
  * never establishes a session is the first symptom the operator sees.
  *
- * Only the parts Better Auth reads are checked. A path is explicitly allowed:
- * `basePath` is appended to this value, so a subpath deployment
- * (`https://example.com/mango`) is a legitimate configuration.
+ * Only the parts Better Auth reads are checked. A path is one of them: Better Auth
+ * takes it as its own base path, and the app, its assets and every API route are
+ * served from the root, so `https://example.com/mango` answers 404 to every
+ * sign-in. `/api/auth`, where the hub does serve sign-in, stays accepted.
  */
 function assertValidAuthUrl(url: string): void {
   let parsed: URL;
@@ -630,6 +631,13 @@ function assertValidAuthUrl(url: string): void {
     throw new CliError(
       `Invalid auth.url (BETTER_AUTH_URL): "${url}" must use http:// or https:// and name a host. ` +
         'It must be an absolute URL such as https://studio.example.com.'
+    );
+  }
+  const path = parsed.pathname.replace(/\/+$/, '');
+  if (path !== '' && path !== '/api/auth') {
+    throw new CliError(
+      `Invalid auth.url (BETTER_AUTH_URL): "${url}" has a path, and the hub cannot be served ` +
+        'below one. Give it a host name of its own, such as https://studio.example.com.'
     );
   }
 }

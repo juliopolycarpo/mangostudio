@@ -921,14 +921,28 @@ describe('auth.url validation', () => {
     if (url.includes('[')) expect(cfg.corsOrigins).toContain(url);
   });
 
-  // Unlike an allowed origin, this one is not required to be bare: Better Auth
-  // appends its basePath to it, so a subpath deployment is legitimate.
-  test('accepts a base URL carrying a path', () => {
-    process.env.BETTER_AUTH_URL = 'https://example.com/mango';
+  // Better Auth takes a path here as its base path, while the hub serves sign-in
+  // at /api/auth only: below any other path every sign-in answered 404.
+  test.each([
+    'https://example.com/mango',
+    'https://example.com/mango/',
+    'https://example.com/mango/api/auth',
+  ])('refuses %p, a hub below a path', (url) => {
+    process.env.BETTER_AUTH_URL = url;
 
-    expect(loadConfig(join(TMP_DIR, 'nonexistent.toml')).auth.url).toBe(
-      'https://example.com/mango'
+    expect(() => loadConfig(join(TMP_DIR, 'nonexistent.toml'))).toThrow(
+      'the hub cannot be served below one. Give it a host name of its own'
     );
+  });
+
+  test.each([
+    'https://example.com/',
+    'https://example.com/api/auth',
+    'https://example.com/api/auth/',
+  ])('accepts %p', (url) => {
+    process.env.BETTER_AUTH_URL = url;
+
+    expect(loadConfig(join(TMP_DIR, 'nonexistent.toml')).auth.url).toBe(url);
   });
 
   test('the derived default passes its own validation', () => {
