@@ -3,9 +3,9 @@
  * Enforces a single running instance before doing any work.
  */
 
-import { displayHost, getConfig } from '../../lib/config';
+import { getConfig } from '../../lib/config';
 import { HUB_SERVICE_UNIT_ENV } from '../../lib/hub-launch-env';
-import { isLoopback } from '../../lib/ip-address';
+import { browserHost, isLoopback } from '../../lib/ip-address';
 import { isStateLeftBehind, readState, removeState } from '../../lib/server-state';
 import { createHubServiceManager } from '../../modules/machine/application/hub-service';
 import { assertValidPort, type ServeArgs } from '../args';
@@ -103,7 +103,7 @@ async function startDetached(args: ServeArgs, deps: Partial<ServeDeps>): Promise
   const host = args.host ?? server.host;
 
   const result = await spawn(port, host);
-  log(`MangoStudio started (PID ${result.pid}, ${displayHost(host)}:${result.port}).`);
+  log(`MangoStudio started (PID ${result.pid}, ${browserHost(host)}:${result.port}).`);
   log(`Logs: ${result.logFile}`);
   // The hub logs this too, but its log is a file nobody has open.
   const warning = await (deps.unclaimedHubWarning ?? readUnclaimedHubWarning)(host);

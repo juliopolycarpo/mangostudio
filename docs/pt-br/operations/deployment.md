@@ -330,6 +330,8 @@ url = "https://your-domain.com"
 
 - Defina `auth.secret` como uma string aleatória forte com 32 ou mais caracteres.
 - Defina `auth.url` com a URL pública da aplicação.
+- Dê ao hub um nome de host próprio. Ele não pode ser servido sob um caminho como
+  `https://example.com/mango`, e se recusa a iniciar com um `auth.url` assim.
 - Use um reverse proxy para terminação TLS.
 - Crie a sua conta antes que outros alcancem o hub ([Contas](#contas)).
 

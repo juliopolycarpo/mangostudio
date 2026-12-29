@@ -31,6 +31,22 @@ describe('getAuth', () => {
     expect(() => getAuth()).toThrow(/BETTER_AUTH_SECRET must be at least 32 characters/);
   });
 
+  it('names the session cookie after this hub, so hubs on one host keep their own', async () => {
+    const nameFor = async (secret: string): Promise<string> => {
+      resetAuth();
+      loadConfigForTest({ auth: { secret, url: VALID_AUTH_URL } });
+      return (await trackAuthStartup(getAuth()).$context).authCookies.sessionToken.name;
+    };
+
+    const installed = await nameFor('secret-of-the-installed-hub-32-characters');
+    const checkout = await nameFor('secret-of-the-checkout-hub-32-characters!');
+
+    expect(installed).toMatch(/^mango-[0-9a-f]{16}\.session_token$/);
+    expect(checkout).not.toBe(installed);
+    expect(await nameFor('secret-of-the-installed-hub-32-characters')).toBe(installed);
+    expect(installed).not.toContain('secret');
+  });
+
   // Better Auth is one of three gates reading cfg.corsOrigins, and the only
   // thing a split deployment can point at it is server.allowedOrigins.
   //

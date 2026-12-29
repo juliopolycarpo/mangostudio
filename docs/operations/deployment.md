@@ -423,6 +423,8 @@ url = "https://your-domain.com"
 
 - Set `auth.secret` to a strong random string (32+ characters).
 - Set `auth.url` to your public-facing URL.
+- Give the hub a host name of its own. It cannot be served below a path such as
+  `https://example.com/mango`, and refuses to start with such an `auth.url`.
 - Use a reverse proxy for TLS termination.
 - Create your account before the hub is reachable by others ([Accounts](#accounts)).
 

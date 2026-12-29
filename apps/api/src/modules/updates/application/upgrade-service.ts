@@ -57,6 +57,7 @@ import {
   getVersion,
   RUNTIME_CONFIG_ENV_KEYS,
 } from '../../../lib/config';
+import { listenTarget } from '../../../lib/ip-address';
 import { getUpgradeLogPath } from '../../../lib/mango-paths';
 import type { SafeFetchDeps } from '../../../lib/safe-fetch';
 import { readLiveState, readState, type ServerState } from '../../../lib/server-state';
@@ -448,7 +449,7 @@ interface LiveHub {
  */
 function comebackArgv(hub: LiveHub): readonly string[] {
   if (hub.launch === 'service') return ['mangostudio', 'restart'];
-  return ['mangostudio', 'serve', '-d', `${hub.state.host}:${hub.state.port}`];
+  return ['mangostudio', 'serve', '-d', listenTarget(hub.state.host, hub.state.port)];
 }
 
 function windowsDelegateMessage(

@@ -16,6 +16,7 @@ import {
   UPGRADE_VERSION_PATTERN,
 } from '@mangostudio/shared/updates';
 
+import { parseIpAddress } from '../lib/ip-address';
 import { CliError } from './errors';
 
 export interface ServeArgs {
@@ -627,6 +628,9 @@ interface ServeTarget {
 
 /** Parse and validate a positional serve target. // Usage: parseServeTarget('lan:3000') */
 function parseServeTarget(value: string): ServeTarget {
+  if (value.startsWith('[')) return parseBracketedTarget(value);
+  // A bare IPv6 address is full of colons and names no port: `[::1]:4555` does.
+  if (isIPv6(value)) return { host: value };
   const split = splitHostPort(value);
   if (split) {
     return { host: parseHost(split.host), port: parsePort(split.port) };
@@ -638,6 +642,23 @@ function parseServeTarget(value: string): ServeTarget {
     throw new CliError(`Invalid serve target: ${value}`);
   }
   return { host: parseHost(value) };
+}
+
+/** `[addr]` or `[addr]:port`, the way an IPv6 address is written in a URL. */
+function parseBracketedTarget(value: string): ServeTarget {
+  const match = /^\[([^\]]*)\](?::(.*))?$/.exec(value);
+  const host = match?.[1];
+  if (host === undefined || !isIPv6(host)) {
+    throw new CliError(
+      `Invalid serve target: ${value} (expected [IPv6 address] or [IPv6 address]:port)`
+    );
+  }
+  const port = match?.[2];
+  return port === undefined ? { host } : { host, port: parsePort(port) };
+}
+
+function isIPv6(value: string): boolean {
+  return parseIpAddress(value)?.family === 6;
 }
 
 function looksLikeInvalidNumericTarget(value: string): boolean {

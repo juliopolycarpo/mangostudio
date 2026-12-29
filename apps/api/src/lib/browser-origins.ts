@@ -4,9 +4,7 @@
  */
 
 import { getConfig } from './config';
-import { parseIpAddress } from './ip-address';
-
-const ALL_ADDRESSES = new Set(['0.0.0.0', '::']);
+import { isAllAddresses, parseIpAddress } from './ip-address';
 
 /**
  * The configured origins, plus the page's own when a hub that listens on every
@@ -24,7 +22,7 @@ export function allowedBrowserOrigins(headers?: Headers): readonly string[] {
   const { corsOrigins, server } = getConfig();
   const host = headers?.get('host');
   const origin = headers?.get('origin');
-  if (!host || !origin || !ALL_ADDRESSES.has(server.host)) return corsOrigins;
+  if (!host || !origin || !isAllAddresses(server.host)) return corsOrigins;
 
   // A browser writes both headers in the same form, so equal text is the same place.
   if (origin !== `http://${host}`) return corsOrigins;

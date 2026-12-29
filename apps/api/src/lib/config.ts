@@ -20,6 +20,7 @@ import { TERMINAL_SCROLLBACK_MAX_BYTES } from '@mangostudio/shared/terminal';
 import type { UpdateChannel } from '@mangostudio/shared/updates';
 
 import { CliError } from '../cli/errors';
+import { browserHost, formatHostForUrl, withoutIpv6Brackets } from './ip-address';
 import { isStandaloneExecutable } from './standalone-executable';
 import { describeTomlError, parseTomlDocument } from './toml';
 
@@ -524,16 +525,6 @@ export function isDevelopmentVersion(version: string): boolean {
 }
 
 /**
- * Maps the IPv4 wildcard bind address to a browser-reachable host. `0.0.0.0`
- * accepts connections on every interface but is not itself routable from a
- * browser, so user-facing URLs and the derived auth baseURL must fall back to
- * localhost. // Usage: displayHost('0.0.0.0') // → "localhost"
- */
-export function displayHost(host: string): string {
-  return host === '0.0.0.0' ? 'localhost' : host;
-}
-
-/**
  * Returns why a Better Auth secret is unusable, or null when it is safe to use.
  * // Usage: getAuthSecretValidationMessage(process.env.BETTER_AUTH_SECRET ?? '')
  */
@@ -621,9 +612,10 @@ function assertValidAllowedOrigins(origins: string[]): void {
  * `localhost:` as its protocol and an empty hostname — so a login that silently
  * never establishes a session is the first symptom the operator sees.
  *
- * Only the parts Better Auth reads are checked. A path is explicitly allowed:
- * `basePath` is appended to this value, so a subpath deployment
- * (`https://example.com/mango`) is a legitimate configuration.
+ * Only the parts Better Auth reads are checked. A path is one of them: Better Auth
+ * takes it as its own base path, and the app, its assets and every API route are
+ * served from the root, so `https://example.com/mango` answers 404 to every
+ * sign-in. `/api/auth`, where the hub does serve sign-in, stays accepted.
  */
 function assertValidAuthUrl(url: string): void {
   let parsed: URL;
@@ -639,6 +631,13 @@ function assertValidAuthUrl(url: string): void {
     throw new CliError(
       `Invalid auth.url (BETTER_AUTH_URL): "${url}" must use http:// or https:// and name a host. ` +
         'It must be an absolute URL such as https://studio.example.com.'
+    );
+  }
+  const path = parsed.pathname.replace(/\/+$/, '');
+  if (path !== '' && path !== '/api/auth') {
+    throw new CliError(
+      `Invalid auth.url (BETTER_AUTH_URL): "${url}" has a path, and the hub cannot be served ` +
+        'below one. Give it a host name of its own, such as https://studio.example.com.'
     );
   }
 }
@@ -767,9 +766,6 @@ const isText = (value: unknown): value is string => typeof value === 'string';
 
 const text = (set: (cfg: MangoConfig, value: string) => void) => keyRule('a string', isText, set);
 
-const number = (set: (cfg: MangoConfig, value: number) => void) =>
-  keyRule('a number', (value): value is number => typeof value === 'number', set);
-
 const flag = (set: (cfg: MangoConfig, value: boolean) => void) =>
   keyRule('true or false', (value): value is boolean => typeof value === 'boolean', set);
 
@@ -796,8 +792,14 @@ const refusedIfWrong = (rule: ConfigKeyRule): ConfigKeyRule => ({ ...rule, refus
 /** Every config.toml key the hub reads. Unknown keys are accepted: other versions share the file. */
 const TOML_KEY_RULES: Record<string, Record<string, ConfigKeyRule>> = {
   server: {
-    host: refusedIfWrong(text((cfg, v) => (cfg.server.host = v))),
-    port: refusedIfWrong(number((cfg, v) => (cfg.server.port = v))),
+    host: refusedIfWrong(
+      keyRule(
+        'a host name or an address',
+        (value): value is string => isText(value) && value.trim() !== '',
+        (cfg, v) => (cfg.server.host = v)
+      )
+    ),
+    port: refusedIfWrong(count((cfg, v) => (cfg.server.port = v), 65_535)),
     publicUrl: text((cfg, v) => (cfg.server.publicUrl = v)),
     allowedOrigins: textList((cfg, v) => (cfg.server.allowedOrigins = normalizeOriginList(v))),
   },
@@ -861,7 +863,7 @@ const TOML_KEY_RULES: Record<string, Record<string, ConfigKeyRule>> = {
 
 /** The type of a TOML value. Errors name this and never the value, which can be a secret. */
 function tomlTypeName(value: unknown): string {
-  if (typeof value === 'string') return 'a string';
+  if (typeof value === 'string') return value.trim() === '' ? 'empty' : 'a string';
   if (typeof value === 'boolean') return 'a boolean';
   if (typeof value === 'number') {
     return Number.isInteger(value) ? 'an integer' : 'a decimal number';
@@ -939,10 +941,12 @@ function computeDerived(cfg: MangoConfig, tomlPath: string): void {
   // is OR-ed over whatever MANGO_CONTAINER asked for.
   cfg.environments.container = cfg.environments.container || existsSync('/.dockerenv');
 
-  // auth.url defaults to the server address; the 0.0.0.0 wildcard is not a valid
-  // browser baseURL, so fall back to localhost (matches the running-server log).
+  // `[::1]` is how an IPv6 address reads in a URL; a socket takes it bare.
+  cfg.server.host = withoutIpv6Brackets(cfg.server.host);
+
+  // auth.url defaults to the server address (matches the running-server log).
   if (!cfg.auth.url) {
-    cfg.auth.url = `http://${displayHost(cfg.server.host)}:${cfg.server.port}`;
+    cfg.auth.url = `http://${browserHost(cfg.server.host)}:${cfg.server.port}`;
   }
   assertValidAuthUrl(cfg.auth.url);
 
@@ -999,7 +1003,7 @@ function computeDerived(cfg: MangoConfig, tomlPath: string): void {
   const sPort = cfg.server.port;
   const origins = new Set([`http://localhost:${sPort}`, `http://127.0.0.1:${sPort}`]);
   if (sHost !== 'localhost' && sHost !== '127.0.0.1') {
-    origins.add(`http://${sHost}:${sPort}`);
+    origins.add(`http://${formatHostForUrl(sHost)}:${sPort}`);
   }
   for (const origin of cfg.server.allowedOrigins) origins.add(origin);
   cfg.corsOrigins = [...origins];
