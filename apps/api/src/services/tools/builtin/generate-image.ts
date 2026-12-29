@@ -6,13 +6,13 @@
 import type { ImageGenerationErrorCode } from '@mangostudio/shared/generation';
 
 import { getDb } from '../../../db/database';
-import { vendorErrorText } from '../../../lib/vendor-error-text';
 import { getSavedAppSettings } from '../../../modules/app-settings/infrastructure/app-settings-repository';
 import {
   IMAGE_ABANDONED_ERROR,
   IMAGE_ABANDONED_ERROR_CODE,
 } from '../../../modules/generation/application/image-interruption';
 import { resolveModel } from '../../../modules/generation/application/resolve-model';
+import { describeTurnFailure } from '../../../modules/generation/application/turn-failure';
 import { generateId } from '../../../utils/id';
 import { recordProviderTurn } from '../../providers/core/provider-observability';
 import { warmProviderForRequest } from '../../providers/core/provider-readiness';
@@ -581,5 +581,5 @@ function formatDurationSince(startedAt: number): string {
 }
 
 function errorToMessage(error: unknown): string {
-  return error instanceof Error ? vendorErrorText(error.message) : 'Image generation failed';
+  return error instanceof Error ? describeTurnFailure(error).message : 'Image generation failed';
 }

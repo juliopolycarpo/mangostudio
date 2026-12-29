@@ -392,9 +392,16 @@ export async function recoverSubagentSummary(
     unansweredToolResults ? 'turn_limit_reached' : 'provider_completed_without_text',
     metadata
   );
-  const recovery = await streamSubagentSummarizeTurn(session, providerState, unansweredToolResults);
+  const { rawMessage, ...recovery } = await streamSubagentSummarizeTurn(
+    session,
+    providerState,
+    unansweredToolResults
+  );
   if (recovery.error !== undefined) {
-    logSubagentError('summarize_turn_failed', { ...metadata, message: recovery.error });
+    logSubagentError('summarize_turn_failed', {
+      ...metadata,
+      message: rawMessage ?? recovery.error,
+    });
   } else if (recovery.text.trim()) {
     logSubagentEvent('summarize_turn_recovered', {
       ...metadata,
@@ -603,13 +610,13 @@ function buildSubagentPrompt(request: DelegateToSubagentRequest): string {
  * One follow-up streaming turn that makes the subagent write its final text.
  * `toolChoice: 'none'` keeps it from answering with another tool call. A
  * provider failure is returned with the text written so far; an abort and a
- * rejected key are thrown, as in the tool loop.
+ * rejected key are thrown, as in the tool loop. `rawMessage` is for the hub log only.
  */
 async function streamSubagentSummarizeTurn(
   { input, provider, resolvedModel, runtime, toolDefinitions }: SubagentTurnSession,
   providerState: string | null,
   toolResults: AgentTurnRequest['toolResults']
-): Promise<SubagentSummaryRecovery> {
+): Promise<SubagentSummaryRecovery & { rawMessage?: string }> {
   let text = '';
   try {
     for await (const event of streamAgentTurn(provider, {
@@ -640,7 +647,8 @@ async function streamSubagentSummarizeTurn(
     }
   } catch (error) {
     if (input.signal.aborted || error instanceof ProviderCredentialRejectedError) throw error;
-    return { text, error: describeTurnFailure(error).message };
+    const { message, rawMessage } = describeTurnFailure(error);
+    return { text, error: message, rawMessage };
   }
   return { text };
 }
