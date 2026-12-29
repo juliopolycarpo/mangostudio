@@ -74,7 +74,14 @@ fatal: unable to auto-detect email address (got 'root@box.(none)')
     ]);
   });
 
-  it('cuts a line at 120 characters', () => {
-    expect(gitReason('x'.repeat(5000))).toBe(`${'x'.repeat(119)}…`);
+  it('keeps the start and the end of a line over 120 characters', () => {
+    expect(gitReason('x'.repeat(120))).toBe('x'.repeat(120));
+    expect(gitReason(`${'x'.repeat(5000)}${'y'.repeat(40)}`)).toBe(
+      `${'x'.repeat(79)}…${'y'.repeat(40)}`
+    );
+    const lock = `fatal: Unable to create '/home/${'folder/'.repeat(20)}.git/index.lock': File exists.`;
+    expect(gitReason(lock), 'the file and the reason at the end').toEndWith(
+      "/.git/index.lock': File exists."
+    );
   });
 });

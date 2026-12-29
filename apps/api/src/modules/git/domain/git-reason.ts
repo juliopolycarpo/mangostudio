@@ -3,7 +3,8 @@ import { withoutKeys } from '../../../lib/without-keys';
 
 const LINES_AT_START = 3;
 const LINES_AT_END = 4;
-const MAX_LINE_LENGTH = 120;
+const LINE_LENGTH_AT_START = 79;
+const LINE_LENGTH_AT_END = 40;
 /** Terminal control characters left once the escape sequences are gone, except the line feed. */
 const CONTROL_CHARACTERS = /[^\P{Cc}\n]/gu;
 
@@ -30,8 +31,10 @@ export function gitReason(output: string): string {
   return [...lines.slice(0, LINES_AT_START), '…', ...lines.slice(-LINES_AT_END)].join('\n');
 }
 
+/** Cuts the middle: Git names a file by its long path and says after it what is wrong. */
 function shortLine(line: string): string {
   const characters = Array.from(line);
-  if (characters.length <= MAX_LINE_LENGTH) return line;
-  return `${characters.slice(0, MAX_LINE_LENGTH - 1).join('')}…`;
+  if (characters.length <= LINE_LENGTH_AT_START + 1 + LINE_LENGTH_AT_END) return line;
+  const start = characters.slice(0, LINE_LENGTH_AT_START).join('');
+  return `${start}…${characters.slice(-LINE_LENGTH_AT_END).join('')}`;
 }
