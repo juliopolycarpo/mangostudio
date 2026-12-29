@@ -3,7 +3,8 @@ import { describe, expect, it } from 'bun:test';
 import userEvent from '@testing-library/user-event';
 
 import { AgentSettingsPage } from '../../../src/features/settings/agents/components/AgentSettingsPage';
-import { render, screen, waitFor } from '../../support/harness/render';
+import { screen, waitFor } from '../../support/harness/render';
+import { renderWithRouter } from '../../support/harness/render-with-router';
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const AGENTS_RESPONSE = {
@@ -59,7 +60,7 @@ describe('AgentSettingsPage integration', () => {
     fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
 
     expect(await screen.findByRole('radio', { name: /default/i })).toBeInTheDocument();
   });
@@ -72,7 +73,7 @@ describe('AgentSettingsPage integration', () => {
       body: { ...AGENTS_RESPONSE.agents[0], systemPrompt: 'Updated chat prompt.' },
     });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
 
     const systemPrompt = await screen.findByLabelText('System prompt');
     await user.clear(systemPrompt);
@@ -94,7 +95,7 @@ describe('AgentSettingsPage integration', () => {
       },
     });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
 
     await user.click(await screen.findByRole('button', { name: 'Create agent' }));
     await user.clear(screen.getByLabelText('Name'));
@@ -114,7 +115,7 @@ describe('AgentSettingsPage integration', () => {
       body: { success: true },
     });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
 
     await user.click(await screen.findByRole('radio', { name: /researcher/i }));
     await user.click(screen.getByRole('button', { name: 'Delete' }));
@@ -134,7 +135,7 @@ describe('AgentSettingsPage integration', () => {
       body: { error: 'Agent name must produce a non-empty slug.', code: 'VALIDATION' },
     });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
 
     await user.click(await screen.findByRole('button', { name: 'Create agent' }));
     await user.click(screen.getByRole('button', { name: 'Save' }));

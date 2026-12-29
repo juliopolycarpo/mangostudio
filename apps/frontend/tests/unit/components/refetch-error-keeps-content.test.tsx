@@ -17,6 +17,7 @@ import { type ReactElement, useState } from 'react';
 import type { GithubPanelPrefs } from '../../../src/features/github/lib/github-panel-prefs';
 import { AppContext } from '../../../src/lib/app-context';
 import { act, fireEvent, render, screen, waitFor } from '../../support/harness/render';
+import { renderWithRouter } from '../../support/harness/render-with-router';
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { routerWithLinkStub } from '../../support/mocks/router';
 import { runtimeStatus } from '../features/environments/fixtures';
@@ -703,7 +704,12 @@ describe('a failed background refetch keeps loaded content', () => {
 
 describe('a failed background refetch keeps unsaved input', () => {
   it('in the agent editor, when only the tool list fails', async () => {
-    mount(<AgentSettingsPage />);
+    await renderWithRouter(
+      <>
+        <QueryClientProbe />
+        <AgentSettingsPage />
+      </>
+    );
     const name = await screen.findByDisplayValue('Researcher');
     fireEvent.change(name, { target: { value: 'Renamed draft' } });
 

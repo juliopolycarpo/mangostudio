@@ -21,6 +21,7 @@ import {
   waitFor,
   within,
 } from '../../support/harness/render';
+import { renderWithRouter } from '../../support/harness/render-with-router';
 import { chooseOption } from '../../support/harness/select';
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
@@ -128,7 +129,7 @@ describe('AgentSettingsPage', () => {
     fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
 
     expect(await screen.findByRole('radio', { name: /chat/i })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /default/i })).toBeInTheDocument();
@@ -141,7 +142,7 @@ describe('AgentSettingsPage', () => {
     fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
 
     const prompt = await screen.findByLabelText('System prompt');
     expect(screen.getByRole('button', { name: /reset/i })).toBeDisabled();
@@ -159,7 +160,7 @@ describe('AgentSettingsPage', () => {
     fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
 
     const hint =
       /No instructions: the model gets only your rule files, the working folder, skills and to-dos/;
@@ -181,7 +182,7 @@ describe('AgentSettingsPage', () => {
     fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
     await user.click(await screen.findByRole('radio', { name: /default/i }));
 
     const hint = /uses the "Default text system prompt" from the Prompts settings/;
@@ -204,7 +205,7 @@ describe('AgentSettingsPage', () => {
         .filter(([, init]) => init?.method === 'PUT')
         .map(([, init]) => JSON.parse(init?.body as string) as Record<string, unknown>);
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
     await user.click(await screen.findByRole('radio', { name: /default/i }));
     expect(screen.getByRole('combobox', { name: 'Thinking' })).toHaveTextContent(
       'Use the provider setting'
@@ -225,7 +226,7 @@ describe('AgentSettingsPage', () => {
     fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
 
     await screen.findByRole('heading', { name: 'Chat' });
 
@@ -238,7 +239,7 @@ describe('AgentSettingsPage', () => {
     fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
 
     await user.click(await screen.findByRole('radio', { name: /researcher/i }));
 
@@ -265,7 +266,7 @@ describe('AgentSettingsPage', () => {
     });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
     await user.click(await screen.findByRole('radio', { name: /researcher/i }));
     await user.click(screen.getByRole('button', { name: 'Markdown' }));
 
@@ -292,7 +293,7 @@ describe('AgentSettingsPage', () => {
       body: { error: 'Agent role must be primary, subagent, or both.', code: 'VALIDATION' },
     });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
     await user.click(await screen.findByRole('radio', { name: /researcher/i }));
     await user.click(screen.getByRole('button', { name: 'Markdown' }));
     const markdown = screen.getByRole('textbox', { name: 'Raw Markdown' });
@@ -308,7 +309,7 @@ describe('AgentSettingsPage', () => {
     fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
 
     // The roles are in the panel the trigger opens, not in the trigger, which
     // shows only the current one.
@@ -325,7 +326,7 @@ describe('AgentSettingsPage', () => {
     fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
 
     await user.click(await screen.findByRole('button', { name: 'Create agent' }));
 
@@ -338,7 +339,7 @@ describe('AgentSettingsPage', () => {
     fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: { agents: [] } });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
 
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
 
     await screen.findByText('No agents yet');
     // One way in: the header does not repeat the empty state's action.
@@ -373,7 +374,9 @@ describe('AgentSettingsPage', () => {
     });
 
     let queryClient: QueryClient | undefined;
-    render(<AgentSettingsWithCapabilityProbe onQueryClient={(client) => (queryClient = client)} />);
+    await renderWithRouter(
+      <AgentSettingsWithCapabilityProbe onQueryClient={(client) => (queryClient = client)} />
+    );
 
     expect(await screen.findByRole('heading', { name: 'Chat' })).toBeInTheDocument();
     act(() => {
@@ -416,7 +419,7 @@ describe('AgentSettingsPage unsaved work', () => {
     const user = userEvent.setup();
     fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
     await screen.findByRole('radio', { name: /researcher/i });
     return user;
   }
@@ -605,7 +608,7 @@ describe('AgentSettingsPage with the same agent open in another tab', () => {
     listWithResearcher({ revision: '"1"', frontmatter: 'name: Researcher\nhooks: {a: 1}' });
     const user = userEvent.setup();
     let queryClient: QueryClient | undefined;
-    render(
+    await renderWithRouter(
       <AgentSettingsWithCapabilityProbe
         onQueryClient={(client) => {
           queryClient = client;

@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
+import { UnsavedChangesGuard } from '@/components/settings/UnsavedChangesGuard';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -247,6 +248,8 @@ export function AgentSettingsPage() {
           onDirtyChange={setEditorDirty}
         />
       )}
+
+      {isEditorDirty && <UnsavedChangesGuard />}
 
       {agentIdPendingOpen && selectedAgent && (
         <ConfirmDialog
