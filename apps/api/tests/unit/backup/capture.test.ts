@@ -1266,11 +1266,11 @@ it('captures files and a database over the old limits, with long and non-ASCII n
   const { config, db, output } = await fixture();
   // Over the 32 MiB per file and 128 MiB in total that earlier versions allowed.
   db.exec('CREATE TABLE user(id TEXT, bytes BLOB)');
-  db.query('INSERT INTO user VALUES (?, zeroblob(?))').run('large', 40 * 1024 * 1024);
+  db.query('INSERT INTO user VALUES (?, zeroblob(?))').run('large', 33 * 1024 * 1024);
   const longName = `${'long-folder-name-'.repeat(6)}/${'é'.repeat(60)}.bin`;
   await mkdir(join(config.uploads.dir, longName.split('/')[0] as string));
   await writeFile(join(config.uploads.dir, longName), 'long name');
-  const big = new Uint8Array(45 * 1024 * 1024);
+  const big = new Uint8Array(33 * 1024 * 1024);
   for (let index = 0; index < big.length; index += 4096) big[index] = index % 251;
   for (const name of ['a.bin', 'b.bin', 'c.bin']) {
     await writeFile(join(config.uploads.dir, name), big);
@@ -1284,10 +1284,11 @@ it('captures files and a database over the old limits, with long and non-ASCII n
 
   expect(manifest.files.map(({ path }) => path)).toContain(`uploads/${longName}`);
   expect(manifest.files.reduce((sum, file) => sum + file.sizeBytes, 0)).toBeGreaterThan(
-    170 * 1024 * 1024
+    128 * 1024 * 1024
   );
   await expectVerifiedByTar(output, manifest.files);
-});
+  // Hashing, compressing and unpacking 132 MiB took over 15 s on a Windows runner.
+}, 60_000);
 
 it('keeps skills and agents that are named like a runtime folder', async () => {
   const { config, output } = await fixture();

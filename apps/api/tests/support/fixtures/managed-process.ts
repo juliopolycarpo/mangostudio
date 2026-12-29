@@ -102,7 +102,8 @@ export async function createManagedProcessFixture(options: {
     if (readRootIdentity(tempDir)) {
       throw new Error(`Fixture temp directory still exists: ${tempDir}`);
     }
-    await assertPortAvailable(port);
+    // Without a child nothing here ever listened, and another test may have the port by now.
+    if (child) await assertPortAvailable(port);
   };
 
   const releaseError = (message: string, cause: unknown): Error =>

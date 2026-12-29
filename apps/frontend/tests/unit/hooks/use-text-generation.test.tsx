@@ -1721,6 +1721,7 @@ describe('useTextGeneration — stream metadata and abort lifecycle', () => {
 describe('useTextGeneration — interrupted turn actions', () => {
   beforeEach(() => {
     mockStream.mockReset();
+    mockReviewStream.mockReset();
     mockCancelInterruptedTurn.mockReset();
     mockDismissInterruptedTurn.mockReset();
   });
@@ -2010,6 +2011,7 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
 
   beforeEach(() => {
     mockStream.mockReset();
+    mockReviewStream.mockReset();
     mockCancelInterruptedTurn.mockReset();
     fakeRealtime.reset();
   });
@@ -2710,6 +2712,7 @@ describe('useTextGeneration — a catalog that has not answered yet', () => {
 describe('useTextGeneration — turns of two chats', () => {
   beforeEach(() => {
     mockStream.mockReset();
+    mockReviewStream.mockReset();
     mockCancelInterruptedTurn.mockReset();
     mockCancelInterruptedTurn.mockResolvedValue(undefined);
   });
