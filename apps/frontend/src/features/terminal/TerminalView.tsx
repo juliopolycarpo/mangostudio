@@ -17,6 +17,7 @@ import { formatMessage } from '@/lib/i18n-format';
 
 import { createAckAccounting } from './ack-accounting';
 import { createReplayAnswers, type ReplayAnswers } from './replay-answers';
+import { useRefreshTerminals } from './services/terminal-service';
 import { allowClipboardWrites } from './terminal-clipboard';
 import { clampTerminalSize } from './terminal-fit';
 import { sendTextWithoutKeys } from './terminal-text-input';
@@ -42,6 +43,11 @@ export interface TerminalViewProps {
    * terminal that is only shown again must leave the focus where it is.
    */
   readonly takesFocus?: boolean;
+  /**
+   * The caller's session list no longer holds this session. Only a `replaced`
+   * view needs telling: its socket is closed, so nothing else would.
+   */
+  readonly unlisted?: boolean;
   /** Test seams; production callers never pass these. */
   readonly createSocket?: (url: string) => WebSocket;
   readonly resolveUrl?: (sessionId: string) => string;
@@ -62,6 +68,7 @@ export function TerminalView({
   sessionId,
   onExit,
   takesFocus = false,
+  unlisted = false,
   createSocket,
   resolveUrl,
 }: TerminalViewProps) {
@@ -134,19 +141,27 @@ export function TerminalView({
   const socketRef = useRef(socket);
   socketRef.current = socket;
 
+  // Taking over a session the hub dropped could only answer `not-found`.
+  const status = socket.status === 'replaced' && unlisted ? 'not-found' : socket.status;
+  const refreshTerminals = useRefreshTerminals();
+
   // Every status the socket cannot come back from draws a dim line, or the
   // pane is a blank black rectangle with nothing to explain it — a pop-out on
   // a session the hub no longer holds closes with 4404 and used to render
   // exactly that. `replaced` is the exception: it has an overlay with the
   // action that recovers it. GONE (4410) follows a process exit, whose `exit`
   // frame already drew its own line, so only the second case narrates.
+  //
+  // `gone` and `not-found` also mean the session lists are out of date. Both are
+  // final for this socket, so each view asks for one read and no more.
   useEffect(() => {
-    if (socket.status === 'gone' && exitRenderedRef.current) return;
-    const message = closedStatusMessage(tRef.current, socket.status);
+    if (status === 'gone' && exitRenderedRef.current) return;
+    if (status === 'gone' || status === 'not-found') void refreshTerminals();
+    const message = closedStatusMessage(tRef.current, status);
     if (!message) return;
     const term = termRef.current;
     if (term) writeDimLine(term, message);
-  }, [socket.status]);
+  }, [status, refreshTerminals]);
 
   const ackAccountingRef = useRef<ReturnType<typeof createAckAccounting> | null>(null);
   const exitRenderedRef = useRef(false);
@@ -274,7 +289,7 @@ export function TerminalView({
   return (
     <div className="relative h-full min-h-0 w-full bg-canvas p-2">
       <div ref={containerRef} className="h-full min-h-0 w-full" data-testid="terminal-view" />
-      {socket.status === 'replaced' && (
+      {status === 'replaced' && (
         // `z-10`: xterm stacks its own layers (the link-layer canvas is z-index
         // 2) above a sibling overlay with no z-index, which leaves the button
         // visible but unclickable.

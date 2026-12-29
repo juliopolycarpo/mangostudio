@@ -19,15 +19,21 @@ import { restoreRouter, routerWithLinkStub } from '../../support/mocks/router';
 function TerminalViewStub({
   sessionId,
   takesFocus,
+  unlisted,
   onExit,
 }: {
   sessionId: string;
   takesFocus?: boolean;
+  unlisted?: boolean;
   onExit?: () => void;
 }) {
   return (
     <>
-      <div data-testid="terminal-view-stub" data-takes-focus={String(takesFocus)}>
+      <div
+        data-testid="terminal-view-stub"
+        data-takes-focus={String(takesFocus)}
+        data-unlisted={String(unlisted)}
+      >
         {sessionId}
       </div>
       <button type="button" onClick={() => onExit?.()}>
@@ -538,6 +544,41 @@ describe('/terminal route', () => {
     await user.click(screen.getByRole('button', { name: 'Open here' }));
     await user.click(await screen.findByRole('button', { name: 'End process' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'New terminal' })).toBeEnabled());
+  });
+
+  it('keeps the view of a session that left the list, and tells it so', async () => {
+    mockLocalEnvironment();
+    const listOf = (ids: string[]) =>
+      fetchScenario.respondWithJson('GET', '/api/terminals?environmentId=local', {
+        body: {
+          sessions: ids.map((id) => ({
+            id,
+            environmentId: 'local',
+            chatId: null,
+            title: 'Terminal 1',
+            shell: 'bash',
+            cwd: null,
+            cols: 80,
+            rows: 24,
+            status: 'running',
+            attached: true,
+            createdAt: 1,
+            lastActivityAt: 1,
+          })),
+        },
+      });
+    listOf(['term-1']);
+    const user = userEvent.setup();
+    render(<TerminalIndexPage />);
+    await user.click(await screen.findByRole('button', { name: 'Open here' }));
+    const view = await screen.findByTestId('terminal-view-stub');
+    expect(view.dataset.unlisted, 'unlisted while the session is listed').toBe('false');
+
+    listOf([]);
+    await user.click(screen.getByRole('button', { name: 'End process' }));
+
+    await waitFor(() => expect(view.dataset.unlisted).toBe('true'));
+    expect(view).toHaveTextContent('term-1');
   });
 });
 

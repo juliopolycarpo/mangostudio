@@ -245,6 +245,8 @@ export function TerminalIndexPage() {
             key={activeId}
             sessionId={activeId}
             takesFocus={activeId === justOpenedId}
+            // The view outlives its row, so that the last output stays readable.
+            unlisted={sessionsQuery.isSuccess && !sessions.some(({ id }) => id === activeId)}
             onExit={refreshTerminals}
           />
         </div>
