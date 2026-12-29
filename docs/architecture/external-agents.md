@@ -1668,7 +1668,7 @@ turn on resume (Claude; the policy table's `continuesKilledTurn`, held to the SD
 a forced Claude stop leaves the session refusing turns, while a Codex or Cursor cancel leaves it
 running them), the hub sets it when a turn ends `cancelled-by-user`, `interrupted`,
 `runtime-disconnected`, `hub-restarted`, `acceptance-unknown`, `sequence-gap`, `limit-exceeded`,
-`consent-revoked` or `session-lost`, and when it ends `vendor-error` after the vendor accepted the
+`consent-revoked`, `disclosure-withdrawn` or `session-lost`, and when it ends `vendor-error` after the vendor accepted the
 turn, **except** for the codes the vendor's own failed result gets (`claude-error` and the four
 `claude-error_*` subtypes: the vendor finished the turn and reported the failure). The rule is
 inverted on purpose: the runtime stops a turn itself on its hard and idle timeouts, a payload

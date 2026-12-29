@@ -207,7 +207,7 @@ export function createEnvironmentLibraryService(
         { timeoutMs: requestTimeoutMs }
       );
       const entries = result.entries as RuntimeLibraryScanEntry[];
-      const comparableHashes = await readComparableHashes(entries, async ({ path, locationId }) => {
+      const comparable = await readComparableHashes(entries, async ({ path, locationId }) => {
         const read = await client.library.read(
           {
             path,
@@ -220,15 +220,18 @@ export function createEnvironmentLibraryService(
         );
         return read.denied ? undefined : read.content;
       });
+      const locationDiagnostics = comparable.failed.length
+        ? [...(result.locationDiagnostics ?? []), ...comparable.failed]
+        : result.locationDiagnostics;
       const scan: EnvironmentLibraryScan = {
-        resources: groupLibraryScanEntries(entries, result.locationDiagnostics, comparableHashes),
+        resources: groupLibraryScanEntries(entries, locationDiagnostics, comparable.hashes),
         // Additive protocol field. A runtime a release behind still connects —
         // the handshake only pins major/minor — and answers without this key,
         // so spreading it unguarded would turn "no unreadable entries" into a
         // TypeError that takes the whole scan down.
         unreadableEntries: [...(result.unreadableEntries ?? [])],
-        ...(result.locationDiagnostics !== undefined && {
-          locationDiagnostics: [...result.locationDiagnostics],
+        ...(locationDiagnostics !== undefined && {
+          locationDiagnostics: [...locationDiagnostics],
         }),
         ...(result.sharing !== undefined && { sharing: result.sharing }),
       };

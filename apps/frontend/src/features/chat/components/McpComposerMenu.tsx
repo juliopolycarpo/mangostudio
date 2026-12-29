@@ -15,9 +15,9 @@ import { Plug } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { createLazyOverlay } from '@/components/layout/LazyOverlay';
-import { Callout } from '@/components/ui/Callout';
 import { ComposerPopover } from '@/components/ui/ComposerPopover';
 import { MicroLabel } from '@/components/ui/MicroLabel';
+import { useToast } from '@/components/ui/Toast';
 import { getMcpPrompt, readMcpResource } from '@/features/settings/mcp/api';
 import { useDismissable } from '@/hooks/use-dismissable';
 import { useI18n } from '@/hooks/use-i18n';
@@ -59,6 +59,7 @@ export function McpComposerMenu({
   onAttach,
 }: McpComposerMenuProps) {
   const { t } = useI18n();
+  const { toast } = useToast();
   const labels = t.chat.input;
   const [open, setOpen] = useState(false);
   const { containerRef, triggerRef, onKeyDown } = useDismissable(open, () => setOpen(false));
@@ -71,7 +72,8 @@ export function McpComposerMenu({
   const insertResolvedPrompt = async (
     serverId: string,
     prompt: McpPromptDescriptor,
-    values: Record<string, string>
+    values: Record<string, string>,
+    onFailed: (text: string) => void
   ) => {
     const insert = ++latestInsert.current;
     const isCurrent = () => insert === latestInsert.current;
@@ -87,11 +89,14 @@ export function McpComposerMenu({
       setArgumentForm(null);
       setOpen(false);
     } catch (error) {
-      if (isCurrent()) setErrorText(resolveApiErrorMessage(error, labels.mcpInsertFailed));
+      if (isCurrent()) onFailed(resolveApiErrorMessage(error, labels.mcpInsertFailed));
     } finally {
       if (isCurrent()) setBusy(false);
     }
   };
+
+  /** Not in the menu: it may be closed before the answer comes. */
+  const reportFailure = (text: string) => toast(text, 'error');
 
   const handlePromptClick = (serverId: string, prompt: McpPromptDescriptor) => {
     if (prompt.arguments.length > 0) {
@@ -101,13 +106,12 @@ export function McpComposerMenu({
       setArgumentForm({ serverId, prompt });
       return;
     }
-    void insertResolvedPrompt(serverId, prompt, {});
+    void insertResolvedPrompt(serverId, prompt, {}, reportFailure);
   };
 
   const handleResourceClick = async (serverId: string, uri: string) => {
     if (!chatId) return;
     setBusy(true);
-    setErrorText(null);
     try {
       await onAttach(
         uri,
@@ -115,7 +119,7 @@ export function McpComposerMenu({
       );
       setOpen(false);
     } catch (error) {
-      setErrorText(resolveApiErrorMessage(error, labels.mcpAttachFailed));
+      reportFailure(resolveApiErrorMessage(error, labels.mcpAttachFailed));
     } finally {
       setBusy(false);
     }
@@ -129,10 +133,7 @@ export function McpComposerMenu({
         <button
           ref={triggerRef}
           type="button"
-          onClick={() => {
-            setOpen((value) => !value);
-            setErrorText(null);
-          }}
+          onClick={() => setOpen((value) => !value)}
           onPointerEnter={preloadMcpMenuParts}
           onFocus={preloadMcpMenuParts}
           disabled={disabled}
@@ -150,7 +151,6 @@ export function McpComposerMenu({
             className="app-scrollbar max-h-96 space-y-3 overflow-y-auto p-3"
           >
             <MicroLabel as="p">{labels.mcpMenuButton}</MicroLabel>
-            {errorText && <Callout tone="danger" role="alert" title={errorText} />}
             <mcpMenuCatalog.Overlay
               chatId={chatId}
               busy={busy}
@@ -169,8 +169,6 @@ export function McpComposerMenu({
         <mcpPromptArgumentDialog.Overlay
           prompt={argumentForm.prompt}
           busy={busy}
-          // The menu is closed while the form is up, so a failed insert would
-          // have nowhere to say so but here.
           errorText={errorText}
           onCancel={() => {
             latestInsert.current += 1;
@@ -179,7 +177,12 @@ export function McpComposerMenu({
             setErrorText(null);
           }}
           onSubmit={(values) =>
-            void insertResolvedPrompt(argumentForm.serverId, argumentForm.prompt, values)
+            void insertResolvedPrompt(
+              argumentForm.serverId,
+              argumentForm.prompt,
+              values,
+              setErrorText
+            )
           }
           onLoadFailed={() => setArgumentForm(null)}
         />

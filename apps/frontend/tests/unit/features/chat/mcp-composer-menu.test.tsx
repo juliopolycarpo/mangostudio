@@ -170,6 +170,51 @@ describe('McpComposerMenu', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('says that an insert or an attachment failed after the menu closed', async () => {
+    scenario
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [BASE_SERVER] } })
+      .respondWithJson('GET', '/api/mcp/servers/srv-1/prompts', {
+        body: { prompts: [{ name: 'summarize', arguments: [] }] },
+      })
+      .respondWithJson('GET', '/api/mcp/servers/srv-1/resources', {
+        body: { resources: [{ uri: 'repo://readme', name: 'README' }] },
+      })
+      .respondWithJson('POST', '/api/mcp/servers/srv-1/prompts/resolve', {
+        status: 502,
+        body: { code: 'BAD_GATEWAY', message: 'upstream down' },
+      });
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+    const answer = scenario.fetchMock.getMockImplementation();
+    scenario.fetchMock.mockImplementation(async (input, init) => {
+      if (new Request(input, init).method === 'POST') await gate;
+      return (await answer?.(input, init)) as Response;
+    });
+    const attachment = Promise.withResolvers<void>();
+    render(
+      <McpComposerMenu
+        chatId="chat-1"
+        onInsertPrompt={jest.fn()}
+        onAttach={(_name, work) => {
+          work.catch(() => undefined);
+          return attachment.promise;
+        }}
+      />
+    );
+    const user = await openMenu();
+    await user.click(await screen.findByText('summarize'));
+    await user.click(screen.getByRole('button', { name: 'MCP' }));
+    expect(screen.queryByText('MCP prompts and resources')).toBeNull();
+    release();
+    expect(await screen.findByText('Could not insert the prompt. Try again.')).toBeInTheDocument();
+
+    await openMenu();
+    await user.click(await screen.findByText('README'));
+    await user.click(screen.getByRole('button', { name: 'MCP' }));
+    expect(screen.queryByText('MCP prompts and resources')).toBeNull();
+    attachment.reject(new Error('gone'));
+    expect(await screen.findByText(/Could not attach/)).toBeInTheDocument();
+  });
+
   it('says the server list failed rather than that it holds nothing', async () => {
     scenario.respondWithJson('GET', '/api/mcp/servers', {
       status: 500,
