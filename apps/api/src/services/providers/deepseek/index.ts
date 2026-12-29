@@ -59,7 +59,7 @@ const listModelsWithCache = withModelCache(
     const rows = await secretService.listMeta('deepseek', userId);
 
     return listModelsFromSources(
-      rows.filter((row) => row.configured),
+      rows.filter((row) => row.configured).map((row) => ({ ...row, connectorIds: [row.id] })),
       listConnectorModels,
       getDeepSeekFallbackModels
     );

@@ -1106,6 +1106,7 @@ export const messages = {
         'Este conector compartilhado precisa ser removido do arquivo de configuração.',
       searchModelsPlaceholder: 'Buscar modelos por nome ou ID…',
       noModelsDiscovered: 'Nenhum modelo foi descoberto para este conector ainda.',
+      modelNotListed: 'Fora da lista de modelos deste conector',
       noModelsEnabled: 'Nenhum modelo ativado',
       addSuccess: 'Conector adicionado. Escolha os modelos que quer usar.',
       deleteSuccess: 'Conector excluído com sucesso!',

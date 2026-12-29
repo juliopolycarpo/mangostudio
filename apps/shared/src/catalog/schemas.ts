@@ -55,6 +55,12 @@ export const ModelOptionSchema = Type.Object({
   capabilities: Type.Optional(ModelCapabilitiesSchema),
   /** Maximum input tokens accepted by the model (from provider API). */
   inputTokenLimit: Type.Optional(Type.Number()),
+  /**
+   * The connectors whose model list has this model. Left out when it is not tied
+   * to one (a stand-in or unlisted model): then every connector of the provider
+   * offers it.
+   */
+  connectorIds: Type.Optional(Type.Array(Type.String())),
 });
 
 export type ModelOption = Static<typeof ModelOptionSchema>;

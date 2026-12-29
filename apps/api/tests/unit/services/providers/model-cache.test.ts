@@ -247,7 +247,13 @@ describe('listModelsFromSources', () => {
     capabilities: { text: true, image: false, streaming: true },
   });
 
-  it('sorts by name and keeps the first source of a repeated id', async () => {
+  const source = (id: string) => ({ id, connectorIds: [`${id}-connector`] });
+  const listedBy = (info: ModelInfo, ...ids: string[]): ModelInfo => ({
+    ...info,
+    connectorIds: ids.map((id) => `${id}-connector`),
+  });
+
+  it('sorts by name, keeps the first source of a repeated id and names both', async () => {
     const lists: Record<string, ModelInfo[]> = {
       one: [model('shared', 'one'), model('alpha')],
       two: [model('shared', 'two')],
@@ -255,11 +261,35 @@ describe('listModelsFromSources', () => {
 
     expect(
       await listModelsFromSources(
-        ['one', 'two'],
-        (source) => Promise.resolve(lists[source] ?? []),
+        [source('one'), source('two')],
+        ({ id }) => Promise.resolve(lists[id] ?? []),
         () => []
       )
-    ).toEqual([model('alpha'), model('shared', 'one')]);
+    ).toEqual([listedBy(model('alpha'), 'one'), listedBy(model('shared', 'one'), 'one', 'two')]);
+  });
+
+  it('keeps a failed connector on a model that another one still lists', async () => {
+    const bothSources = [source('one'), source('two')];
+    let secondFails = false;
+    let time = 0;
+    const list = withModelCache(
+      () =>
+        listModelsFromSources(
+          bothSources,
+          ({ id }) =>
+            id === 'two' && secondFails
+              ? Promise.reject(new Error('down'))
+              : Promise.resolve([model('shared')]),
+          () => []
+        ),
+      { ttl: 10, fallback: [], now: () => time }
+    );
+
+    await list('user-1');
+    secondFails = true;
+    time = 11;
+
+    expect(await list('user-1')).toEqual([listedBy(model('shared'), 'one', 'two')]);
   });
 
   it('asks every source at once and reports what the failed one stands in for', async () => {
@@ -267,16 +297,16 @@ describe('listModelsFromSources', () => {
     let hangingTimedOut: (error: Error) => void = () => undefined;
 
     const listing = listModelsFromSources(
-      ['hanging', 'healthy'],
-      (source) => {
-        asked.push(source);
-        return source === 'healthy'
+      [source('hanging'), source('healthy')],
+      ({ id }) => {
+        asked.push(id);
+        return id === 'healthy'
           ? Promise.resolve([model('healthy')])
           : new Promise<ModelInfo[]>((_resolve, reject) => {
               hangingTimedOut = reject;
             });
       },
-      (source, error) => [model(`${source}: ${(error as Error).message}`)]
+      ({ id }, error) => [model(`${id}: ${(error as Error).message}`)]
     );
 
     expect(asked).toEqual(['hanging', 'healthy']);
@@ -288,8 +318,9 @@ describe('listModelsFromSources', () => {
     );
     expect(error).toBeInstanceOf(IncompleteModelListError);
     expect((error as IncompleteModelListError).models).toEqual([
-      model('hanging: timed out'),
-      model('healthy'),
+      listedBy(model('hanging: timed out'), 'hanging'),
+      listedBy(model('healthy'), 'healthy'),
     ]);
+    expect((error as IncompleteModelListError).failedConnectorIds).toEqual(['hanging-connector']);
   });
 });

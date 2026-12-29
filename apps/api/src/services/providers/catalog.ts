@@ -16,6 +16,7 @@ import { MODEL_LIST_RETRY_MS } from './core/model-cache';
 import { PROVIDER_PROBE_TIMEOUT_MS, withPromiseTimeout } from './core/probe-timeout';
 import {
   getProvider,
+  invalidateProviderModelCache,
   invalidateProviderRuntimeCache,
   listRegisteredProviderTypes,
 } from './core/provider-registry';
@@ -57,6 +58,7 @@ function modelInfoToOption(m: ModelInfo): ModelOption {
     provider: m.provider,
     capabilities: m.capabilities,
     inputTokenLimit: m.inputTokenLimit,
+    connectorIds: m.connectorIds,
   };
 }
 
@@ -467,6 +469,8 @@ const unifiedCatalogService = createUnifiedModelCatalogService();
 // all of them, like a shared connector added or removed in Settings.
 onConfigFileConnectorsChanged((provider) => {
   invalidateProviderRuntimeCache(provider);
+  // The listing names its connectors, so it has to be read again for the new set.
+  invalidateProviderModelCache(provider);
   unifiedCatalogService.invalidate();
   publishModelCatalogInvalidation(undefined);
 });

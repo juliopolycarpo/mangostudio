@@ -174,8 +174,11 @@ export function isPlaceholderConfigSecretValue(value: string): boolean {
   );
 }
 
-/** A connector together with the key it resolves to. */
-export type UsableConnector = SecretMetadataRow & { apiKey: string };
+/**
+ * A connector together with the key it resolves to, and the ids of every
+ * connector that would send the same request, its own included.
+ */
+export type UsableConnector = SecretMetadataRow & { apiKey: string; connectorIds: string[] };
 
 /** Return type for createProviderSecretService. */
 export interface ProviderSecretServiceInstance {
@@ -183,7 +186,7 @@ export interface ProviderSecretServiceInstance {
   /**
    * Every configured connector that has a key, for work that covers all of them
    * such as listing models. Connectors that would send the same request (same key,
-   * endpoint and account) are returned once. Rejects with
+   * endpoint and account) are returned once, with all their ids. Rejects with
    * {@link ProviderApiKeyMissingError} when there is none.
    */
   listUsableConnectors(userId: string): Promise<UsableConnector[]>;
@@ -381,7 +384,9 @@ export function createProviderSecretService(
         const apiKey = await resolveSecretValue(row);
         if (!apiKey) continue;
         const request = JSON.stringify([apiKey, row.baseUrl, row.organizationId, row.projectId]);
-        if (!connectors.has(request)) connectors.set(request, { ...row, apiKey });
+        const same = connectors.get(request);
+        if (same) same.connectorIds.push(row.id);
+        else connectors.set(request, { ...row, apiKey, connectorIds: [row.id] });
       }
       if (connectors.size === 0) throw new ProviderApiKeyMissingError(config.provider);
       return [...connectors.values()];
