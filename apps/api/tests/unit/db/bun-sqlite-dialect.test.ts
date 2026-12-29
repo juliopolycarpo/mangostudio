@@ -82,6 +82,24 @@ describe('Bun SQLite dialect', () => {
     expect(await db.selectFrom('items').select('name').execute()).toEqual([{ name: 'committed' }]);
   });
 
+  it('keeps the error of a transaction SQLite ended itself', async () => {
+    sqlite.exec('PRAGMA max_page_count = 8');
+
+    await expect(
+      db.transaction().execute(async (trx) => {
+        for (let index = 0; index < 100; index += 1) {
+          await trx
+            .insertInto('items')
+            .values({ name: `row ${index}`, payload: new Uint8Array(3000) })
+            .execute();
+        }
+      })
+    ).rejects.toThrow('database or disk is full');
+
+    expect(sqlite.inTransaction).toBe(false);
+    expect(await db.selectFrom('items').selectAll().execute()).toEqual([]);
+  });
+
   it('queues concurrent work until a transaction rolls back', async () => {
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
