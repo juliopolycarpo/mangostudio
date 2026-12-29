@@ -104,6 +104,13 @@ export type RuntimeEnvironmentConnector = (
  */
 export type RuntimeConnectOutcome = 'connected' | 'pulling';
 
+/** One connection a manager holds or is opening. A reconnect is a new revision. */
+export interface RuntimeConnectionLease {
+  readonly userId: string;
+  readonly environmentId: string;
+  readonly revision: number;
+}
+
 export interface RuntimeConnectionManagerOptions {
   readonly resolveEnvironment: RuntimeEnvironmentResolver;
   readonly connectors: Partial<Record<EnvironmentTransportKind, RuntimeEnvironmentConnector>>;
@@ -1056,6 +1063,31 @@ export class RuntimeConnectionManager {
     const { updating: _dropped, ...status } = entry.status;
     entry.status = status;
     this.#publish(userId);
+  }
+
+  /**
+   * Every connection this manager holds or is opening.
+   *
+   * @example
+   * const before = manager.heldConnections();
+   */
+  heldConnections(): RuntimeConnectionLease[] {
+    return [...this.#entries.values()]
+      .filter((entry) => entry.connection !== undefined || entry.connecting !== undefined)
+      .map(({ userId, environmentId, revision }) => ({ userId, environmentId, revision }));
+  }
+
+  /**
+   * Releases one connection and waits for its teardown, unless it was released or
+   * replaced since `lease` was read.
+   *
+   * @example
+   * await Promise.all(manager.heldConnections().map((lease) => manager.releaseConnection(lease)));
+   */
+  async releaseConnection(lease: RuntimeConnectionLease): Promise<void> {
+    const entry = this.#entries.get(connectionKey(lease.userId, lease.environmentId));
+    if (entry?.revision !== lease.revision) return;
+    await this.#release(entry);
   }
 
   /**
@@ -2043,6 +2075,19 @@ function refuseDialInRuntime(
 }
 
 let managerInstance: RuntimeConnectionManager | undefined;
+/** A manager a test installed is that test's to close; see {@link getOwnRuntimeConnectionManager}. */
+let managerInstalledByTest = false;
+
+/**
+ * The manager this module built, if anything has asked for one. Never creates it, and never
+ * returns one a test installed.
+ *
+ * @example
+ * const held = getOwnRuntimeConnectionManager()?.heldConnections() ?? [];
+ */
+export function getOwnRuntimeConnectionManager(): RuntimeConnectionManager | undefined {
+  return managerInstalledByTest ? undefined : managerInstance;
+}
 
 export function getRuntimeConnectionManager(): RuntimeConnectionManager {
   if (managerInstance) return managerInstance;
@@ -2122,5 +2167,6 @@ export function setRuntimeConnectionManagerForTests(
   manager: RuntimeConnectionManager | undefined
 ): void {
   managerInstance = manager;
+  managerInstalledByTest = manager !== undefined;
   registerRuntimeConnectionRelease(closeAllRuntimeConnections);
 }

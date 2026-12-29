@@ -217,6 +217,11 @@ namespace Mango.NativeJobProbe {
     public sealed class MemberExitedException : InvalidOperationException {
         public MemberExitedException(string identity) : base("Exact member " + identity + " signaled exit; expected fresh complete job accounting before settlement") {}
     }
+    /// <summary>Membership that kept changing through every refresh: one sample was not taken, nothing was proven.</summary>
+    /// <example>catch(UnstableMembershipException) { /* a periodic poll records the miss; an authoritative query fails */ }</example>
+    public sealed class UnstableMembershipException : InvalidOperationException {
+        public UnstableMembershipException() : base("Unstable member identity after12 refreshes; expected complete attested membership") {}
+    }
     /// <summary>Retry only image metadata on one already-owned handle until the shared budget ends; identity, membership and wait errors remain fatal.</summary>
     /// <example>var member=ImageQueryPolicy.Resolve(readSameHandle,queryImageSameHandle,waitSameHandle,budget,diagnostics,identity,path,true);</example>
     public static class ImageQueryPolicy {
@@ -663,7 +668,7 @@ namespace Mango.NativeJobProbe {
                 budget.Trace.Complete=true;
                 return new Snapshot {At=DateTime.UtcNow.ToString("o"),Assigned=(uint)pids.Length,Returned=(uint)pids.Length,ActiveBefore=before.Active,ActiveAfter=after.Active,TotalProcesses=after.Total,NativeBytes=bytes,Races=budget.Trace.Races,Stable=stable,Empty=stable && members.Count==0,Members=members.ToArray()};
             }
-            throw new InvalidOperationException("Unstable member identity after12 refreshes; expected complete attested membership");
+            throw new UnstableMembershipException();
         }
         /// <summary>Terminate only one retained identity after reattesting membership; never terminate a PID lookup or the whole job.</summary>
         /// <example>child.TerminateVerifiedMember(vctip.Identity, 5000);</example>
@@ -970,6 +975,42 @@ function Get-NativeJobCompilerEligibility([object]$Request, [object]$Snapshot, [
 
 <#
 .SYNOPSIS
+Takes one periodic membership sample, or records that this one could not be taken.
+.DESCRIPTION
+A busy job can change its members faster than one query can attest them. Between the queries that
+carry authority that is a missed sample, not a failed command. Every other failure still throws, and
+so does a miss that comes more than maximumGapMs after the last sample.
+.EXAMPLE
+$sample = Get-NativeJobSample $child $receipt.sampling 'command' $started
+#>
+function Get-NativeJobSample([object]$Child, [System.Collections.IDictionary]$Sampling, [string]$Phase, [object]$Clock) {
+    try { $snapshot = $Child.Query() }
+    catch {
+        $failure = $_.Exception
+        while ($failure.InnerException) { $failure = $failure.InnerException }
+        if ($failure -isnot [Mango.NativeJobProbe.UnstableMembershipException]) { throw }
+        $gap = [long]$Clock.ElapsedMilliseconds - $Sampling.lastSampleMs
+        $Sampling.missed.Add([pscustomobject]@{ at = [DateTime]::UtcNow.ToString('o'); phase = $Phase; sinceSampleMs = $gap; reason = $failure.Message })
+        if ($gap -gt $Sampling.maximumGapMs) { throw "No complete job membership sample for ${gap}ms; expected one within $($Sampling.maximumGapMs)ms. Last refusal: $($failure.Message)" }
+        return $null
+    }
+    $Sampling.lastSampleMs = [long]$Clock.ElapsedMilliseconds
+    $Sampling["${Phase}Samples"]++
+    return $snapshot
+}
+
+<#
+.SYNOPSIS
+Starts the account of periodic samples that the receipt carries.
+.EXAMPLE
+$sampling = New-NativeJobSampling
+#>
+function New-NativeJobSampling {
+    return [ordered]@{ maximumGapMs = 60000; commandSamples = 0; observationSamples = 0; lastSampleMs = [long]0; missed = [Collections.Generic.List[object]]::new() }
+}
+
+<#
+.SYNOPSIS
 Runs one attempt, records natural settlement before any cleanup, and admits only verified compiler VCTIP handle cleanup.
 .EXAMPLE
 $receipt = Invoke-NativeWindowsJob (Read-NativeJobRequest C:\private\request.json)
@@ -987,7 +1028,7 @@ function Invoke-NativeWindowsJob([object]$Request) {
         timeoutSeconds = $Request.timeoutSeconds; observationMs = $Request.observationMs; timedOut = $false
         rootIdentity = $null; rootExitAt = $null; exitCode = $null; stdoutEof = $false; stderrEof = $false
         job = $null; naturalSettlement = $null; eligibility = $null; preCleanup = $null; cleanupActions = @(); naturalExits = @(); postCleanup = $null
-        before = @(); preCleanupCensus = @(); postCleanupCensus = @(); ambiguity = @(); censusMappings = [Collections.Generic.List[object]]::new(); finalClose = $null; postCloseCensus = @(); observed = @(); imageQueryDiagnostics = @(); nativeQueryDiagnostics = @(); errors = @()
+        before = @(); preCleanupCensus = @(); postCleanupCensus = @(); ambiguity = @(); censusMappings = [Collections.Generic.List[object]]::new(); finalClose = $null; postCloseCensus = @(); observed = @(); imageQueryDiagnostics = @(); nativeQueryDiagnostics = @(); sampling = New-NativeJobSampling; errors = @()
     }
     Write-NativeJobJson $receiptPath $receipt
     $child = $null; $seen = @{}; $before = @(); $snapshot = $null
@@ -1009,9 +1050,11 @@ function Invoke-NativeWindowsJob([object]$Request) {
         $exit = $null
         do {
             $exit = $child.PollExit()
-            $snapshot = $child.Query()
-            foreach ($member in $snapshot.Members) { $seen[$member.Identity] = $member }
-            [IO.File]::AppendAllText((Join-Path $out 'job-members.jsonl'), (ConvertTo-Json -InputObject $snapshot -Depth 15 -Compress) + "`n", [Text.UTF8Encoding]::new($false))
+            $snapshot = Get-NativeJobSample $child $receipt.sampling 'command' $started
+            if ($snapshot) {
+                foreach ($member in $snapshot.Members) { $seen[$member.Identity] = $member }
+                [IO.File]::AppendAllText((Join-Path $out 'job-members.jsonl'), (ConvertTo-Json -InputObject $snapshot -Depth 15 -Compress) + "`n", [Text.UTF8Encoding]::new($false))
+            }
             if ($null -ne $exit -and -not $receipt.rootExitAt) { $receipt.rootExitAt = [DateTime]::UtcNow.ToString('o'); $receipt.exitCode = $exit }
             if ($started.Elapsed.TotalSeconds -ge $Request.timeoutSeconds) { $receipt.timedOut = $true; throw "Command timed out after $($Request.timeoutSeconds)s; expected root exit and closed pipes" }
             if ($child.PipeErrors.Count) { throw "Raw pipe capture failed: $($child.PipeErrors -join '; ')" }
@@ -1019,13 +1062,20 @@ function Invoke-NativeWindowsJob([object]$Request) {
         } while ($null -eq $exit -or -not $child.PipesClosed)
         $receipt.stdoutEof = $child.StdoutEof; $receipt.stderrEof = $child.StderrEof
         if ($exit -ne 0) { $receipt.errors += "Root exited $exit; expected exit0" }
+        if (-not $receipt.sampling.commandSamples) { $receipt.errors += "No complete job membership sample while the command ran ($($receipt.sampling.missed.Count) missed); expected at least one" }
         $observe = [Diagnostics.Stopwatch]::StartNew()
         do {
-            $snapshot = $child.Query()
-            foreach ($member in $snapshot.Members) { $seen[$member.Identity] = $member }
-            [IO.File]::AppendAllText((Join-Path $out 'job-observation.jsonl'), (ConvertTo-Json -InputObject $snapshot -Depth 15 -Compress) + "`n", [Text.UTF8Encoding]::new($false))
+            $snapshot = Get-NativeJobSample $child $receipt.sampling 'observation' $started
+            if ($snapshot) {
+                foreach ($member in $snapshot.Members) { $seen[$member.Identity] = $member }
+                [IO.File]::AppendAllText((Join-Path $out 'job-observation.jsonl'), (ConvertTo-Json -InputObject $snapshot -Depth 15 -Compress) + "`n", [Text.UTF8Encoding]::new($false))
+            }
             if ($observe.ElapsedMilliseconds -lt $Request.observationMs) { Start-Sleep -Milliseconds 100 }
         } while ($observe.ElapsedMilliseconds -lt $Request.observationMs)
+        # Settlement is authoritative: it takes its own query, never the last periodic sample.
+        $snapshot = $child.Query()
+        foreach ($member in $snapshot.Members) { $seen[$member.Identity] = $member }
+        [IO.File]::AppendAllText((Join-Path $out 'job-observation.jsonl'), (ConvertTo-Json -InputObject $snapshot -Depth 15 -Compress) + "`n", [Text.UTF8Encoding]::new($false))
         $receipt.naturalSettlement = @{ empty = $snapshot.Empty; observedMs = $observe.ElapsedMilliseconds; snapshot = $snapshot }
         $receipt.preCleanupCensus = Get-NativeJobCensus @($seen.Values)
         Write-NativeJobJson (Join-Path $out 'processes-pre-cleanup.json') $receipt.preCleanupCensus

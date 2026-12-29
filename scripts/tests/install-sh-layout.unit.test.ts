@@ -430,6 +430,9 @@ describe('install.sh layout', () => {
   });
 
   describe('after an upgrade that stopped between the pointer swap and the origin record', () => {
+    /** Each test runs the installer six times: 8 s on Windows, twice that on a busy runner. */
+    const INSTALLER_CHAIN_TIMEOUT_MS = 60_000;
+
     /** 0.1.0 then 0.2.0 installed, then an upgrade to 0.3.0 that cannot create its bin link. */
     function interruptedUpgrade() {
       const fixture = layout();
@@ -449,29 +452,41 @@ describe('install.sh layout', () => {
       return { ...fixture, third };
     }
 
-    test('the retry records the version that was current before, and --prune keeps it', () => {
-      const { root, env, third } = interruptedUpgrade();
+    test(
+      'the retry records the version that was current before, and --prune keeps it',
+      () => {
+        const { root, env, third } = interruptedUpgrade();
 
-      const retried = run(['--local', third], env);
+        const retried = run(['--local', third], env);
 
-      expect(retried.exitCode, JSON.stringify(retried)).toBe(0);
-      expect(originRecord(root)).toMatchObject({ version: '0.3.0', previousVersion: '0.2.0' });
-      expect(run(['--prune'], env).exitCode).toBe(0);
-      expect(existsSync(join(root, '0.2.0')), 'expected 0.2.0 kept | received: pruned').toBe(true);
-      expect(run(['--rollback'], env).exitCode).toBe(0);
-      expect(readlinkSync(join(root, 'current'))).toBe('0.2.0');
-    });
+        expect(retried.exitCode, JSON.stringify(retried)).toBe(0);
+        expect(originRecord(root)).toMatchObject({ version: '0.3.0', previousVersion: '0.2.0' });
+        expect(run(['--prune'], env).exitCode).toBe(0);
+        expect(existsSync(join(root, '0.2.0')), 'expected 0.2.0 kept | received: pruned').toBe(
+          true
+        );
+        expect(run(['--rollback'], env).exitCode).toBe(0);
+        expect(readlinkSync(join(root, 'current'))).toBe('0.2.0');
+      },
+      INSTALLER_CHAIN_TIMEOUT_MS
+    );
 
-    test('--prune and --rollback return to that version without a retry', () => {
-      const { root, env } = interruptedUpgrade();
+    test(
+      '--prune and --rollback return to that version without a retry',
+      () => {
+        const { root, env } = interruptedUpgrade();
 
-      expect(run(['--prune'], env).exitCode).toBe(0);
-      expect(existsSync(join(root, '0.2.0')), 'expected 0.2.0 kept | received: pruned').toBe(true);
-      const rolledBack = run(['--rollback'], env);
+        expect(run(['--prune'], env).exitCode).toBe(0);
+        expect(existsSync(join(root, '0.2.0')), 'expected 0.2.0 kept | received: pruned').toBe(
+          true
+        );
+        const rolledBack = run(['--rollback'], env);
 
-      expect(rolledBack.exitCode, JSON.stringify(rolledBack)).toBe(0);
-      expect(readlinkSync(join(root, 'current'))).toBe('0.2.0');
-    });
+        expect(rolledBack.exitCode, JSON.stringify(rolledBack)).toBe(0);
+        expect(readlinkSync(join(root, 'current'))).toBe('0.2.0');
+      },
+      INSTALLER_CHAIN_TIMEOUT_MS
+    );
   });
 
   test('--rollback returns to the version --use came from', () => {
