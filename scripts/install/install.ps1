@@ -790,6 +790,13 @@ function Get-ShimTarget([string]$BinDir, [string]$ExePath) {
   return '%~dp0' + $relative
 }
 
+# cmd.exe reads a .cmd line by line, reopening it after each command and going
+# on at the old byte offset, and an upgrade replaces this shim while the hub it
+# started still runs. So the line that starts the hub ends the batch itself
+# (`call exit /b %errorlevel%`; a plain `exit /b` there reports 0 to `cmd /c`),
+# and a cmd.exe still running the earlier one-line shim resumes inside the
+# padding and leaves through `@exit /b` with the hub's exit code. That offset is
+# the old shim's length, under 320 bytes for any path cmd.exe can run.
 function Write-Shim([string]$InstallRoot, [string]$Version, [string]$BinDir) {
   $exePath = Join-Path (Join-Path $InstallRoot $Version) 'mangostudio.exe'
   $shimPath = Get-BinCmdPath $BinDir
@@ -800,7 +807,10 @@ function Write-Shim([string]$InstallRoot, [string]$Version, [string]$BinDir) {
   # C:\Users\José\... survives OEM. Get-ShimVersionDir decodes the same way.
   Set-Content -Path $tmp -Encoding Oem -Value @(
     '@echo off',
-    ('"{0}" %*' -f (Get-ShimTarget $BinDir $exePath))
+    '@goto run',
+    ((' ' * 320) + '@exit /b %errorlevel%'),
+    ':run',
+    ('"{0}" %* & call exit /b %%errorlevel%%' -f (Get-ShimTarget $BinDir $exePath))
   )
   Move-Item -Path $tmp -Destination $shimPath -Force
   return $shimPath

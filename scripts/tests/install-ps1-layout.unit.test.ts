@@ -947,9 +947,47 @@ describe('install.ps1 shim target', () => {
       // Not just "no ? placeholders": every byte in the file is ascii, so no
       // console code page can mangle the path cmd.exe has to resolve.
       expect(result.stdout).toContain('ascii=True');
-      expect(result.stdout).toContain(`body=@echo off "%~dp0..\\${version}\\mangostudio.exe" %*`);
+      expect(result.stdout).toContain(
+        `:run "%~dp0..\\${version}\\mangostudio.exe" %* & call exit /b %%errorlevel%%`
+      );
       // The shim is still the single source of truth for "what is current".
       expect(result.stdout).toContain(`version=${version}`);
+    });
+  }
+
+  // cmd.exe goes on reading a replaced shim at the old byte offset. A copy of
+  // cmd.exe stands in for the hub: it replaces the shim that started it and
+  // leaves with 75, which must be what the shim's cmd.exe reports.
+  for (const running of ['one-line', 'current'] as const) {
+    test.skipIf(!POWERSHELL)(`keeps the exit code when a ${running} shim is replaced`, () => {
+      const l = layout();
+      const oldVersion = '0.2.0';
+      const newVersion = '0.2.0-canary.abc1234';
+      for (const version of [oldVersion, newVersion]) {
+        mkdirSync(join(l.rootLinux, version), { recursive: true });
+        copyFileSync(systemExecutable('cmd.exe'), join(l.rootLinux, version, 'mangostudio.exe'));
+      }
+      writeFileSync(
+        join(l.linuxDir, 'upgrade.cmd'),
+        '@copy /y next.cmd bin\\mangostudio.cmd >nul\r\n@exit 75\r\n'
+      );
+      const write = (version: string) =>
+        `$shim = Write-Shim ${psQuote(l.root)} '${version}' ${psQuote(l.bin)}`;
+      const oneLine = `Set-Content -Path $shim -Encoding Oem -Value @('@echo off', '"%~dp0..\\root\\${oldVersion}\\mangostudio.exe" %*')`;
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          write(newVersion),
+          `Copy-Item $shim (Join-Path ${psQuote(toWindowsPath(l.linuxDir))} 'next.cmd')`,
+          write(oldVersion),
+          ...(running === 'one-line' ? [oneLine] : []),
+          `Set-Location -LiteralPath ${psQuote(toWindowsPath(l.linuxDir))}`,
+          '& $shim /d /c upgrade.cmd',
+          "Write-Output ('exit=' + $LASTEXITCODE)",
+        ].join('; ')
+      );
+
+      expect(result.stdout, JSON.stringify(result)).toContain('exit=75');
     });
   }
 
@@ -984,7 +1022,7 @@ describe('install.ps1 shim target', () => {
   test.skipIf(!POWERSHELL)('-Uninstall removes a shim written in the relative form', () => {
     const l = layout();
     craftInstalledState(l, '0.1.0');
-    // The relative shape Write-Shim now produces, pointing at the same place.
+    // A relative target on the one-line shim, pointing at the same place.
     writeFileSync(
       join(l.binLinux, 'mangostudio.cmd'),
       '@echo off\r\n"%~dp0..\\root\\0.1.0\\mangostudio.exe" %*\r\n'

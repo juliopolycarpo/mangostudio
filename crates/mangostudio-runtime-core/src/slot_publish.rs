@@ -2,7 +2,8 @@
 //!
 //! Callers hold the slot update lock across publication, activation, and the
 //! matching `runtime.json` write. A failed config write can then restore the
-//! previous pointer. Unix uses `current`; Windows uses an atomic `.cmd` shim.
+//! previous pointer. Unix uses `current`; Windows uses an atomic `.cmd` shim, whose text
+//! `windows_shim` owns.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -14,6 +15,9 @@ use mangostudio_runtime_contract::strings::runtime_home::CURRENT_LINK_NAME;
 #[cfg(windows)]
 use crate::runtime_home::atomic::{RenameRetryPolicy, StdRename, rename_with_retry};
 use crate::runtime_home::binary_name;
+
+#[cfg(any(windows, test))]
+mod windows_shim;
 
 const WINDOWS_SHIM_NAME: &str = "mangostudio-runtime.cmd";
 
@@ -170,11 +174,6 @@ pub fn read_slot_current(slot_dir: &Path) -> io::Result<Option<String>> {
 }
 
 #[cfg(windows)]
-fn windows_shim_body(version: &str) -> Vec<u8> {
-    format!("@echo off\r\n\"%~dp0{version}\\{}\" %*\r\n", binary_name()).into_bytes()
-}
-
-#[cfg(windows)]
 fn read_windows_shim(slot_dir: &Path) -> io::Result<Option<String>> {
     retry_windows_sharing(|| read_windows_shim_once(slot_dir))
 }
@@ -187,23 +186,18 @@ fn read_windows_shim_once(slot_dir: &Path) -> io::Result<Option<String>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    if !metadata.file_type().is_file() || metadata.len() > 256 {
+    if !metadata.file_type().is_file() || metadata.len() > windows_shim::MAX_LENGTH {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "invalid current shim at {}: expected a regular generated .cmd file of at most 256 bytes",
-                path.display()
+                "invalid current shim at {}: expected a regular generated .cmd file of at most {} bytes",
+                path.display(),
+                windows_shim::MAX_LENGTH
             ),
         ));
     }
     let body = fs::read(&path)?;
-    let prefix = b"@echo off\r\n\"%~dp0";
-    let suffix = format!("\\{}\" %*\r\n", binary_name());
-    let suffix = suffix.as_bytes();
-    let Some(raw_version) = body
-        .strip_prefix(prefix)
-        .and_then(|rest| rest.strip_suffix(suffix))
-    else {
+    let Some(raw_version) = windows_shim::version_in(&body) else {
         return Err(invalid_windows_shim(
             &path,
             "expected the generated slot-relative launcher format",
@@ -581,13 +575,19 @@ fn write_pointer_with_sync(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
+    let target = fs::read(slot_dir.join(version).join(binary_name()))?;
+    let body = if windows_shim::reads_guarded_form(&target) {
+        windows_shim::guarded_body(version)
+    } else {
+        windows_shim::legacy_body(version)
+    };
     let stage = unique_stage_path(slot_dir, WINDOWS_SHIM_NAME);
     let result = (|| {
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&stage)?;
-        file.write_all(&windows_shim_body(version))?;
+        file.write_all(&body)?;
         file.flush()?;
         file.sync_all()?;
         drop(file);
@@ -965,6 +965,80 @@ mod windows_tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Publishes a copy of cmd.exe as `version`, marked as a runtime that reads the guarded shim.
+    fn publish_marked_cmd(dir: &Path, version: &str) {
+        // Asked of cmd.exe itself: a runtime source file reads no environment variable.
+        let comspec = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "echo %ComSpec%"])
+            .output()
+            .unwrap();
+        let comspec = String::from_utf8(comspec.stdout).unwrap();
+        let mut binary = fs::read(comspec.trim_end()).unwrap();
+        binary.extend_from_slice(b"mangostudio-runtime:reads-guarded-shim:v1");
+        let source = dir.join("source.exe");
+        fs::write(&source, binary).unwrap();
+        publish_slot_binary(dir, version, &source).unwrap();
+    }
+
+    /// Regression: cmd.exe goes on reading a replaced shim at the old byte offset, so an update
+    /// to a longer version name exited 1 instead of 75 and the Scheduled Task stopped there.
+    #[test]
+    fn a_shim_replaced_while_it_runs_keeps_the_exit_code() {
+        let (old, new) = ("0.2.0", "0.2.0-canary.abc1234");
+        for (from, running) in [
+            ("legacy", windows_shim::legacy_body(old)),
+            ("guarded", windows_shim::guarded_body(old)),
+        ] {
+            let dir = slot();
+            publish_marked_cmd(&dir, old);
+            publish_marked_cmd(&dir, new);
+            let shim = dir.join(WINDOWS_SHIM_NAME);
+            activate_slot_current(&dir, new).unwrap();
+            let replacement = dir.join("replacement.cmd");
+            fs::copy(&shim, &replacement).unwrap();
+            fs::write(&shim, running).unwrap();
+            fs::write(
+                dir.join("update.cmd"),
+                format!("@copy /y replacement.cmd {WINDOWS_SHIM_NAME} >nul\r\n@exit 75\r\n"),
+            )
+            .unwrap();
+
+            let output = std::process::Command::new(&shim)
+                .args(["/d", "/c", "update.cmd"])
+                .current_dir(&*dir)
+                .output()
+                .unwrap();
+
+            assert_eq!(
+                output.status.code(),
+                Some(75),
+                "({from} shim replaced while running): expected exit code 75 | received {:?}: {}",
+                output.status.code(),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(fs::read(&shim).unwrap(), fs::read(&replacement).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_runtime_without_the_marker_gets_the_shim_it_can_read() {
+        let dir = slot();
+        let source = dir.join("source.exe");
+        fs::write(&source, b"an older runtime").unwrap();
+        publish_slot_binary(&dir, "0.1.0", &source).unwrap();
+        publish_marked_cmd(&dir, "0.2.0");
+        let shim = dir.join(WINDOWS_SHIM_NAME);
+
+        activate_slot_current(&dir, "0.2.0").unwrap();
+        assert_eq!(
+            fs::read(&shim).unwrap(),
+            windows_shim::guarded_body("0.2.0")
+        );
+        activate_slot_current(&dir, "0.1.0").unwrap();
+        assert_eq!(fs::read(&shim).unwrap(), windows_shim::legacy_body("0.1.0"));
+        assert_eq!(read_slot_current(&dir).unwrap().as_deref(), Some("0.1.0"));
+    }
+
     #[test]
     fn rejects_corrupt_or_stale_shim_without_following_it() {
         let dir = slot();
@@ -978,13 +1052,13 @@ mod windows_tests {
                 .contains("generated slot-relative launcher")
         );
 
-        fs::write(&shim, windows_shim_body("../elsewhere")).unwrap();
+        fs::write(&shim, windows_shim::guarded_body("../elsewhere")).unwrap();
         assert_eq!(
             read_slot_current(&dir).unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
 
-        fs::write(&shim, windows_shim_body("1.0.0")).unwrap();
+        fs::write(&shim, windows_shim::guarded_body("1.0.0")).unwrap();
         let error = read_slot_current(&dir).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(error.to_string().contains("target version"));
