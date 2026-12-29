@@ -180,16 +180,24 @@ export function isPlaceholderConfigSecretValue(value: string): boolean {
  */
 export type UsableConnector = SecretMetadataRow & { apiKey: string; connectorIds: string[] };
 
+/** What work over all of a provider's connectors has to go on. */
+export interface UsableConnectors {
+  sources: UsableConnector[];
+  /** Connectors that may have a key, but the keychain failed to answer for it. */
+  unreadConnectorIds: string[];
+}
+
 /** Return type for createProviderSecretService. */
 export interface ProviderSecretServiceInstance {
   resolveApiKey(userId: string, requestedModel?: string): Promise<string>;
   /**
    * Every configured connector that has a key, for work that covers all of them
    * such as listing models. Connectors that would send the same request (same key,
-   * endpoint and account) are returned once, with all their ids. Rejects with
-   * {@link ProviderApiKeyMissingError} when there is none.
+   * endpoint and account) are returned once, with all their ids. Those whose key
+   * could not be read are named apart. Rejects with
+   * {@link ProviderApiKeyMissingError} when there is neither.
    */
-  listUsableConnectors(userId: string): Promise<UsableConnector[]>;
+  listUsableConnectors(userId: string): Promise<UsableConnectors>;
   syncConfigFileConnectors(userId: string): Promise<void>;
   listMeta: (provider: string, userId: string) => Promise<SecretMetadataRow[]>;
   resolveSecretValue: (connector: SecretMetadataRow) => Promise<string | null>;
@@ -228,17 +236,14 @@ export function createProviderSecretService(
   const privateKeysOf = (sections: ReturnType<typeof readTomlStringSections>) =>
     new Map(Object.entries(sections[privateKeysSection(config.tomlSection)] ?? {}));
 
-  const resolveSecretValue = async (connector: SecretMetadataRow): Promise<string | null> => {
+  /** Null when the connector has no key; rejects when the keychain cannot say. */
+  const readSecretValue = async (connector: SecretMetadataRow): Promise<string | null> => {
     switch (connector.source) {
       case 'bun-secrets':
-        try {
-          return await secretStore.getSecret({
-            service: 'mangostudio',
-            name: `${config.provider}-api-key:${connector.id}`,
-          });
-        } catch {
-          return null;
-        }
+        return secretStore.getSecret({
+          service: 'mangostudio',
+          name: `${config.provider}-api-key:${connector.id}`,
+        });
 
       case 'environment': {
         const envVar = environmentKeyVariable(config.envVarPrefix, connector.name);
@@ -270,6 +275,9 @@ export function createProviderSecretService(
         return null;
     }
   };
+
+  const resolveSecretValue = (connector: SecretMetadataRow): Promise<string | null> =>
+    readSecretValue(connector).catch(() => null);
 
   const isRecentlySynced = (userId: string): boolean => {
     const lastSync = lastSyncByUser.get(userId);
@@ -376,20 +384,33 @@ export function createProviderSecretService(
       throw new ProviderApiKeyMissingError(config.provider);
     },
 
-    async listUsableConnectors(userId: string): Promise<UsableConnector[]> {
+    async listUsableConnectors(userId: string): Promise<UsableConnectors> {
       await syncConfigFileConnectors(userId);
       const rows = (await listMeta(config.provider, userId)).filter((row) => row.configured);
       const connectors = new Map<string, UsableConnector>();
+      const unreadConnectorIds: string[] = [];
       for (const row of rows) {
-        const apiKey = await resolveSecretValue(row);
+        let apiKey: string | null;
+        try {
+          apiKey = await readSecretValue(row);
+        } catch (error) {
+          console.warn(
+            `[${config.provider}] Could not read the key of connector "${row.name}":`,
+            error
+          );
+          unreadConnectorIds.push(row.id);
+          continue;
+        }
         if (!apiKey) continue;
         const request = JSON.stringify([apiKey, row.baseUrl, row.organizationId, row.projectId]);
         const same = connectors.get(request);
         if (same) same.connectorIds.push(row.id);
         else connectors.set(request, { ...row, apiKey, connectorIds: [row.id] });
       }
-      if (connectors.size === 0) throw new ProviderApiKeyMissingError(config.provider);
-      return [...connectors.values()];
+      if (connectors.size === 0 && unreadConnectorIds.length === 0) {
+        throw new ProviderApiKeyMissingError(config.provider);
+      }
+      return { sources: [...connectors.values()], unreadConnectorIds };
     },
 
     syncConfigFileConnectors,

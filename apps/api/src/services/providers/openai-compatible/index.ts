@@ -66,12 +66,12 @@ const loadPreparedRuntime = createOpenAIClientRuntimeLoader(
 
 const listModelsWithCache = withModelCache(
   async (userId: string): Promise<ModelInfo[]> => {
-    const endpoints = (await secretService.listUsableConnectors(userId)).flatMap(
-      ({ name, apiKey, baseUrl, connectorIds }) =>
-        baseUrl ? [{ name, apiKey, baseUrl, connectorIds }] : []
+    const { sources, unreadConnectorIds } = await secretService.listUsableConnectors(userId);
+    const endpoints = sources.flatMap(({ name, apiKey, baseUrl, connectorIds }) =>
+      baseUrl ? [{ name, apiKey, baseUrl, connectorIds }] : []
     );
     return listModelsFromSources(
-      endpoints,
+      { sources: endpoints, unreadConnectorIds },
       ({ baseUrl, apiKey }) => listEndpointModels(baseUrl, apiKey),
       ({ name, baseUrl }, err) => {
         console.warn(

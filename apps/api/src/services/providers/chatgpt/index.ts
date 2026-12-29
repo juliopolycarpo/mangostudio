@@ -138,10 +138,17 @@ const listModelsWithCache = withModelCache(
   async (userId: string): Promise<ModelInfo[]> => {
     const rows = await listSecretMetadata('chatgpt', userId);
     return listModelsFromSources(
-      rows.filter((row) => row.configured).map((row) => ({ ...row, connectorIds: [row.id] })),
+      {
+        sources: rows
+          .filter((row) => row.configured)
+          .map((row) => ({ ...row, connectorIds: [row.id] })),
+      },
       listConnectorModels,
       // A broken connector must not take down listing for the healthy ones.
-      () => []
+      ({ name }, err) => {
+        console.warn(`[chatgpt] Failed to list models of connector "${name}":`, err);
+        return [];
+      }
     );
   },
   { ttl: 3_600_000, fallback: [] }
