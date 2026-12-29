@@ -295,6 +295,26 @@ describe('readLocationInstances', () => {
     });
   });
 
+  it('names a skill folder by its whole name, so a dotted one is not the skill before the dot', async () => {
+    for (const name of ['gh', 'gh.bak']) {
+      mkdirSync(join(root, name));
+      writeFileSync(join(root, name, 'SKILL.md'), '---\nname: gh\ndescription: d\n---\n');
+    }
+
+    const result = await readLocationInstances(skillLocation(), root, {
+      cache: new LibraryCache(),
+      force: false,
+    });
+
+    const listed = result.instances
+      .map(({ ref, instance }) => [ref.slug, instance.valid])
+      .sort(([left], [right]) => String(left).localeCompare(String(right)));
+    expect(listed).toEqual([
+      ['gh', true],
+      ['gh.bak', false],
+    ]);
+  });
+
   it('rejects a directory symlink that escapes the resource root before hashing it', async () => {
     const outside = mkdtempSync(join(tmpdir(), 'mango-library-outside-'));
     const skillDir = join(root, 'escaped-skill');

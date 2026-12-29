@@ -50,9 +50,9 @@ pub(crate) fn extname(name: &str) -> &str {
     }
 }
 
-/// `fileSlug`: `basename(name, extname(name))`. Used for every directory
-/// layout, so a skill directory named `a.b` is slug `a` exactly as the
-/// TypeScript scan names it.
+/// `fileSlug`: `basename(name, extname(name))`, for file entries only. A
+/// folder has no extension, so a `directory-of-dirs` entry keeps its whole
+/// name: `a.b` is not the skill `a`.
 #[must_use]
 pub(crate) fn file_slug(name: &str) -> &str {
     let extension = extname(name);

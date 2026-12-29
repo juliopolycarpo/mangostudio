@@ -193,7 +193,8 @@ export async function readLocationInstances(
     matchingEntries.map((entry) =>
       readOneEntry(
         location,
-        fileSlug(entry.name),
+        // A folder has no extension: `gh.bak` is not the skill `gh`.
+        expectedType === 'directory' ? entry.name : fileSlug(entry.name),
         join(locationPath, entry.name),
         expectedType,
         options,

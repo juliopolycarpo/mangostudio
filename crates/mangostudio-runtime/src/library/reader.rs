@@ -178,9 +178,11 @@ pub(crate) fn read_location_instances(
             context.platform,
             &format!("{location_path}{}{name}", separator(context.platform)),
         );
+        // A folder has no extension: `gh.bak` is not the skill `gh`.
+        let slug = if directories { &name } else { file_slug(&name) };
         result.extend(read_one_entry(
             location,
-            file_slug(&name),
+            slug,
             &name,
             &path,
             directories,
