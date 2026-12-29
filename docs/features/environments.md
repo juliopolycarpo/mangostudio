@@ -58,8 +58,8 @@ foreign key to `environments`. Deleting an environment removes its row in the sa
 The hub resolves the selection and sends it on every spawn method — `shell.run`,
 `install.run`, `terminal.open` and `external-agent.open`. The runtime's `commands/toolchain.rs` builds
 the base environment once per spawn: at most one directory per runtime is put first on `PATH`,
-plus `NVM_DIR`, `FNM_DIR` or `BUN_INSTALL` when the directory came from that manager and the
-variable was not already set. A Windows pin is stored as the probe's canonical `\\?\C:\...` path
+and when it came from nvm, fnm or Bun's own folder, `NVM_DIR`, `FNM_DIR` or `BUN_INSTALL` names
+that folder. A variable of the hub that names a missing nvm or fnm folder is replaced. A Windows pin is stored as the probe's canonical `\\?\C:\...` path
 and goes on `PATH` as `C:\...`, because `npm` and `npx` do not run from the first form. Each consumer then applies its own secret policy on top.
 
 `auto` means "what a login shell would see", computed without executing any profile: nvm's

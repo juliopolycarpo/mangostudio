@@ -726,7 +726,12 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     inputKind: 'none',
     platforms: POSIX_PLATFORMS,
     requires: [],
-    writes: ['$FNM_DIR', '$HOME/.local/share/fnm', '$HOME/Library/Application Support/fnm'],
+    writes: [
+      '$FNM_DIR',
+      '$HOME/.local/share/fnm',
+      '$HOME/Library/Application Support/fnm',
+      '$HOME/.fnm',
+    ],
     networkAccess: true,
     timeoutMs: DEFAULT_INSTALL_TIMEOUT_MS,
     probe: [
