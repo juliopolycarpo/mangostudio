@@ -63,6 +63,9 @@ const mockChatDetailQuery = jest.fn(
 );
 const mockChatSearch = jest.fn((_text: string): ChatSearchResult => NO_SEARCH_RESULTS);
 
+/** What the delete mutation says of its latest call. */
+let deletion: { variables?: string; isError?: boolean } = {};
+
 void mock.module('../../../src/features/chat/queries', () => ({
   useChatsQuery: () => mockChatsQueryResult(),
   useChatDetailQuery: (chatId: string | null, enabled: boolean) =>
@@ -70,7 +73,7 @@ void mock.module('../../../src/features/chat/queries', () => ({
   useChatSearch: (text: string) => mockChatSearch(text),
   useCreateChatMutation: () => ({ mutateAsync: mockCreateChat }),
   useUpdateChatMutation: () => ({ mutateAsync: mockUpdateChat }),
-  useDeleteChatMutation: () => ({ mutateAsync: mockDeleteChat }),
+  useDeleteChatMutation: () => ({ mutateAsync: mockDeleteChat, ...deletion }),
 }));
 
 // Static imports are evaluated before any statement above runs, so the hook
@@ -511,6 +514,21 @@ describe('useChats', () => {
       });
       mockChatDetailQuery.mockClear();
       mockChatDetailQuery.mockReturnValue({ data: undefined });
+    });
+
+    it('does not read by id the chat being deleted, unless the delete failed', () => {
+      const { result, rerender } = renderHook(() => useChats());
+      act(() => result.current.selectChat('chat-deep'));
+      expect(lastDetailRequest()).toEqual(['chat-deep', true]);
+
+      deletion = { variables: 'chat-deep', isError: false };
+      rerender();
+      expect(lastDetailRequest()).toEqual(['chat-deep', false]);
+
+      deletion = { variables: 'chat-deep', isError: true };
+      rerender();
+      expect(lastDetailRequest()).toEqual(['chat-deep', true]);
+      deletion = {};
     });
 
     it('does not read by id a chat the loaded pages hold', () => {

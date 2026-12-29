@@ -23,6 +23,15 @@ describe('GeneratedImagePart — error rendering', () => {
     expect(screen.getByText('provider exploded')).toBeInTheDocument();
   });
 
+  it('does not say that a failed image was generated', () => {
+    const { container } = render(
+      <GeneratedImagePart part={makePart({ modelName: 'gpt-image-1', generationTime: '0.0s' })} />
+    );
+
+    expect(screen.getByText('gpt-image-1')).toBeInTheDocument();
+    expect(container).not.toHaveTextContent('Generated in');
+  });
+
   // The persisted `error` string doubles as the tool result text a model
   // reads, so it stays in English on purpose. `errorCode` is the renderable,
   // closed reason a component switches on instead of replaying that string

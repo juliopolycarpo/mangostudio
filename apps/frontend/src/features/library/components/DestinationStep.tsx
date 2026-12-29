@@ -157,9 +157,9 @@ function DestinationRow({
     ...(destination.sharedByResources
       ? []
       : [
-          destination.currentContentHash
+          destination.currentVersionHash
             ? formatMessage(l.destination.currentContent, {
-                hash: `${hashPrefix(destination.currentContentHash)}…`,
+                hash: `${hashPrefix(destination.currentVersionHash)}…`,
               })
             : l.destination.empty,
         ]),

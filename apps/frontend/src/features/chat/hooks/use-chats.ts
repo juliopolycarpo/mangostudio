@@ -38,7 +38,11 @@ export function useChats() {
   // Only `mutateAsync` is stable; the mutation object around it is new each render.
   const { mutateAsync: requestCreate } = useCreateChatMutation();
   const { mutateAsync: requestUpdate } = useUpdateChatMutation();
-  const { mutateAsync: requestDelete } = useDeleteChatMutation();
+  const {
+    mutateAsync: requestDelete,
+    variables: deletedChatId,
+    isError: deleteFailed,
+  } = useDeleteChatMutation();
 
   const chats = useMemo(() => chatsData || [], [chatsData]);
   const error = queryError ? queryError.message : null;
@@ -126,11 +130,12 @@ export function useChats() {
   // outside it: a search result, a link, a chat older than the pages read.
   // Navigation must not depend on the window, so that chat is read by id —
   // but only once the list has settled, because the list may be about to
-  // hold it. Once a later page does, the list's own row takes over.
+  // hold it. Once a later page does, the list's own row takes over. A chat
+  // deleted here leaves the list a moment before the selection moves.
   const listedChat = chats.find((c) => c.id === effectiveChatId) ?? null;
   const { data: unlistedChat, error: unlistedChatError } = useChatDetailQuery(
     effectiveChatId,
-    !isLoading && listedChat === null
+    !isLoading && listedChat === null && (deletedChatId !== effectiveChatId || deleteFailed)
   );
   // Another device can delete the selected chat. Leaving the list does not say
   // so, since the list is only a window; the hub answering that it has no such

@@ -405,9 +405,14 @@ export function isNoopApply(preview: PropagationPreview, draft: WizardDraft): bo
 }
 
 /** One place offered in the destination step, for every resource of the preview. */
-export type OfferedDestination = Omit<PropagationDestination, 'outcomes' | 'alsoChanges'> & {
+export type OfferedDestination = Omit<
+  PropagationDestination,
+  'outcomes' | 'alsoChanges' | 'currentContentHash'
+> & {
   /** With several resources the place holds several contents, and no one hash describes it. */
   readonly sharedByResources: boolean;
+  /** The version it holds, named as its source group is: a converted copy by its source. */
+  readonly currentVersionHash?: string;
 };
 
 /**
@@ -418,15 +423,22 @@ export type OfferedDestination = Omit<PropagationDestination, 'outcomes' | 'also
  */
 function allDestinations(preview: PropagationPreview): OfferedDestination[] {
   const byDestination = new Map<string, PropagationDestination[]>();
-  for (const entry of preview.entries) {
-    for (const destination of entry.destinations) {
+  const versions = new Map<string, string>();
+  for (const { destinations, sourceGroups } of preview.entries) {
+    for (const { contentHash, placements } of sourceGroups) {
+      for (const { environmentId, locationId } of placements) {
+        versions.set(destinationKey(environmentId, locationId), contentHash);
+      }
+    }
+    for (const destination of destinations) {
       const key = destinationKey(destination.environmentId, destination.locationId);
       byDestination.set(key, [...(byDestination.get(key) ?? []), destination]);
     }
   }
-  return [...byDestination.values()].map((rows) => {
+  return Array.from(byDestination, ([key, rows]) => {
     const { environmentId, locationId, targetIds, toFormat, path } = rows[0];
-    const { blockedReason, currentContentHash } = rows[0];
+    const { blockedReason } = rows[0];
+    const currentVersionHash = versions.get(key) ?? rows[0].currentContentHash;
     const sharedByResources = rows.length > 1;
     return {
       environmentId,
@@ -436,7 +448,7 @@ function allDestinations(preview: PropagationPreview): OfferedDestination[] {
       path,
       sharedByResources,
       ...(blockedReason && rows.every((row) => row.blockedReason) && { blockedReason }),
-      ...(currentContentHash !== undefined && !sharedByResources && { currentContentHash }),
+      ...(currentVersionHash !== undefined && !sharedByResources && { currentVersionHash }),
     };
   });
 }

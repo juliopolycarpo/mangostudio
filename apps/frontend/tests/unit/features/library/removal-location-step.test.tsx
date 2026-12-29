@@ -54,6 +54,24 @@ function removalPreview(blockedReason: RemovalBlockedReason): RemovalPreview {
 }
 
 describe('RemovalLocationStep', () => {
+  it('names a converted copy by the version of its source', async () => {
+    const converted = removalPreview('location-disabled');
+    converted.entries[0].locations[1].contentHash = 'bbbbbb';
+    converted.entries[0].locations[1].comparableHash = 'a3f9c1';
+
+    await renderWithRouter(
+      <RemovalLocationStep
+        preview={converted}
+        draft={{ removing: new Set(), acknowledged: new Set() }}
+        environmentName={(id: string) => id}
+        onToggle={() => undefined}
+      />
+    );
+
+    expect(screen.getByText(/a3f9c1/)).toBeInTheDocument();
+    expect(screen.queryByText(/bbbbbb/)).toBeNull();
+  });
+
   it('counts the marked copies of a version instead of calling each the only one', async () => {
     const taken = removalPreview('location-disabled');
     const rows = taken.entries[0].locations.map((row) => ({

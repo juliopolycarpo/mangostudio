@@ -111,8 +111,12 @@ export function pendingAcknowledgements(
   );
 }
 
-/** Which text a copy holds: a converted one carries its source's hash apart. */
-function versionOf(location: RemovalLocation): string | undefined {
+/**
+ * Which text a copy holds: a converted one carries its source's hash apart.
+ *
+ * // Usage: hashPrefix(versionOf(location) ?? '')
+ */
+export function versionOf(location: RemovalLocation): string | undefined {
   return location.comparableHash ?? location.contentHash;
 }
 
