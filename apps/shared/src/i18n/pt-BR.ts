@@ -3408,6 +3408,7 @@ export const messages = {
             '{path} (diretório pai sem permissão de escrita)',
           'core.detail.configFile': '{host}:{port} ({path})',
           'core.detail.configDefaults': '{host}:{port} (padrões)',
+          'core.detail.configWarnings': '{message}',
           'core.detail.configUnreadable': '{message}',
           'core.detail.databaseNotChecked':
             'Não verificado: não foi possível carregar a configuração.',

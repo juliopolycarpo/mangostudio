@@ -53,6 +53,7 @@ function configWith(overrides: {
     configFilePath: overrides.configFilePath ?? '',
     database: { path: overrides.databasePath ?? '/data/db.sqlite' },
     auth: { secret: overrides.secret ?? 'x'.repeat(32) },
+    configWarnings: [] as string[],
   } as MangoConfig;
 }
 
@@ -158,6 +159,11 @@ const CASES: readonly EnglishCase[] = [
     name: 'config on defaults',
     row: checkConfig(configWith({})),
     expected: { label: 'Config', status: 'ok', detail: 'localhost:3001 (defaults)' },
+  },
+  {
+    name: 'config with something it ignored',
+    row: checkConfig({ ...configWith({}), configWarnings: ['first.', 'second.'] }),
+    expected: { label: 'Config', status: 'warn', detail: 'first. second.' },
   },
   {
     name: 'config that cannot be loaded',

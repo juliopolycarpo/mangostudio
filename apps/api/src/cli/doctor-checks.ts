@@ -101,6 +101,11 @@ export function checkDir(labelKey: MachineCheckKey, path: string, fs: FsProbe): 
  */
 export function checkConfig(config: MangoConfig): CheckResult {
   const { host, port } = config.server;
+  if (config.configWarnings.length > 0) {
+    return keyedCheck('warn', 'core.label.config', 'core.detail.configWarnings', {
+      message: config.configWarnings.join(' '),
+    });
+  }
   return config.configFilePath
     ? keyedCheck('ok', 'core.label.config', 'core.detail.configFile', {
         host,

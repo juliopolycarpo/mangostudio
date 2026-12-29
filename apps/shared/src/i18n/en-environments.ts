@@ -878,6 +878,7 @@ export const messages: FeatureMessages<'environments'> = {
           'core.detail.directoryParentNotWritable': '{path} (parent not writable)',
           'core.detail.configFile': '{host}:{port} ({path})',
           'core.detail.configDefaults': '{host}:{port} (defaults)',
+          'core.detail.configWarnings': '{message}',
           'core.detail.configUnreadable': '{message}',
           'core.detail.databaseNotChecked': 'Not checked: the configuration could not be loaded.',
           'core.detail.databaseInMemory': 'in-memory',

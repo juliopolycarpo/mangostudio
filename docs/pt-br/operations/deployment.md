@@ -164,7 +164,10 @@ como cada alvo é construído e verificado.
 
 O hub não inicia com um `config.toml` que não consegue ler ou interpretar, e o mesmo vale para um
 `.env` ao lado dele que não consegue ler. O erro informa o arquivo, a linha e o motivo. Um arquivo
-ausente não é problema.
+ausente não é problema. Um tipo errado também impede o início nas chaves que decidem quem entra,
+onde o hub escuta e qual banco ele abre: tudo em `[security]`, `server.host`, `server.port`,
+`database.path`, `auth.secret`, `auth.url` e `terminal.enabled`. Nas demais chaves o hub usa o
+padrão e avisa na saída de início e no `mangostudio doctor`. Chaves desconhecidas são aceitas.
 
 Enquanto o arquivo não puder ser carregado:
 

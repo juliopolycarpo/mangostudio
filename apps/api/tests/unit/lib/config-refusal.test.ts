@@ -18,6 +18,8 @@ import {
 import { describeTomlError } from '../../../src/lib/toml';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
+const SECRET = 'sk-private-fixture-SECRET';
+
 let directory: string;
 let configPath: string;
 let warnSpy: ReturnType<typeof spyOn>;
@@ -95,5 +97,54 @@ describe('the container probe', () => {
     };
 
     expect(typeof isContainerRuntime(load)).toBe('boolean');
+  });
+});
+
+describe('a key of the wrong type', () => {
+  it.each([
+    ['[server]\nhost = 1', 'server.host is an integer, expected a string'],
+    ['[server]\nport = "3005"', 'server.port is a string, expected a number'],
+    ['[database]\npath = 5', 'database.path is an integer, expected a string'],
+    [`[auth]\nsecret = ["${SECRET}"]`, 'auth.secret is a list, expected a string'],
+    ['[auth]\nurl = true', 'auth.url is a boolean, expected a string'],
+    ['[security]\ntrustProxy = "true"', 'security.trustProxy is a string, expected true or false'],
+    ['[security]\nallowSignUp = 0', 'security.allowSignUp is an integer, expected true or false'],
+    [
+      '[security]\nallowDirectLoopback = "no"',
+      'security.allowDirectLoopback is a string, expected true or false',
+    ],
+    ['[terminal]\nenabled = "false"', 'terminal.enabled is a string, expected true or false'],
+    ['security = false', '[security] is a boolean, expected a table'],
+  ])('refuses %j', (document, problem) => {
+    const message = refusalOf(document);
+
+    expect(message).toBe(
+      `Invalid config file ${configPath}: ${problem}. Correct the file and try again.`
+    );
+    expect(message).not.toContain(SECRET);
+  });
+
+  it('warns and keeps the default for a key that guards nothing', () => {
+    writeFileSync(
+      configPath,
+      `[uploads]\ndir = 7\n[terminal]\nidle_timeout_minutes = "${SECRET}"\nscrollback_kib = -1\n`
+    );
+
+    const config = loadConfig(configPath);
+
+    expect(config.configWarnings).toEqual([
+      `${configPath}: uploads.dir is an integer, expected a string; the default applies.`,
+      `${configPath}: terminal.idle_timeout_minutes is a string, expected a positive integer; the default applies.`,
+      expect.stringContaining('terminal.scrollback_kib is out of range or not an integer'),
+    ]);
+    expect(config.terminal.idleTimeoutMinutes).toBe(30);
+    expect(JSON.stringify(warnSpy.mock.calls)).not.toContain(SECRET);
+    expect(warnSpy.mock.calls.length).toBe(3);
+  });
+
+  it('accepts keys it does not know', () => {
+    writeFileSync(configPath, '[security]\nfromANewerVersion = "x"\n[newer]\nkey = 1\n');
+
+    expect(loadConfig(configPath).configWarnings).toEqual([]);
   });
 });

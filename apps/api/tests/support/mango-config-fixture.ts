@@ -38,7 +38,7 @@ export function makeMangoConfig(overrides: Partial<MangoConfig> = {}): MangoConf
     secretStore: { unsafeFileFallbackDir: '' },
     corsOrigins: [],
     configFilePath: '/data/config.toml',
-
+    configWarnings: [],
     ...overrides,
   };
 }

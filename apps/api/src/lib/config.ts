@@ -185,6 +185,8 @@ export interface MangoConfig {
   corsOrigins: string[];
   /** Path to the config.toml that was loaded (for TOML-based services). */
   configFilePath: string;
+  /** What was wrong but did not stop the load, for the start output and `doctor`. */
+  configWarnings: string[];
   chatgpt: {
     /** ChatGPT OAuth issuer base URL. Override only for tests/debugging. */
     authBaseUrl: string;
@@ -200,7 +202,7 @@ export interface MangoConfig {
   };
 }
 
-const DEFAULT_CONFIG: Omit<MangoConfig, 'corsOrigins' | 'configFilePath'> = {
+const DEFAULT_CONFIG: Omit<MangoConfig, 'corsOrigins' | 'configFilePath' | 'configWarnings'> = {
   server: { host: 'localhost', port: 3001, publicUrl: '', allowedOrigins: [] },
   frontend: { host: 'localhost', port: 5173 },
   database: { path: '' },
@@ -698,142 +700,174 @@ export function resetFrontendPortDeprecationWarning(): void {
 
 /** Deep-clones the default config, so one loaded config never mutates the next. */
 function cloneDefaults(): MangoConfig {
-  return { ...structuredClone(DEFAULT_CONFIG), corsOrigins: [], configFilePath: '' };
+  return {
+    ...structuredClone(DEFAULT_CONFIG),
+    corsOrigins: [],
+    configFilePath: '',
+    configWarnings: [],
+  };
+}
+
+interface ConfigKeyRule {
+  /** The type the value must have, as the error names it. */
+  readonly expected: string;
+  /** A wrong type stops the load instead of leaving the default with a warning. */
+  readonly refused: boolean;
+  /** Applies the value, or returns false when it has the wrong type. */
+  readonly apply: (cfg: MangoConfig, value: unknown) => boolean;
+}
+
+function keyRule<Value>(
+  expected: string,
+  accepts: (value: unknown) => value is Value,
+  set: (cfg: MangoConfig, value: Value) => void
+): ConfigKeyRule {
+  return {
+    expected,
+    refused: false,
+    apply: (cfg, value) => {
+      if (!accepts(value)) return false;
+      set(cfg, value);
+      return true;
+    },
+  };
+}
+
+const isText = (value: unknown): value is string => typeof value === 'string';
+
+const text = (set: (cfg: MangoConfig, value: string) => void) => keyRule('a string', isText, set);
+
+const number = (set: (cfg: MangoConfig, value: number) => void) =>
+  keyRule('a number', (value): value is number => typeof value === 'number', set);
+
+const flag = (set: (cfg: MangoConfig, value: boolean) => void) =>
+  keyRule('true or false', (value): value is boolean => typeof value === 'boolean', set);
+
+const textList = (set: (cfg: MangoConfig, value: string[]) => void) =>
+  keyRule(
+    'a list of strings',
+    (value): value is string[] => Array.isArray(value) && value.every(isText),
+    set
+  );
+
+const count = (set: (cfg: MangoConfig, value: number) => void, max?: number) =>
+  keyRule(
+    max === undefined ? 'a positive integer' : `a positive integer up to ${max}`,
+    (value): value is number => readPositiveInteger(value, max) !== undefined,
+    set
+  );
+
+/**
+ * For the keys that decide who gets in, where the hub listens and which database it opens:
+ * ignoring one of these leaves the hub less guarded, or on other data, than its owner wrote.
+ */
+const refusedIfWrong = (rule: ConfigKeyRule): ConfigKeyRule => ({ ...rule, refused: true });
+
+/** Every config.toml key the hub reads. Unknown keys are accepted: other versions share the file. */
+const TOML_KEY_RULES: Record<string, Record<string, ConfigKeyRule>> = {
+  server: {
+    host: refusedIfWrong(text((cfg, v) => (cfg.server.host = v))),
+    port: refusedIfWrong(number((cfg, v) => (cfg.server.port = v))),
+    publicUrl: text((cfg, v) => (cfg.server.publicUrl = v)),
+    allowedOrigins: textList((cfg, v) => (cfg.server.allowedOrigins = normalizeOriginList(v))),
+  },
+  database: { path: refusedIfWrong(text((cfg, v) => (cfg.database.path = v))) },
+  uploads: { dir: text((cfg, v) => (cfg.uploads.dir = v)) },
+  images: { dir: text((cfg, v) => (cfg.images.dir = v)) },
+  tool_images: { dir: text((cfg, v) => (cfg.toolImages.dir = v)) },
+  agents: { dir: text((cfg, v) => (cfg.agents.dir = v)) },
+  skills: { dir: text((cfg, v) => (cfg.skills.dir = v)) },
+  library: {
+    backup_dir: text((cfg, v) => (cfg.library.backupDir = v)),
+    backup_retention_count: count((cfg, v) => (cfg.library.backupRetentionCount = v)),
+    backup_retention_bytes: count((cfg, v) => (cfg.library.backupRetentionBytes = v)),
+  },
+  checkpoints: {
+    dir: text((cfg, v) => (cfg.checkpoints.dir = v)),
+    max_file_bytes: count((cfg, v) => (cfg.checkpoints.maxFileBytes = v)),
+  },
+  auth: {
+    secret: refusedIfWrong(text((cfg, v) => (cfg.auth.secret = v))),
+    url: refusedIfWrong(text((cfg, v) => (cfg.auth.url = v))),
+  },
+  security: {
+    trustProxy: refusedIfWrong(flag((cfg, v) => (cfg.security.trustProxy = v))),
+    allowDirectLoopback: refusedIfWrong(flag((cfg, v) => (cfg.security.allowDirectLoopback = v))),
+    allowSignUp: refusedIfWrong(flag((cfg, v) => (cfg.security.allowSignUp = v))),
+  },
+  updates: {
+    check: flag((cfg, v) => (cfg.updates.check = v)),
+    // Any other value refuses, with its own message.
+    channel: keyRule(
+      'a channel',
+      (value): value is unknown => value !== undefined,
+      (cfg, v) => {
+        assertValidUpdatesChannel('config.toml', v);
+        cfg.updates.channel = v;
+      }
+    ),
+  },
+  environments: {
+    lts_refresh: flag((cfg, v) => (cfg.environments.ltsRefresh = v)),
+    installs_enabled: flag((cfg, v) => (cfg.environments.installsEnabled = v)),
+  },
+  terminal: {
+    enabled: refusedIfWrong(flag((cfg, v) => (cfg.terminal.enabled = v))),
+    idle_timeout_minutes: count((cfg, v) => (cfg.terminal.idleTimeoutMinutes = v)),
+    max_sessions_per_user: count((cfg, v) => (cfg.terminal.maxSessionsPerUser = v)),
+    scrollback_kib: count(
+      (cfg, v) => (cfg.terminal.scrollbackKib = v),
+      TERMINAL_SCROLLBACK_KIB_MAX
+    ),
+  },
+  chatgpt: {
+    auth_base_url: text((cfg, v) => (cfg.chatgpt.authBaseUrl = v || cfg.chatgpt.authBaseUrl)),
+    api_base_url: text((cfg, v) => (cfg.chatgpt.apiBaseUrl = v || cfg.chatgpt.apiBaseUrl)),
+  },
+  secret_store: {
+    unsafe_file_fallback_dir: text((cfg, v) => (cfg.secretStore.unsafeFileFallbackDir = v)),
+  },
+};
+
+/** The type of a TOML value. Errors name this and never the value, which can be a secret. */
+function tomlTypeName(value: unknown): string {
+  if (typeof value === 'string') return 'a string';
+  if (typeof value === 'boolean') return 'a boolean';
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? 'an integer' : 'a decimal number';
+  }
+  if (Array.isArray(value)) return 'a list';
+  return isTomlTable(value) ? 'a table' : 'a date or time';
 }
 
 /** Applies parsed TOML sections onto a config object. */
-function applyToml(cfg: MangoConfig, parsed: Record<string, unknown>): void {
-  const server = parsed.server as Record<string, unknown> | undefined;
-  if (server) {
-    if (typeof server.host === 'string') cfg.server.host = server.host;
-    if (typeof server.port === 'number') cfg.server.port = server.port;
-    if (typeof server.publicUrl === 'string') cfg.server.publicUrl = server.publicUrl;
-    if (
-      Array.isArray(server.allowedOrigins) &&
-      server.allowedOrigins.every((entry) => typeof entry === 'string')
-    ) {
-      cfg.server.allowedOrigins = normalizeOriginList(server.allowedOrigins);
+function applyToml(cfg: MangoConfig, parsed: Record<string, unknown>, tomlPath: string): void {
+  const refused: string[] = [];
+  for (const [section, rules] of Object.entries(TOML_KEY_RULES)) {
+    if (!Object.hasOwn(parsed, section)) continue;
+    const table = parsed[section];
+    if (!isTomlTable(table)) {
+      const problem = `[${section}] is ${tomlTypeName(table)}, expected a table`;
+      if (Object.values(rules).some((rule) => rule.refused)) refused.push(problem);
+      else cfg.configWarnings.push(`${tomlPath}: ${problem}; the defaults apply.`);
+      continue;
+    }
+    for (const [key, rule] of Object.entries(rules)) {
+      if (!Object.hasOwn(table, key) || rule.apply(cfg, table[key])) continue;
+      // A number that is out of range has the right type, so its type alone would not explain it.
+      const found =
+        typeof table[key] === 'number' && rule.expected.startsWith('a positive integer')
+          ? 'out of range or not an integer'
+          : tomlTypeName(table[key]);
+      const problem = `${section}.${key} is ${found}, expected ${rule.expected}`;
+      if (rule.refused) refused.push(problem);
+      else cfg.configWarnings.push(`${tomlPath}: ${problem}; the default applies.`);
     }
   }
-
-  const frontend = parsed.frontend as Record<string, unknown> | undefined;
-  if (frontend) {
-    if (typeof frontend.host === 'string') cfg.frontend.host = frontend.host;
-    if (typeof frontend.port === 'number') cfg.frontend.port = frontend.port;
-  }
-
-  const database = parsed.database as Record<string, unknown> | undefined;
-  if (database) {
-    if (typeof database.path === 'string') cfg.database.path = database.path;
-  }
-
-  const uploads = parsed.uploads as Record<string, unknown> | undefined;
-  if (uploads) {
-    if (typeof uploads.dir === 'string') cfg.uploads.dir = uploads.dir;
-  }
-
-  const images = parsed.images as Record<string, unknown> | undefined;
-  if (images) {
-    if (typeof images.dir === 'string') cfg.images.dir = images.dir;
-  }
-
-  const toolImages = parsed.tool_images as Record<string, unknown> | undefined;
-  if (toolImages) {
-    if (typeof toolImages.dir === 'string') cfg.toolImages.dir = toolImages.dir;
-  }
-
-  const agents = parsed.agents as Record<string, unknown> | undefined;
-  if (agents) {
-    if (typeof agents.dir === 'string') cfg.agents.dir = agents.dir;
-  }
-
-  const skills = parsed.skills as Record<string, unknown> | undefined;
-  if (skills) {
-    if (typeof skills.dir === 'string') cfg.skills.dir = skills.dir;
-  }
-
-  const library = parsed.library as Record<string, unknown> | undefined;
-  if (library) {
-    if (typeof library.backup_dir === 'string') cfg.library.backupDir = library.backup_dir;
-    cfg.library.backupRetentionCount =
-      readPositiveInteger(library.backup_retention_count) ?? cfg.library.backupRetentionCount;
-    cfg.library.backupRetentionBytes =
-      readPositiveInteger(library.backup_retention_bytes) ?? cfg.library.backupRetentionBytes;
-  }
-
-  const checkpoints = parsed.checkpoints as Record<string, unknown> | undefined;
-  if (checkpoints) {
-    if (typeof checkpoints.dir === 'string') cfg.checkpoints.dir = checkpoints.dir;
-    cfg.checkpoints.maxFileBytes =
-      readPositiveInteger(checkpoints.max_file_bytes) ?? cfg.checkpoints.maxFileBytes;
-  }
-
-  const auth = parsed.auth as Record<string, unknown> | undefined;
-  if (auth) {
-    if (typeof auth.secret === 'string') cfg.auth.secret = auth.secret;
-    if (typeof auth.url === 'string') cfg.auth.url = auth.url;
-  }
-
-  const security = parsed.security as Record<string, unknown> | undefined;
-  if (security) {
-    if (typeof security.trustProxy === 'boolean') cfg.security.trustProxy = security.trustProxy;
-    if (typeof security.allowDirectLoopback === 'boolean') {
-      cfg.security.allowDirectLoopback = security.allowDirectLoopback;
-    }
-    if (typeof security.allowSignUp === 'boolean') {
-      cfg.security.allowSignUp = security.allowSignUp;
-    }
-  }
-
-  const updates = parsed.updates as Record<string, unknown> | undefined;
-  if (updates) {
-    if (typeof updates.check === 'boolean') cfg.updates.check = updates.check;
-    if (updates.channel !== undefined) {
-      assertValidUpdatesChannel('config.toml', updates.channel);
-      cfg.updates.channel = updates.channel;
-    }
-  }
-
-  const environments = parsed.environments as Record<string, unknown> | undefined;
-  if (environments) {
-    if (typeof environments.lts_refresh === 'boolean') {
-      cfg.environments.ltsRefresh = environments.lts_refresh;
-    }
-    if (typeof environments.installs_enabled === 'boolean') {
-      cfg.environments.installsEnabled = environments.installs_enabled;
-    }
-  }
-
-  const terminal = parsed.terminal as Record<string, unknown> | undefined;
-  if (terminal) {
-    if (typeof terminal.enabled === 'boolean') cfg.terminal.enabled = terminal.enabled;
-    cfg.terminal.idleTimeoutMinutes =
-      readPositiveInteger(terminal.idle_timeout_minutes) ?? cfg.terminal.idleTimeoutMinutes;
-    cfg.terminal.maxSessionsPerUser =
-      readPositiveInteger(terminal.max_sessions_per_user) ?? cfg.terminal.maxSessionsPerUser;
-    cfg.terminal.scrollbackKib =
-      readPositiveInteger(terminal.scrollback_kib, TERMINAL_SCROLLBACK_KIB_MAX) ??
-      cfg.terminal.scrollbackKib;
-  }
-
-  const chatgpt = parsed.chatgpt as Record<string, unknown> | undefined;
-  if (chatgpt) {
-    if (typeof chatgpt.auth_base_url === 'string' && chatgpt.auth_base_url) {
-      cfg.chatgpt.authBaseUrl = chatgpt.auth_base_url;
-    }
-    if (typeof chatgpt.api_base_url === 'string' && chatgpt.api_base_url) {
-      cfg.chatgpt.apiBaseUrl = chatgpt.api_base_url;
-    }
-  }
-
-  const secretStore = parsed.secret_store as Record<string, unknown> | undefined;
-  if (secretStore) {
-    if (
-      typeof secretStore.unsafe_file_fallback_dir === 'string' &&
-      secretStore.unsafe_file_fallback_dir
-    ) {
-      cfg.secretStore.unsafeFileFallbackDir = secretStore.unsafe_file_fallback_dir;
-    }
+  if (refused.length > 0) {
+    throw new ConfigFileError(
+      `Invalid config file ${tomlPath}: ${refused.join('; ')}. Correct the file and try again.`
+    );
   }
 }
 
@@ -996,8 +1030,8 @@ function loadTestSandboxConfig(): MangoConfig {
 }
 
 /**
- * The configuration file is there but cannot be used: unreadable or not TOML. Going on with
- * defaults would open another database and reopen sign-up.
+ * The configuration file is there but cannot be used: unreadable, not TOML, or a guarded key has
+ * the wrong type. Going on with defaults would open another database and reopen sign-up.
  */
 export class ConfigFileError extends CliError {
   constructor(message: string) {
@@ -1027,10 +1061,12 @@ function parseConfigToml(tomlPath: string, content: string): Record<string, unkn
   }
 }
 
+const printedWarnings = new Set<string>();
+
 /**
  * Loads configuration from config.toml with .env overrides.
  * @param overridePath - Force a specific config.toml path (for tests).
- * @throws {CliError} When the file cannot be read or parsed, or a value is rejected.
+ * @throws {CliError} When the file or a value in it cannot be used.
  */
 export function loadConfig(overridePath?: string): MangoConfig {
   // Safety net: under the test runner an absent overridePath means something
@@ -1054,7 +1090,9 @@ export function loadConfig(overridePath?: string): MangoConfig {
     // Either key: host is as deprecated (and as ignored) as port.
     const frontend = isTomlTable(parsed.frontend) ? parsed.frontend : {};
     frontendPortInToml = frontend.port !== undefined || frontend.host !== undefined;
-    applyToml(cfg, parsed);
+    if (typeof frontend.host === 'string') cfg.frontend.host = frontend.host;
+    if (typeof frontend.port === 'number') cfg.frontend.port = frontend.port;
+    applyToml(cfg, parsed, tomlPath);
   }
 
   // 2. Read .env next to config.toml (overrides config.toml)
@@ -1072,6 +1110,12 @@ export function loadConfig(overridePath?: string): MangoConfig {
   // 5173 from the default one.
   if (frontendPortInToml || envOverrides.FRONTEND_PORT || process.env.FRONTEND_PORT) {
     warnFrontendPortDeprecated(cfg.server.port);
+  }
+
+  for (const warning of cfg.configWarnings) {
+    if (printedWarnings.has(warning)) continue;
+    printedWarnings.add(warning);
+    console.warn(`[config] ${warning}`);
   }
 
   return cfg;

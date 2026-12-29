@@ -263,7 +263,10 @@ target is built and checked.
 
 The hub does not start on a `config.toml` it cannot read or parse, and the same goes for the `.env`
 beside it that it cannot read. The error names the file, the line and the reason. A missing file is
-fine.
+fine. A wrong type also stops the start for the keys that decide who gets in, where the hub listens
+and which database it opens: everything under `[security]`, `server.host`, `server.port`,
+`database.path`, `auth.secret`, `auth.url` and `terminal.enabled`. For any other key the hub uses the
+default and warns in the start output and in `mangostudio doctor`. Unknown keys are accepted.
 
 While the file cannot be loaded:
 
