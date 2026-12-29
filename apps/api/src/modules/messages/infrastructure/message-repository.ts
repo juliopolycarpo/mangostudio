@@ -10,6 +10,7 @@ import { type Kysely, sql } from 'kysely';
 import { boolToInt, parseStyleParams, serializeStyleParams } from '../../../db/serializers';
 import type { Database, MessageSelect } from '../../../db/types';
 import { appendReplayedAttachmentNames } from '../../../services/providers/core/attachment-content';
+import type { ChatTurnContext } from '../../../services/providers/types';
 import { listAttachmentsByMessageIds } from '../../attachments/infrastructure/attachment-repository';
 import { listGeneratedImagesByMessageIds } from '../../generated-images/infrastructure/generated-image-repository';
 import { type GalleryCursor, type GalleryEntry, tiedRowidCeiling } from '../domain/gallery-cursor';
@@ -81,15 +82,6 @@ interface SimpleTurn {
   id: string;
   role: 'user' | 'ai';
   text: string;
-}
-
-interface RichTurn {
-  id: string;
-  role: 'user' | 'ai';
-  text: string;
-  parts?: MessagePart[];
-  providerState?: string | null;
-  modelName?: string | null;
 }
 
 interface ListByChatOptions {
@@ -385,6 +377,22 @@ export async function listByChatId(
 }
 
 /**
+ * The messages a history replays, newest first: the chat's text turns, minus the
+ * excluded ids, up to the limit. Callers choose the columns.
+ */
+function textHistoryQuery(db: Kysely<Database>, chatId: string, opts: ListHistoryOptions) {
+  const excludedIds = collectExcludedIds(opts);
+  const query = db
+    .selectFrom('messages')
+    .where('chatId', '=', chatId)
+    .where('interactionMode', '!=', 'image')
+    .orderBy('timestamp', 'desc')
+    .orderBy(sql`rowid`, 'desc')
+    .limit(opts.limit ?? 200);
+  return excludedIds.length > 0 ? query.where('id', 'not in', excludedIds) : query;
+}
+
+/**
  * Text history excludes image turns and nothing else. The predicate is
  * negative rather than an allow-list of `chat`/`agent` because the message
  * mode no longer names an interaction the product has: `chat` only appears on
@@ -409,26 +417,17 @@ export async function loadHistory(
   opts: ListHistoryOptions,
   db: Kysely<Database>
 ): Promise<SimpleTurn[]> {
-  const excludedIds = collectExcludedIds(opts);
   const rows = await withCheckpointSnapshot(db, async (snapshot) => {
-    let q = snapshot
-      .selectFrom('messages')
-      .select([
-        'id',
-        'role',
-        'text',
-        'isGenerating',
-        'expandedText',
-        sql<string | null>`NULL`.as('providerState'),
-        boundaryCandidateParts.as('parts'),
-      ])
-      .where('chatId', '=', chatId)
-      .where('interactionMode', '!=', 'image')
-      .orderBy('timestamp', 'desc')
-      .orderBy(sql`rowid`, 'desc')
-      .limit(opts.limit ?? 200);
-    if (excludedIds.length > 0) q = q.where('id', 'not in', excludedIds);
-    return foldCheckpointDeltasIntoRows(await q.execute(), snapshot);
+    const query = textHistoryQuery(snapshot, chatId, opts).select([
+      'id',
+      'role',
+      'text',
+      'isGenerating',
+      'expandedText',
+      sql<string | null>`NULL`.as('providerState'),
+      boundaryCandidateParts.as('parts'),
+    ]);
+    return foldCheckpointDeltasIntoRows(await query.execute(), snapshot);
   });
 
   const kept = sliceRowsAfterCompactionBoundary(rows.reverse());
@@ -481,33 +480,24 @@ export async function chatHasUserMessage(chatId: string, db: Kysely<Database>): 
   return row !== undefined;
 }
 
-/** Same text-history predicate as {@link loadHistory}, and the same fold of a generating row. */
+/** The same messages as {@link loadHistory}, with the same fold of a generating row. */
 export async function loadRichHistory(
   chatId: string,
   opts: ListHistoryOptions,
   db: Kysely<Database>
-): Promise<RichTurn[]> {
-  const excludedIds = collectExcludedIds(opts);
+): Promise<ChatTurnContext[]> {
   const fetched = await withCheckpointSnapshot(db, async (snapshot) => {
-    let q = snapshot
-      .selectFrom('messages')
-      .select([
-        'id',
-        'role',
-        'text',
-        'expandedText',
-        'parts',
-        'providerState',
-        'modelName',
-        'isGenerating',
-      ])
-      .where('chatId', '=', chatId)
-      .where('interactionMode', '!=', 'image')
-      .orderBy('timestamp', 'desc')
-      .orderBy(sql`rowid`, 'desc')
-      .limit(opts.limit ?? 200);
-    if (excludedIds.length > 0) q = q.where('id', 'not in', excludedIds);
-    return foldCheckpointDeltasIntoRows(await q.execute(), snapshot);
+    const query = textHistoryQuery(snapshot, chatId, opts).select([
+      'id',
+      'role',
+      'text',
+      'expandedText',
+      'parts',
+      'providerState',
+      'modelName',
+      'isGenerating',
+    ]);
+    return foldCheckpointDeltasIntoRows(await query.execute(), snapshot);
   });
   const rows = sliceRowsAfterCompactionBoundary(fetched.reverse());
   const textOf = await replayedTextReader(rows, db);

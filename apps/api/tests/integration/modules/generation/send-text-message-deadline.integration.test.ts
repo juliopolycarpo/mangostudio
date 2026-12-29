@@ -12,7 +12,11 @@ import { getDb } from '../../../../src/db/database';
 import { sendTextMessage } from '../../../../src/modules/generation/application/send-text-message';
 import { GenerationDeadlineError } from '../../../../src/services/providers/core/generation-deadline';
 import { insertTestChat, insertTestConnector, insertTestUser } from '../../../support/factories';
-import { advanceFakeClock } from '../../../support/fake-clock';
+import {
+  advanceFakeClock,
+  describeFakeClockOutcome,
+  runOnFakeClock,
+} from '../../../support/fake-clock';
 import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 import {
   createFakeLongTextProvider,
@@ -22,8 +26,6 @@ import {
 /** Longer than the shared 120 s whole-response deadline, shorter than Bun's 255 s handler limit. */
 const CHUNK_COUNT = 20;
 const CHUNK_INTERVAL_MS = 10_000;
-const FAKE_CLOCK_STEP_MS = 1_000;
-const FAKE_CLOCK_LIMIT_MS = 600_000;
 
 const installProvider = useProviderOverride();
 
@@ -34,34 +36,6 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers();
 });
-
-type Outcome =
-  | { readonly status: 'resolved'; readonly value: Awaited<ReturnType<typeof sendTextMessage>> }
-  | { readonly status: 'rejected'; readonly error: unknown }
-  | { readonly status: 'pending'; readonly elapsedMs: number };
-
-/** Advances the fake clock until `call` settles or the limit passes. */
-async function runOnFakeClock(call: ReturnType<typeof sendTextMessage>): Promise<Outcome> {
-  let outcome: Outcome | undefined;
-  call.then(
-    (value) => (outcome = { status: 'resolved', value }),
-    (error: unknown) => (outcome = { status: 'rejected', error })
-  );
-  let elapsedMs = 0;
-  while (!outcome && elapsedMs < FAKE_CLOCK_LIMIT_MS) {
-    await advanceFakeClock(FAKE_CLOCK_STEP_MS);
-    elapsedMs += FAKE_CLOCK_STEP_MS;
-  }
-  return outcome ?? { status: 'pending', elapsedMs };
-}
-
-function describeOutcome(outcome: Outcome): string {
-  if (outcome.status === 'resolved') return 'resolved';
-  if (outcome.status === 'pending') return `still pending after ${outcome.elapsedMs} ms`;
-  return outcome.error instanceof Error
-    ? `${outcome.error.name}: ${outcome.error.message}`
-    : String(outcome.error);
-}
 
 async function seedRespondTurn(options: FakeLongTextProviderOptions): Promise<{
   userId: string;
@@ -91,8 +65,10 @@ describe('sendTextMessage deadline', () => {
     );
 
     expect(
-      outcome.status === 'resolved' ? outcome.value.aiMessage.text : describeOutcome(outcome),
-      `expected the ${CHUNK_COUNT * CHUNK_INTERVAL_MS} ms reply to be persisted whole | received ${describeOutcome(outcome)}`
+      outcome.status === 'resolved'
+        ? outcome.value.aiMessage.text
+        : describeFakeClockOutcome(outcome),
+      `expected the ${CHUNK_COUNT * CHUNK_INTERVAL_MS} ms reply to be persisted whole | received ${describeFakeClockOutcome(outcome)}`
     ).toBe(chunks.join(''));
   });
 
@@ -109,7 +85,7 @@ describe('sendTextMessage deadline', () => {
 
     expect(
       outcome.status === 'rejected' && outcome.error instanceof GenerationDeadlineError,
-      `expected GenerationDeadlineError after the vendor went silent | received ${describeOutcome(outcome)}`
+      `expected GenerationDeadlineError after the vendor went silent | received ${describeFakeClockOutcome(outcome)}`
     ).toBe(true);
   });
 
@@ -144,7 +120,7 @@ describe('sendTextMessage deadline', () => {
     ).toBe(true);
     expect(
       outcome.status,
-      `expected the turn to reject after the client disconnect | received ${describeOutcome(outcome)}`
+      `expected the turn to reject after the client disconnect | received ${describeFakeClockOutcome(outcome)}`
     ).toBe('rejected');
   });
 });

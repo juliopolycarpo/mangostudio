@@ -38,12 +38,8 @@ import { executeMoveFile } from '../../../../src/services/tools/builtin/move-fil
 import { executeReadFile } from '../../../../src/services/tools/builtin/read-file';
 import { executeWriteFile } from '../../../../src/services/tools/builtin/write-file';
 import type { ToolContext } from '../../../../src/services/tools/types';
-import {
-  type ChatFixture,
-  insertTestChat,
-  insertTestMessage,
-  type UserFixture,
-} from '../../../support/factories';
+import { insertCheckpointTurn } from '../../../support/checkpoint-turn';
+import { type ChatFixture, type UserFixture } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
@@ -51,6 +47,7 @@ let tempDir: string;
 let outsideDir: string;
 let chat: ChatFixture;
 let messageId: string;
+let turnContext: () => ToolContext;
 
 // One user, and one Local runtime connection, for the whole file — the
 // helper's doc comment carries the rationale.
@@ -61,31 +58,17 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  // A fresh directory per case is what isolates read freshness: the runtime
-  // keys it by chat and path and keeps it as long as its process lives.
-  tempDir = mkdtempSync(join(tmpdir(), 'file-checkpoints-test-'));
   outsideDir = mkdtempSync(join(tmpdir(), 'file-checkpoints-outside-'));
-  chat = await insertTestChat(user.id);
-  messageId = fixtures.uuid();
-  await insertTestMessage(chat.id, { id: messageId, role: 'ai' });
+  ({ tempDir, chat, messageId, turnContext } = await insertCheckpointTurn(
+    user.id,
+    'file-checkpoints-test-'
+  ));
 });
 
 afterEach(() => {
   removeFixtureDirSync({ role: 'revert-file-checkpoints', path: tempDir });
   removeFixtureDirSync({ role: 'revert-file-checkpoints', path: outsideDir });
 });
-
-/** Turn context as the generation layer builds it: message-scoped, db-backed. */
-function turnContext(): ToolContext {
-  return {
-    userId: chat.userId,
-    chatId: chat.id,
-    assistantMessageId: messageId,
-    db: getDb(),
-    workdir: tempDir,
-    parameters: {},
-  };
-}
 
 async function seedAndRead(name: string, content: string): Promise<string> {
   const path = join(tempDir, name);

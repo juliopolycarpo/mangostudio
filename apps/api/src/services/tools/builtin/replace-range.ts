@@ -7,7 +7,12 @@ import { getRequiredInteger, getRequiredTextArg } from '../arg-parsing';
 import { attachBeforeFields, type BeforeOmittedReason } from '../file-mutation-snapshot';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
-import { getRequiredPathArg, mutateSinglePath, pathPolicyParameterDescriptors } from './_fs-utils';
+import {
+  fileToolPolicy,
+  getRequiredPathArg,
+  mutateSinglePath,
+  pathPolicyParameterDescriptors,
+} from './_fs-utils';
 
 const REPLACE_RANGE_TOOL_NAME = 'replace_range';
 
@@ -106,8 +111,7 @@ export function register(): void {
       category: 'system',
       enabledByDefault: true,
       canDisable: true,
-      retrySafety: 'confirmation_required',
-      requiredCapabilities: ['fsWrite'],
+      ...fileToolPolicy('write'),
       defaultParameters: {
         allowedPaths: [],
         deniedPaths: [],

@@ -5,11 +5,7 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { fixtures } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../../src/db/database';
 import { revertMessageFileCheckpoints } from '../../../../src/modules/file-checkpoints/application/revert-message-checkpoints';
@@ -19,12 +15,8 @@ import { executeReadFile } from '../../../../src/services/tools/builtin/read-fil
 import { executeReplaceRange } from '../../../../src/services/tools/builtin/replace-range';
 import { executeWriteFile } from '../../../../src/services/tools/builtin/write-file';
 import type { ToolContext } from '../../../../src/services/tools/types';
-import {
-  type ChatFixture,
-  insertTestChat,
-  insertTestMessage,
-  type UserFixture,
-} from '../../../support/factories';
+import { insertCheckpointTurn } from '../../../support/checkpoint-turn';
+import { type ChatFixture, type UserFixture } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
@@ -34,6 +26,7 @@ let workdir: string;
 let path: string;
 let chat: ChatFixture;
 let messageId: string;
+let turn: () => ToolContext;
 let user: UserFixture;
 
 beforeAll(async () => {
@@ -41,11 +34,13 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  workdir = mkdtempSync(join(tmpdir(), 'crlf-files-'));
+  ({
+    tempDir: workdir,
+    chat,
+    messageId,
+    turnContext: turn,
+  } = await insertCheckpointTurn(user.id, 'crlf-files-'));
   path = join(workdir, 'windows.js');
-  chat = await insertTestChat(user.id);
-  messageId = fixtures.uuid();
-  await insertTestMessage(chat.id, { id: messageId, role: 'ai' });
   await Bun.write(path, SOURCE);
   await executeReadFile({ path }, turn());
 });
@@ -53,17 +48,6 @@ beforeEach(async () => {
 afterEach(() => {
   removeFixtureDirSync({ role: 'crlf-files', path: workdir });
 });
-
-function turn(): ToolContext {
-  return {
-    userId: chat.userId,
-    chatId: chat.id,
-    assistantMessageId: messageId,
-    db: getDb(),
-    workdir,
-    parameters: {},
-  };
-}
 
 describe('a file whose lines all end in CRLF', () => {
   it.each<[string, () => Promise<unknown>, string]>([

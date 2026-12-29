@@ -12,8 +12,6 @@ import { getOwnedChat } from '../../chats/infrastructure/chat-repository';
 import {
   claimOperation,
   finishOperation,
-  OperationConflictError,
-  OperationExpiredError,
   operationReceipt,
   releaseOperation,
   settleOperation,
@@ -24,6 +22,7 @@ import { sendTextMessage, UnsupportedChatRunnerError } from '../application/send
 import { EmptyTextTurnError } from '../application/text-turn-content';
 import { ProviderReplyError } from '../application/turn-failure';
 import { modelUnavailableResponse } from './model-unavailable-response';
+import { operationRefusalResponse } from './operation-refusal-response';
 import { providerReplyErrorResponse } from './provider-reply-error-response';
 
 /**
@@ -102,13 +101,8 @@ export const respondRoutes = (app: Elysia) =>
             );
             return operationReceipt({ ...row, state: 'running' });
           } catch (error) {
-            if (error instanceof OperationConflictError || error instanceof OperationExpiredError) {
-              const expired = error instanceof OperationExpiredError;
-              return apiErrorStatus(expired ? 410 : 409, {
-                error: error.message,
-                code: expired ? ERROR_CODES.OPERATION_EXPIRED : ERROR_CODES.CONFLICT,
-              });
-            }
+            const refusal = operationRefusalResponse(error);
+            if (refusal) return refusal;
             throw error;
           }
         }

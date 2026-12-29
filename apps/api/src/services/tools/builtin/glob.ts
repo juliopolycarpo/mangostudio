@@ -10,6 +10,7 @@ import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
 import {
   createResultPathReporter,
+  fileToolPolicy,
   normalizePathValidationSettings,
   openFsCall,
   PathAccessError,
@@ -151,8 +152,7 @@ export function register(): void {
       category: 'system',
       enabledByDefault: true,
       canDisable: true,
-      retrySafety: 'safe_read',
-      requiredCapabilities: ['fsRead'],
+      ...fileToolPolicy('read'),
       defaultParameters: {
         allowedPaths: [],
         deniedPaths: [],
