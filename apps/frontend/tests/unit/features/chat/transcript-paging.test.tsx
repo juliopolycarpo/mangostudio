@@ -19,7 +19,7 @@ const { useChatPageMessages } =
   await import('../../../../src/features/chat/hooks/use-chat-page-state');
 const { useOptimisticMessages } =
   await import('../../../../src/features/generation/hooks/use-optimistic-messages');
-const { messageKeys, messagesQueryOptions } = await import('../../../../src/features/chat/queries');
+const { messageKeys } = await import('../../../../src/features/chat/queries');
 
 const CHAT_ID = 'chat-1';
 
@@ -80,16 +80,6 @@ async function loadOlder(transcript: Transcript) {
   });
   await waitFor(() => expect(transcript.current.messages.length).toBeGreaterThan(before));
 }
-
-describe('transcript query options', () => {
-  // Bounding the refetch uses TanStack's `persister`, which would otherwise
-  // switch the query to `offlineFirst`: an offline tab would fail instead of wait.
-  it('waits for the network like every other query', () => {
-    expect(`network mode: ${messagesQueryOptions(CHAT_ID).networkMode}`).toBe(
-      'network mode: online'
-    );
-  });
-});
 
 describe('transcript opening', () => {
   it('opens a 120-message chat on its newest 50 messages', async () => {

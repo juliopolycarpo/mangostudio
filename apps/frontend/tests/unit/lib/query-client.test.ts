@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
+import { MutationObserver, onlineManager, type QueryObserverOptions } from '@tanstack/react-query';
 import * as ts from '@typescript/typescript6';
 
+import { messagesQueryOptions } from '@/features/chat/queries';
 import { queryRetryDelay, shouldRetryQuery } from '@/lib/environment-unavailable';
 import { queryClient } from '@/lib/query-client';
 
@@ -75,6 +77,38 @@ describe('queryClient defaults', () => {
 
   it('does not refetch on window focus, so realtime signals stay the refresh path', () => {
     expect(queryClient.getDefaultOptions().queries?.refetchOnWindowFocus).toBe(false);
+  });
+});
+
+describe('a browser without a network', () => {
+  const onlineBefore = onlineManager.isOnline();
+
+  afterEach(() => {
+    onlineManager.setOnline(onlineBefore);
+    queryClient.clear();
+  });
+
+  // The hub is often on the same machine, which answers with the Wi-Fi off.
+  it('still sends a write', async () => {
+    onlineManager.setOnline(false);
+    const write = new MutationObserver(queryClient, { mutationFn: () => Promise.resolve('saved') });
+    void write.mutate();
+    await Bun.sleep(0);
+
+    const { status, isPaused } = write.getCurrentResult();
+    expect({ status, isPaused }).toEqual({ status: 'success', isPaused: false });
+  });
+
+  it.each([
+    ['a query', { queryKey: ['offline'] } as QueryObserverOptions],
+    // Its persister would otherwise make TanStack choose `offlineFirst`.
+    ['the transcript', messagesQueryOptions('chat-1') as object as QueryObserverOptions],
+  ] as const)('still reads %s', (_what, options) => {
+    expect(queryClient.defaultQueryOptions(options).networkMode).toBe('always');
+  });
+
+  it('reads again once a hub elsewhere can be reached', () => {
+    expect(queryClient.defaultQueryOptions({ queryKey: ['x'] }).refetchOnReconnect).toBe(true);
   });
 });
 
