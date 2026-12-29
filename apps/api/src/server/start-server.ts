@@ -11,7 +11,6 @@ import { acquireCaptureLock } from '../backup/capture-lock';
 import { CliError } from '../cli/errors';
 import { closeDb, getDb } from '../db/database';
 import { eraseDeletedText } from '../db/erase-deleted-text';
-import { deleteExpiredSessions } from '../db/expired-sessions';
 import { getBuildInfo } from '../lib/build-info';
 import {
   assertValidAuthSecret,
@@ -125,7 +124,6 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
 
   await runMigrations();
   await markPrivateConfigFileKeys();
-  await deleteExpiredSessions(getDb());
   // External turns first: they carry their own terminal vocabulary, and the
   // generic sweep below would clear the same rows without recording why.
   await reconcileExternalTurns({ reason: 'hub-restarted' }, getDb());
@@ -152,7 +150,7 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
   staleTurnReconcileSweep = startStaleTurnReconcileSweep(() =>
     reconcileStaleTurns({ reasonCode: 'unknown', isActive: isActiveTurn }, getDb())
   );
-  housekeepingSweep = startHousekeepingSweep(process.env.MANGO_LOG_FILE ?? '');
+  housekeepingSweep = startHousekeepingSweep(getDb(), process.env.MANGO_LOG_FILE ?? '');
   void housekeepingSweep.run();
   void pruneServerLogs(getLogsDir(), process.env.MANGO_LOG_FILE ?? '');
   // What a chat or account deletion could not remove before the hub stopped.
