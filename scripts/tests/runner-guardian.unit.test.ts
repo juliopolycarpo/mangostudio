@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { readdirSync } from 'node:fs';
 
 import {
   encodeDone,
@@ -8,6 +9,7 @@ import {
   GUARDIAN_LINE_MAX_CHARS,
   GUARDIAN_READY,
   type GuardianChannel,
+  guardianEnvironment,
   type GuardianHost,
   GuardianLedger,
   GuardianLink,
@@ -19,6 +21,7 @@ import {
 import { isAlive } from './support/process-liveness';
 import { forceKill, forceKillGroup, waitFor } from './support/process-tree';
 import { countScanWork } from './support/scan-work';
+import { useScratchDirs } from './support/scratch-dirs';
 
 // The pure parts of the guardian, pinned with named fakes: what the protocol
 // accepts, what is signalled and in which order, and how the runner's side
@@ -582,11 +585,14 @@ describe.skipIf(IS_WINDOWS)('the guardian program', () => {
     return bystander;
   }
 
-  function startGuardian(graceMs: number) {
+  const makeScratchDir = useScratchDirs();
+
+  function startGuardian(graceMs: number, env: Record<string, string | undefined> = process.env) {
     const guardian = Bun.spawn([process.execPath, GUARDIAN, String(process.pid), String(graceMs)], {
       stdin: 'pipe',
       stdout: 'pipe',
       stderr: 'pipe',
+      env,
       detached: true,
     });
     started.push(guardian);
@@ -664,6 +670,22 @@ describe.skipIf(IS_WINDOWS)('the guardian program', () => {
     await guardian.stdin.end();
     expectState('guardian exit status', 0, await guardian.exited);
     await expectGone('registered bystander', bystander.pid);
+  });
+
+  // It may start after the runner ended and a test removed the home they shared.
+  test('writes nothing under its home', async () => {
+    const home = makeScratchDir('guardian-home-');
+    // Bun would keep its cache in these instead.
+    const elsewhere = { BUN_INSTALL: undefined, XDG_CACHE_HOME: undefined };
+    const guardian = startGuardian(
+      100,
+      guardianEnvironment({ ...process.env, ...elsewhere, HOME: home })
+    );
+    await untilReady(guardian);
+    await hangUp(guardian);
+
+    expectState('guardian exit status', 0, await guardian.exited);
+    expect(readdirSync(home), 'entries in the home of the guardian').toEqual([]);
   });
 
   test('refuses a grace that is not a number of milliseconds', async () => {
