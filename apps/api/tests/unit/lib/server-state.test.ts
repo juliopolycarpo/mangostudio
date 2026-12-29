@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -93,6 +93,25 @@ describe('server-state', () => {
     const entries = await readdir(dir);
     expect(entries).toEqual(['server.json']);
   });
+
+  it('removes its temp file when the file cannot take its name', async () => {
+    // A folder where the file belongs: the rename fails, on every platform and as root too.
+    await mkdir(path);
+
+    await expect(writeState(makeState(), path)).rejects.toThrow();
+    expect(await readdir(dir)).toEqual(['server.json']);
+  });
+
+  it.skipIf(process.platform !== 'linux')(
+    'removes its temp file when the disk is full',
+    async () => {
+      // Writing to /dev/full fails with ENOSPC.
+      await symlink('/dev/full', `${path}.4242.tmp`);
+
+      await expect(writeState(makeState(), path)).rejects.toThrow('ENOSPC');
+      expect(await readdir(dir)).toEqual([]);
+    }
+  );
 
   it('removeState is idempotent on a missing file', async () => {
     await expect(removeState(join(dir, 'absent.json'))).resolves.toBeUndefined();

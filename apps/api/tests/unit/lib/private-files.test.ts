@@ -107,6 +107,43 @@ describe.skipIf(process.platform === 'win32')('new private content', () => {
   });
 });
 
+const PAST_LIMIT_FIXTURE = join(import.meta.dir, '../../support/fixtures/write-past-file-limit.ts');
+
+/** Runs the fixture under a file-size limit of a few KiB. */
+function runPastFileLimit(store: 'file' | 'attachment', target: string): string {
+  const child = Bun.spawnSync([
+    'bash',
+    '-c',
+    'trap "" XFSZ; ulimit -f 8; exec "$0" "$@"',
+    process.execPath,
+    PAST_LIMIT_FIXTURE,
+    store,
+    target,
+  ]);
+  return child.stdout.toString().trim().split('\n').at(-1) || child.stderr.toString();
+}
+
+describe.skipIf(process.platform === 'win32')('a private file that cannot be written whole', () => {
+  it('leaves no partial file and keeps the error of the write', () => {
+    expect(runPastFileLimit('file', dir)).toBe('EFBIG');
+    expect(modesBelow(dir)).toEqual({});
+  });
+
+  it('leaves nothing of an upload behind, its folders included', () => {
+    const uploads = join(dir, 'uploads');
+
+    expect(runPastFileLimit('attachment', uploads)).toBe('EFBIG');
+    expect(Object.keys(modesBelow(dir)).filter((path) => path !== 'uploads')).toEqual([]);
+  });
+
+  it('refuses a name that is taken and leaves that file as it is', async () => {
+    const existing = file('a.txt', 0o600);
+
+    await expect(writePrivateFile(existing, 'other')).rejects.toThrow('EEXIST');
+    expect(readFileSync(existing, 'utf8')).toBe('content');
+  });
+});
+
 describe.skipIf(process.platform === 'win32')('closeToOtherAccounts', () => {
   it('takes the access of others and leaves the group and the special bits', () => {
     const paths = {

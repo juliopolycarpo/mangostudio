@@ -171,6 +171,41 @@ describe('startServer via __serve', () => {
     TEST_TIMEOUT_MS
   );
 
+  // The temp file of the state file is named after the pid, which `exec` keeps.
+  it.skipIf(process.platform !== 'linux')(
+    'ends with one message, and no temp file, when the disk is full for its state file',
+    async () => {
+      const running = await createManagedProcessFixture({ tempPrefix: 'mango-full-disk-' });
+      const runDir = join(running.tempDir, '.mango', 'run');
+      try {
+        const child = running.spawn((port) => ({
+          cmd: [
+            'bash',
+            '-c',
+            'mkdir -p "$HOME/.mango/run" && ln -s /dev/full "$HOME/.mango/run/server.json.$$.tmp" && exec "$0" "$@"',
+            'bun',
+            ENTRY,
+            '__serve',
+            String(port),
+          ],
+          env: { ...serverEnv(running.tempDir, port), BETTER_AUTH_SECRET: VALID_AUTH_SECRET },
+        }));
+        await running.waitForExit(EXIT_TIMEOUT_MS);
+
+        expect(child.exitCode).toBe(1);
+        expect(running.diagnostics()).toContain(
+          `[serve] Cannot start: The disk is full, so MangoStudio could not write ${join(runDir, 'server.json')}.`
+        );
+        expect(running.diagnostics()).not.toContain('ENOSPC');
+        expect(await readdir(runDir)).toEqual([]);
+      } finally {
+        await running.cleanup();
+        await running.assertReleased();
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
+
   /** Boots a Hub on `<tempDir>/.mango` and returns the modes of `paths` below it while it runs. */
   async function modesWhileServing(
     running: ManagedProcessFixture,

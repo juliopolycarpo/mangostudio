@@ -12,7 +12,7 @@
  */
 
 import { mkdirSync, readFileSync } from 'node:fs';
-import { rename, writeFile } from 'node:fs/promises';
+import { rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import {
@@ -344,8 +344,13 @@ async function writeCacheFileReal(path: string, check: UpdateCheck): Promise<voi
   // Can be the first write below ~/.mango.
   mkdirSync(dirname(path), { recursive: true, mode: PRIVATE_DIR_MODE });
   const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(check, null, 2)}\n`, 'utf8');
-  await rename(tmp, path);
+  try {
+    await writeFile(tmp, `${JSON.stringify(check, null, 2)}\n`, 'utf8');
+    await rename(tmp, path);
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 /** Shared across the CLI, the API and the server hook. */

@@ -4,8 +4,11 @@
  * Shared by the foreground `serve` and the detached `__serve` startup paths.
  */
 
+import { dirname } from 'node:path';
+
 import { app } from '../app';
 import { acquireCaptureLock } from '../backup/capture-lock';
+import { CliError } from '../cli/errors';
 import { closeDb, getDb } from '../db/database';
 import { eraseDeletedText } from '../db/erase-deleted-text';
 import { deleteExpiredSessions } from '../db/expired-sessions';
@@ -18,9 +21,10 @@ import {
   isTestRuntime,
   reloadSecretEnv,
 } from '../lib/config';
+import { isDiskFull } from '../lib/disk-full';
 import { hubListenOptions } from '../lib/hub-connection-limits';
 import { issueHubControlToken } from '../lib/hub-control';
-import { ensureRuntimeDirs } from '../lib/mango-paths';
+import { ensureRuntimeDirs, getPidFilePath } from '../lib/mango-paths';
 import { closePrivateDataToOtherAccounts } from '../lib/private-files';
 import { readProcessStartToken } from '../lib/process-start-token';
 import { getSourceFrontendDir } from '../lib/runtime-paths';
@@ -170,7 +174,15 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
   registerShutdown(stop);
 
   if (options.writeStateFile !== false) {
-    await persistState(port, host, frontendDir);
+    try {
+      await persistState(port, host, frontendDir);
+    } catch (error) {
+      // `stop` and `status` could not find a hub without the file, so it must not serve.
+      await stop().catch((stopError: unknown) => {
+        console.warn('[api] Could not stop cleanly:', stopError);
+      });
+      throw stateFileRefusal(error, getPidFilePath());
+    }
   }
 
   logRunning(host, port, devFrontendDir !== null);
@@ -198,6 +210,20 @@ export function listenOrExit(port: number, host: string): void {
 
 function isAddressInUse(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === 'EADDRINUSE';
+}
+
+/** Why the hub ends when it cannot record itself. Exported for its test. */
+export function stateFileRefusal(error: unknown, path: string): CliError {
+  const folder = dirname(path);
+  if (isDiskFull(error)) {
+    return new CliError(
+      `The disk is full, so MangoStudio could not write ${path}. Free some space on the disk that holds ${folder}, then start it again.`
+    );
+  }
+  const reason = error instanceof Error ? error.message : String(error);
+  return new CliError(
+    `MangoStudio could not write ${path}: ${reason}. Make ${folder} writable, then start it again.`
+  );
 }
 
 /** Record the running instance so status/stop/killserver can manage it. */

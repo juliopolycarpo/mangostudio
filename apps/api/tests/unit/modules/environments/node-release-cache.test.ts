@@ -27,6 +27,7 @@ function createIo(
     },
     rename: () => Promise.resolve(),
     mkdir: () => Promise.resolve(),
+    remove: () => Promise.resolve(),
     fetchIndex: () => {
       fetchCount += 1;
       return index instanceof Error ? Promise.reject(index) : Promise.resolve(index);
@@ -98,5 +99,32 @@ describe('loadNodeReleaseMetadata', () => {
 
     expect(metadata?.latestByMajor.get(22)).toBe('22.23.1');
     expect(metadata?.fetchedAtMs).toBe(Date.parse('2026-07-20T00:00:00.000Z'));
+  });
+
+  it('removes its temporary file when the cache cannot be written', async () => {
+    const { io } = createIo(undefined);
+    const written: string[] = [];
+    const removed: string[] = [];
+
+    const metadata = await loadNodeReleaseMetadata({
+      enabled: true,
+      cacheFile: CACHE_FILE,
+      now: () => NOW,
+      io: {
+        ...io,
+        writeFile: (path) => {
+          written.push(path);
+          return Promise.reject(Object.assign(new Error('no space left'), { code: 'ENOSPC' }));
+        },
+        remove: (path) => {
+          removed.push(path);
+          return Promise.resolve();
+        },
+      },
+    });
+
+    expect(metadata?.latestByMajor.get(24)).toBe('24.18.0');
+    expect(removed).toEqual(written);
+    expect(removed).toHaveLength(1);
   });
 });

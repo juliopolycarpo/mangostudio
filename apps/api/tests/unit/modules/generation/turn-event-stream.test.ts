@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
+import { DISK_FULL_MESSAGE } from '../../../../src/lib/disk-full';
 import type { StreamEvent } from '../../../../src/modules/generation/application/stream-text-turn-types';
 import { turnEventStreamResponse } from '../../../../src/modules/generation/http/turn-event-stream';
 import { parseSseEvents } from '../../../integration/routes/_respond-stream-helpers';
@@ -36,6 +37,10 @@ describe('turnEventStreamResponse', () => {
   it.each([
     [new Error('provider broke'), 'provider broke'],
     ['not an error object', 'Turn failed'],
+    [
+      Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' }),
+      DISK_FULL_MESSAGE,
+    ],
   ])('ends with one error event when the turn throws %p', async (thrown, expected) => {
     let settledCount = 0;
     const response = turnEventStreamResponse({
@@ -47,7 +52,7 @@ describe('turnEventStreamResponse', () => {
 
     expect(parseSseEvents(await response.text())).toEqual([
       { type: 'text', text: 'partial', done: false },
-      { type: 'error', error: expected, done: true },
+      expect.objectContaining({ type: 'error', error: expected, done: true }),
     ]);
     expect(settledCount).toBe(1);
   });

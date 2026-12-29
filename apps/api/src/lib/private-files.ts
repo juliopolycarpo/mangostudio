@@ -14,7 +14,7 @@ import {
   mkdirSync,
   openSync,
 } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, open, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import { type getConfig, getConfigEnvFilePath, getHomeMangoDir } from './config';
@@ -29,7 +29,9 @@ const STICKY = 0o1000;
 const logger = createDiagnosticLogger('private-files');
 
 /**
- * Writes a new private file and the folders it needs.
+ * Writes a new private file and the folders it needs. Fails with `EEXIST`, touching nothing,
+ * when the file is there. A write that fails, on a full disk for one, leaves no partial file:
+ * no row would ever name it, so nothing else would remove it.
  *
  * Not `Bun.write`: it ignores its `mode` option (measured with Bun 1.5.0).
  *
@@ -37,7 +39,18 @@ const logger = createDiagnosticLogger('private-files');
  */
 export async function writePrivateFile(path: string, data: string | Uint8Array): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIR_MODE });
-  await writeFile(path, data, { mode: SECRET_FILE_MODE });
+  const handle = await open(path, 'wx', SECRET_FILE_MODE);
+  try {
+    try {
+      await handle.writeFile(data);
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    // Best effort: a failed removal must not replace the write error.
+    await rm(path, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 /**

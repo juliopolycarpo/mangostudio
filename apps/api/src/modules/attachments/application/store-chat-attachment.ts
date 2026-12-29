@@ -27,8 +27,8 @@ export interface ChatAttachmentScope {
 
 /**
  * Writes a file to attachment storage and records its row for the chat. When
- * the row cannot be written, the file and the directories made for it go again:
- * a chat deleted meanwhile saw no row for this file, so nothing else ever would.
+ * the file or the row cannot be written, the file and the directories made for
+ * it go again: there is no row for this file, so nothing else ever would.
  *
  * @example
  * const attachment = await storeChatAttachment(
@@ -50,8 +50,8 @@ export async function storeChatAttachment(
     extension: file.extension,
     uploadedAt: createdAt,
   });
-  await writeAttachmentFile(absolutePath, file.data);
   try {
+    await writeAttachmentFile(absolutePath, file.data);
     return await insertChatAttachment(
       {
         id,

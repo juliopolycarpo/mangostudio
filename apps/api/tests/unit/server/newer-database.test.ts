@@ -1,6 +1,6 @@
 import { Database as SQLiteDatabase } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -197,6 +197,19 @@ describe('the copy saved before a migration', () => {
 
     expect(readdirSync(databaseCopiesDir(databasePath))).toHaveLength(1);
     expect(await listDatabaseCopies(databasePath)).toEqual([]);
+  });
+
+  it('removes what a start killed during the copy left behind, its journal included', async () => {
+    await runMigrations(database.db, databasePath);
+    const copies = databaseCopiesDir(databasePath);
+    mkdirSync(copies, { recursive: true });
+    const partial = join(copies, 'database.sqlite.before-1.0.0-20260101T000000Z.sqlite.partial');
+    writeFileSync(partial, 'half a copy');
+    writeFileSync(`${partial}-journal`, 'journal of that copy');
+
+    await saveDatabaseCopy({ db: database.db, databasePath, version: '1.1.0' });
+
+    expect(readdirSync(copies)).toEqual([expect.stringMatching(/before-1\.1\.0-.*\.pending$/)]);
   });
 
   it('gets its final name on the next start when the hub died right after the commit', async () => {
