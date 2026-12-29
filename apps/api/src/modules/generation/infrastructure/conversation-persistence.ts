@@ -55,10 +55,11 @@ function expandedTextFor(typed: string, expanded: string | undefined): string | 
   return expanded !== undefined && expanded !== typed ? expanded : undefined;
 }
 
+/** Stores the prompt and returns its files and the time it sorts under. */
 export async function persistUserMessage(
   input: PersistUserMessageInput,
   db: Kysely<Database>
-): Promise<ChatAttachment[]> {
+): Promise<{ attachments: ChatAttachment[]; timestamp: number }> {
   const message: CreateMessageData = {
     id: input.id,
     chatId: input.chatId,
@@ -72,8 +73,7 @@ export async function persistUserMessage(
   const attachmentIds = input.attachmentIds ?? [];
 
   if (attachmentIds.length === 0 && !input.admittedRunnerKind) {
-    await insertMessage(message, db);
-    return [];
+    return { attachments: [], timestamp: await insertMessage(message, db) };
   }
 
   if (!input.userId) {
@@ -85,9 +85,9 @@ export async function persistUserMessage(
     if (input.admittedRunnerKind) {
       await assertCurrentRunnerKind(input.chatId, userId, input.admittedRunnerKind, trx);
     }
-    await insertMessage(message, trx);
-    if (attachmentIds.length === 0) return [];
-    return linkAttachmentsToMessage(
+    const timestamp = await insertMessage(message, trx);
+    if (attachmentIds.length === 0) return { attachments: [], timestamp };
+    const attachments = await linkAttachmentsToMessage(
       {
         attachmentIds,
         userId,
@@ -97,6 +97,7 @@ export async function persistUserMessage(
       },
       trx
     );
+    return { attachments, timestamp };
   });
 }
 
@@ -139,7 +140,7 @@ function insertTextTurnStart(
     if (input.admittedRunnerKind) {
       await assertCurrentRunnerKind(input.chatId, input.userId, input.admittedRunnerKind, trx);
     }
-    await insertMessage(
+    const askedAt = await insertMessage(
       {
         id: input.userMessageId,
         chatId: input.chatId,
@@ -174,7 +175,7 @@ function insertTextTurnStart(
         chatId: input.chatId,
         role: 'ai',
         text: '',
-        timestamp: input.timestamp + 1,
+        timestamp: askedAt + 1,
         isGenerating: true,
         modelName: input.modelName,
         interactionMode: input.interactionMode,
@@ -209,11 +210,13 @@ export interface PersistedGeneratedImageInput {
   metadata?: Record<string, unknown> | null;
 }
 
-export async function persistAiResponse(
+/** Stores a finished reply and returns the time it sorts under. */
+export function persistAiResponse(
   input: PersistAiResponseInput,
-  db: Kysely<Database>
-): Promise<void> {
-  await insertMessage(
+  db: Kysely<Database>,
+  options: Parameters<typeof insertMessage>[2] = {}
+): Promise<number> {
+  return insertMessage(
     {
       id: input.id,
       chatId: input.chatId,
@@ -227,7 +230,8 @@ export async function persistAiResponse(
       modelName: input.modelName,
       interactionMode: 'chat',
     },
-    db
+    db,
+    options
   );
 }
 
@@ -367,12 +371,13 @@ export interface PersistImageMessageInput {
   aiTimestamp: number;
 }
 
+/** Stores both sides of an image turn and returns the times they sort under. */
 export async function persistImageTurn(
   input: PersistImageMessageInput,
   db: Kysely<Database>
-): Promise<void> {
-  await db.transaction().execute(async (trx) => {
-    await insertMessage(
+): Promise<{ userTimestamp: number; aiTimestamp: number }> {
+  const stored = await db.transaction().execute(async (trx) => {
+    const userTimestamp = await insertMessage(
       {
         id: input.userMsgId,
         chatId: input.chatId,
@@ -386,7 +391,7 @@ export async function persistImageTurn(
       trx
     );
 
-    await insertMessage(
+    const aiTimestamp = await insertMessage(
       {
         id: input.aiMsgId,
         chatId: input.chatId,
@@ -413,12 +418,14 @@ export async function persistImageTurn(
       trx
     );
 
-    await writeChatUpdatedAt(input.chatId, input.aiTimestamp, trx);
+    await writeChatUpdatedAt(input.chatId, aiTimestamp, trx);
+    return { userTimestamp, aiTimestamp };
   });
   // After the commit, not beside the write: a frame sent from inside the
   // transaction could reach a tab whose refetch still reads the old ordering,
   // and a rolled-back turn would announce a move that never happened.
   publishChatListInvalidation(input.userId);
+  return stored;
 }
 
 /**

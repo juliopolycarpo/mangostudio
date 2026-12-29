@@ -64,7 +64,13 @@ function makeDb(onInsert?: ActivityInsertCapture['onInsert']): Record<string, un
     insertInto: (table: string) => ({
       values: (values: unknown) => {
         onInsert?.(table, values);
-        return { execute: () => Promise.resolve() };
+        return {
+          execute: () => Promise.resolve(),
+          // `insertMessage` reads back the time SQLite stored the row under.
+          returning: () => ({
+            executeTakeFirstOrThrow: () => Promise.resolve({ timestamp: Date.now() }),
+          }),
+        };
       },
     }),
     updateTable: () => makeChain({ numUpdatedRows: 1n }),

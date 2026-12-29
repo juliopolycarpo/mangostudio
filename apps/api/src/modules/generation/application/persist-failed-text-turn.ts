@@ -52,7 +52,7 @@ export async function persistFailedTextTurn(
       agentId: 'default',
     });
     const parts: MessagePart[] = aborted ? [] : [{ type: 'error', text: message }];
-    // Strictly after the prompt, so a same-millisecond failure still sorts below it.
+    // Keeps the duration positive when the clock was set back during the turn.
     const aiTimestamp = Math.max(Date.now(), input.startTime + 1);
     refreshTurnCheckpointPart(checkpoint, { text: '', parts, providerState: null }, aiTimestamp, {
       force: true,
@@ -60,7 +60,7 @@ export async function persistFailedTextTurn(
       reasonCode,
     });
 
-    await persistAiResponse(
+    const storedAt = await persistAiResponse(
       {
         id: aiMsgId,
         chatId: input.chatId,
@@ -73,7 +73,7 @@ export async function persistFailedTextTurn(
       },
       db
     );
-    await updateChatAfterTurn(input.chatId, input.userId, aiTimestamp, db, {
+    await updateChatAfterTurn(input.chatId, input.userId, storedAt, db, {
       bestEffort: true,
     });
   } catch (error) {
