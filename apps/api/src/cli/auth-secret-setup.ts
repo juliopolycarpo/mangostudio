@@ -15,6 +15,7 @@ import {
   getConfigEnvFilePath,
   resetConfig,
 } from '../lib/config';
+import { isStandaloneExecutable } from '../lib/runtime-paths';
 import { readUtf8FileOrNull, SECRET_FILE_MODE, writeFileAtomic } from '../lib/safe-file';
 import { readTomlDocument } from '../lib/toml';
 import { editTomlFile } from '../lib/toml-edit';
@@ -40,6 +41,7 @@ export interface AuthSecretSetupDeps {
   askStorageTarget?: (options: AuthSecretStorageOptions) => Promise<AuthSecretStorageTarget>;
   generateSecret?: () => string;
   isInteractive?: () => boolean;
+  isStandalone?: () => boolean;
   log?: (message: string) => void;
 }
 
@@ -70,7 +72,9 @@ async function chooseStorageTarget(
   deps: AuthSecretSetupDeps
 ): Promise<AuthSecretStorageTarget> {
   if (isInteractive(deps)) return (deps.askStorageTarget ?? askStorageTarget)(options);
-  if (!deps.storeWithoutAsking) throw new CliError(buildInteractiveSetupMessage(message, options));
+  if (!deps.storeWithoutAsking) {
+    throw new CliError(buildInteractiveSetupMessage(message, options, deps));
+  }
   // A deployment that passes the variable means to set the secret itself. A stored one would hide
   // the empty value, and sign everyone out once the deployment is corrected.
   if (process.env.BETTER_AUTH_SECRET !== undefined) {
@@ -131,8 +135,15 @@ function buildManualSetupMessage(message: string, options: AuthSecretStorageOpti
   return `${message} Set BETTER_AUTH_SECRET in ${options.envPath} or auth.secret in ${options.tomlPath}.`;
 }
 
-function buildInteractiveSetupMessage(message: string, options: AuthSecretStorageOptions): string {
-  return `${buildManualSetupMessage(message, options)} Run mangostudio serve in an interactive terminal to generate one automatically.`;
+function buildInteractiveSetupMessage(
+  message: string,
+  options: AuthSecretStorageOptions,
+  deps: AuthSecretSetupDeps
+): string {
+  // A source checkout has no `mangostudio` command; its server is `bun run dev`.
+  const standalone = deps.isStandalone?.() ?? isStandaloneExecutable();
+  const serve = standalone ? 'mangostudio serve' : 'bun run dev';
+  return `${buildManualSetupMessage(message, options)} Run ${serve} in an interactive terminal to generate one automatically.`;
 }
 
 function isInteractive(deps: AuthSecretSetupDeps): boolean {

@@ -122,6 +122,22 @@ describe('ensureServeAuthSecret', () => {
     await expect(result).rejects.toThrow(/interactive terminal/);
     expect(existsSync(ENV_PATH)).toBe(false);
   });
+
+  it.each([
+    { from: 'a source checkout', standalone: false, command: 'bun run dev' },
+    { from: 'the compiled hub', standalone: true, command: 'mangostudio serve' },
+  ])('names the command $from has to generate one', async ({ standalone, command }) => {
+    loadMissingAuthSecretConfig();
+
+    const result = ensureServeAuthSecret({
+      isInteractive: () => false,
+      isStandalone: () => standalone,
+    });
+
+    await expect(result).rejects.toThrow(
+      `Run ${command} in an interactive terminal to generate one automatically.`
+    );
+  });
 });
 
 describe('ensureServeAuthSecret without a terminal, for setup', () => {
