@@ -118,6 +118,11 @@ export function assertNoUnexpectedArguments(positional: string[]): void {
   }
 }
 
+type ScriptArgsOptions = Pick<ParseArgsOptions, 'booleanFlags' | 'valueFlags'> & {
+  /** Positional arguments the script takes; none unless it says so. */
+  maxPositionals?: number;
+};
+
 /**
  * Parse the arguments of a script that has no workspace selection. Unlike
  * `parseArgs` it refuses the scope flags (`--api`, `--all`, …) and anything else
@@ -126,20 +131,40 @@ export function assertNoUnexpectedArguments(positional: string[]): void {
  * // Usage: const { flags, values } = parseScriptArgs({ valueFlags: ['--dist'] }, USAGE);
  */
 export function parseScriptArgs(
-  options: Pick<ParseArgsOptions, 'booleanFlags' | 'valueFlags'>,
+  options: ScriptArgsOptions,
   usage: string,
   args: readonly string[] = process.argv.slice(2)
-): Pick<ParsedArgs, 'flags' | 'values'> {
+): Pick<ParsedArgs, 'flags' | 'values' | 'positional'> {
   const { flags, values, positional, usedDefaultSelection } = parseArgs(options, args);
   if (flags['--help']) {
     console.log(usage);
     process.exit(0);
   }
-  if (positional.length > 0 || !usedDefaultSelection) {
+  // `parseArgs` leaves a flag it does not know among the positionals.
+  const unknown = positional.filter((arg) => arg.startsWith('-'));
+  const tooMany = positional.length > (options.maxPositionals ?? 0);
+  if (unknown.length > 0 || tooMany || !usedDefaultSelection) {
     const refused = positional.length > 0 ? positional : args;
     throw new Error(`Unknown or incomplete argument(s): ${refused.join(' ')}\n${usage}`);
   }
-  return { flags, values };
+  return { flags, values, positional };
+}
+
+/**
+ * `parseScriptArgs` for a script a person runs: a refused argument ends the run
+ * with the message and no stack trace.
+ * // Usage: const { flags } = parseScriptArgsOrExit({}, 'Usage: bun run verify');
+ */
+export function parseScriptArgsOrExit(
+  options: ScriptArgsOptions,
+  usage: string,
+  args?: readonly string[]
+): ReturnType<typeof parseScriptArgs> {
+  try {
+    return parseScriptArgs(options, usage, args);
+  } catch (caught) {
+    fatal(caught instanceof Error ? caught.message : String(caught));
+  }
 }
 
 /** Read and trim a required environment variable, throwing when it is unset or blank. */

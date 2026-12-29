@@ -122,11 +122,14 @@ const LINE_PREVIEW_LENGTH = 160;
 /**
  * Finds the modules of an unminified bundle that name one of `features`, with the first line that does. Bun starts each module of
  * such a bundle with a `// path/to/module.ts` comment, which is where `module` comes from.
+ * `modulePaths` is the bundle's metafile inputs: given them, a comment that names no input is
+ * ordinary source text and starts no module.
  * @example findTrimmedFeatureUses("// src/a.ts\nBun.sql`select 1`;", ['sql'])[0]?.module // 'src/a.ts'
  */
 export function findTrimmedFeatureUses(
   bundle: string,
-  features: readonly Bun.Build.TrimFeature[]
+  features: readonly Bun.Build.TrimFeature[],
+  modulePaths?: Iterable<string>
 ): TrimmedFeatureUse[] {
   const searched = TRIMMED_HUB_FEATURES.filter(({ feature }) => features.includes(feature)).map(
     (entry) => ({ ...entry, patterns: usagePatterns(entry) })
@@ -139,7 +142,7 @@ export function findTrimmedFeatureUses(
   }
 
   const uses: TrimmedFeatureUse[] = [];
-  for (const { module, source } of bundledModules(bundle)) {
+  for (const { module, source } of bundledModules(bundle, modulePaths)) {
     for (const { feature, patterns, toleratedIn } of searched) {
       if (toleratedIn?.test(module)) continue;
       for (const pattern of patterns) {
@@ -159,16 +162,36 @@ export function findTrimmedFeatureUses(
   return uses;
 }
 
+/**
+ * The comment above a module. A path with a non-ASCII character is written as a block comment, and
+ * any path may hold spaces.
+ */
+const MODULE_COMMENT =
+  /^[ \t]*\/(?:\/ (.+\.(?:[cm]?[jt]sx?|json))|\* (.+\.(?:[cm]?[jt]sx?|json)) \*\/)$/gm;
+
 /** Splits an unminified bundle at the comments Bun writes above each module. */
-function bundledModules(bundle: string): { module: string; source: string }[] {
-  const header = /^[ \t]*\/\/ (\S+\.(?:[cm]?[jt]sx?|json))$/gm;
+function bundledModules(
+  bundle: string,
+  modulePaths?: Iterable<string>
+): { module: string; source: string }[] {
+  const slashed = (path: string) => path.replaceAll('\\', '/');
+  const known = modulePaths && new Set(Array.from(modulePaths, slashed));
   const modules: { module: string; source: string }[] = [];
   let module = '(bundle prelude)';
   let start = 0;
-  for (const match of bundle.matchAll(header)) {
+  for (const match of bundle.matchAll(MODULE_COMMENT)) {
+    const path = match[1] ?? match[2] ?? '';
+    if (known && !known.has(slashed(path))) continue;
     modules.push({ module, source: bundle.slice(start, match.index) });
-    module = match[1] ?? module;
+    module = path;
     start = match.index + match[0].length;
+  }
+  // Without them every line belongs to the prelude, and each tolerated use would be reported there.
+  if (modules.length === 0) {
+    throw new Error(
+      'hub trim: module comments missing; expected a "// <module path>" comment above each bundled ' +
+        `module | received: none in ${bundle.length} characters of bundle`
+    );
   }
   modules.push({ module, source: bundle.slice(start) });
   return modules;
@@ -191,6 +214,7 @@ export async function assertTrimmedFeaturesUnused(config: Bun.BuildConfig): Prom
     // Names and module comments are what the scan reads.
     minify: false,
     sourcemap: 'none',
+    metafile: true,
     throw: false,
   } as Bun.BuildConfig);
   const entry = bundled.outputs.find((output) => output.kind === 'entry-point');
@@ -199,7 +223,11 @@ export async function assertTrimmedFeaturesUnused(config: Bun.BuildConfig): Prom
       `hub trim: expected the hub to bundle | received: ${bundled.logs.map(String).join('\n') || 'no entry point'}`
     );
   }
-  const uses = findTrimmedFeatureUses(await entry.text(), features);
+  const uses = findTrimmedFeatureUses(
+    await entry.text(),
+    features,
+    Object.keys(bundled.metafile?.inputs ?? {})
+  );
   if (uses.length === 0) return;
   const listed = uses.map(({ feature, module, line }) => `  ${feature}: ${module}: ${line}`);
   throw new Error(

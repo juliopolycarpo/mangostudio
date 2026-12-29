@@ -33,7 +33,8 @@
       "type": "bun",
       "request": "launch",
       "name": "API: Debug Server",
-      "program": "${workspaceFolder}/apps/api/src/index.ts",
+      "program": "${workspaceFolder}/apps/api/src/dev.ts",
+      "args": ["serve"],
       "cwd": "${workspaceFolder}/apps/api",
       "env": {
         "NODE_ENV": "development"
@@ -42,11 +43,11 @@
     },
     {
       "type": "bun",
-      "request": "launch",
+      "request": "attach",
       "name": "API: Debug Current Test",
-      "program": "${workspaceFolder}/apps/api/node_modules/.bin/vitest",
-      "args": ["--run", "${relativeFile}"],
-      "cwd": "${workspaceFolder}/apps/api"
+      "url": "ws://localhost:6499/",
+      "preLaunchTask": "API: Start Test Debugger (attach)",
+      "stopOnEntry": false
     },
     {
       "type": "bun",

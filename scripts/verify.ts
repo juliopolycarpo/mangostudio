@@ -1,8 +1,8 @@
+import { parseScriptArgsOrExit } from './lib/args';
 import { ROOT_DIR } from './lib/config';
 import { exitWithResults, header, info, runCommand, type RunResult } from './lib/runner';
 
-function printHelp(): never {
-  console.log(`Usage: bun run verify
+const USAGE = `Usage: bun run verify
 
 Runs the local gate: check → test --coverage → build --all.
 Stops on first failure.
@@ -16,13 +16,9 @@ Run smoke jobs separately:
   - Binary smoke:   bun scripts/test-build.ts
 
 Flags:
-  --help   Show this help message`);
-  process.exit(0);
-}
+  --help   Show this help message`;
 
-if (process.argv.includes('--help')) {
-  printHelp();
-}
+parseScriptArgsOrExit({}, USAGE);
 
 header('Verify (local check/coverage/build gate)');
 

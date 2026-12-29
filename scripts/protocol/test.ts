@@ -14,6 +14,7 @@
  * bun ./scripts/protocol/test.ts --ts-only -- --test-name-pattern codec
  */
 
+import { parseScriptArgsOrExit } from '../lib/args';
 import { ROOT_DIR } from '../lib/config';
 import { exitWithResults, runCommand, type RunResult, runSequential } from '../lib/runner';
 import { protocolTestTasks } from './tasks';
@@ -21,6 +22,11 @@ import { protocolTestTasks } from './tasks';
 const separator = process.argv.indexOf('--');
 const args = process.argv.slice(2, separator === -1 ? undefined : separator);
 const bunTestArgs = separator === -1 ? [] : process.argv.slice(separator + 1);
+parseScriptArgsOrExit(
+  { booleanFlags: ['--ts-only', '--rs-only'] },
+  'Usage: bun run protocol:test [--ts-only | --rs-only] [-- <bun test arguments>]',
+  args
+);
 
 const tasks: Array<() => Promise<RunResult>> = protocolTestTasks(args, bunTestArgs).map(
   (task) => () =>

@@ -78,8 +78,8 @@ async function runProtocolCli(entrypoint: string, args: string[] = []) {
   return { ...result, calls };
 }
 
-test('the public protocol CLI cannot skip typechecking through an undocumented argument', async () => {
-  const result = await runProtocolCli('check.ts', ['--ts-only', '--skip-typecheck']);
+test('the public protocol CLI typechecks and scans cycles', async () => {
+  const result = await runProtocolCli('check.ts', ['--ts-only']);
   expect(result.exitCode, result.stdout + result.stderr).toBe(0);
   const workspace = result.calls.filter((call) => call.tool === 'turbo');
   expect(workspace).toHaveLength(1);
@@ -96,6 +96,13 @@ test('the public protocol CLI cannot skip typechecking through an undocumented a
       .map((call) => call.args.slice(1)),
     'expected one direct protocol cycle scan over packages/protocol'
   ).toEqual([['packages/protocol']]);
+});
+
+test('the public protocol CLI cannot skip typechecking through an undocumented argument', async () => {
+  const result = await runProtocolCli('check.ts', ['--ts-only', '--skip-typecheck']);
+  expect(result.stderr).toContain('Unknown or incomplete argument(s): --skip-typecheck');
+  expect(result.exitCode).not.toBe(0);
+  expect(result.calls).toEqual([]);
 });
 
 test('root Check selects the ordinary or canonical-report supervised companion', () => {

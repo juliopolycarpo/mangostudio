@@ -98,6 +98,9 @@ bun run verify   # sequência local: check → test --coverage → build --all
 bun run build
 ```
 
+O primeiro `bun run check` de cada checkout ou worktree precisa de rede: ele baixa do GitHub as
+ferramentas fixadas de lint de workflows para `.mango/artifacts/tools/`.
+
 `verify` omite a suíte de testes TypeScript do protocolo na fase de cobertura; adicione
 `bun run protocol:test --ts-only`. Rust, checks completos do protocolo e smoke hospedado têm
 comandos separados no [checklist de validação](../reference/testing.md#checklist-de-verificação).

@@ -28,6 +28,7 @@ describe('parseScriptArgs', () => {
     expect(parseScriptArgs(options, 'Usage: x', ['--json', '--dist', 'out'])).toEqual({
       flags: { '--json': true },
       values: { '--dist': 'out' },
+      positional: [],
     });
   });
 
@@ -39,6 +40,23 @@ describe('parseScriptArgs', () => {
     ['--all', ['--all'], '--all'],
   ])('refuses %s and prints the usage', (_name, args, refused) => {
     expect(() => parseScriptArgs(options, 'Usage: x', args)).toThrow(
+      `Unknown or incomplete argument(s): ${refused}\nUsage: x`
+    );
+  });
+});
+
+describe('parseScriptArgs positionals', () => {
+  test('returns up to the number the script takes', () => {
+    expect(parseScriptArgs({ maxPositionals: 1 }, 'Usage: x', ['1.2.3']).positional).toEqual([
+      '1.2.3',
+    ]);
+  });
+
+  test.each([
+    ['a second one', ['1.2.3', 'extra'], '1.2.3 extra'],
+    ['a flag in its place', ['--dry-run'], '--dry-run'],
+  ])('refuses %s', (_name, args, refused) => {
+    expect(() => parseScriptArgs({ maxPositionals: 1 }, 'Usage: x', args)).toThrow(
       `Unknown or incomplete argument(s): ${refused}\nUsage: x`
     );
   });
