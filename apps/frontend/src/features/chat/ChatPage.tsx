@@ -48,6 +48,8 @@ interface ChatPageProps {
   seedContextInfo?: (chatId: string, info: ContextInfo) => void;
   contextSettings: ContextSettings;
   isContextActionPending: boolean;
+  /** Names the chat in the toasts of an action that can end after it was left. */
+  chatTitle?: string;
   onCompactCurrentChat: () => Promise<void>;
   onStartSummarizedChat: () => Promise<string | undefined>;
   imageToolIntent: boolean;
@@ -138,6 +140,7 @@ export function ChatPage({
   isContextActionPending,
   onCompactCurrentChat,
   onStartSummarizedChat,
+  chatTitle,
   imageToolIntent,
   onImageToolIntentChange,
   activeModel = null,
@@ -204,6 +207,7 @@ export function ChatPage({
   const contextActionUnavailable = isModelResolving || replyRunning;
   const contextControls = useChatContextControls({
     chatId,
+    chatTitle,
     contextInfo,
     contextSettings,
     // Not a reply this page only follows: every open page would then summarize

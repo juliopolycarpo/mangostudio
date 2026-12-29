@@ -155,6 +155,7 @@ export function useAppState() {
     setChatSearchText: chats.setChatSearchText,
     pinnedChat: chats.pinnedChat,
     currentChatId: chats.currentChatId,
+    currentChatTitle: currentChat?.title,
     currentEnvironmentId: currentChat?.environmentId ?? null,
     catalog: catalog.catalog,
     settings,

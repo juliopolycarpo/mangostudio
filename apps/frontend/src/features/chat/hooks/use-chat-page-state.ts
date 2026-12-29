@@ -217,6 +217,7 @@ interface UseChatContextControlsParams {
   readonly contextSettings: ContextSettings;
   /** This page is streaming a reply of this chat right now. Arms the automatic action. */
   readonly isReplyInProgress: boolean;
+  readonly chatTitle?: string;
   /** The last reply in the transcript, whoever started it. Another one disarms the action. */
   readonly newestReplyId: string | undefined;
   /** Holds the automatic action; it runs once this clears. */
@@ -228,6 +229,7 @@ interface UseChatContextControlsParams {
 
 export function useChatContextControls({
   chatId,
+  chatTitle,
   contextInfo,
   contextSettings,
   isReplyInProgress,
@@ -283,14 +285,23 @@ export function useChatContextControls({
       ? t.chat.context.danger
       : t.chat.context.warning;
 
+  // Each action binds the title it started with: the user may be elsewhere when it ends.
+  const nameChat = useCallback(
+    (message: string) =>
+      chatTitle
+        ? formatMessage(t.chat.context.namedNotice, { title: chatTitle, message })
+        : message,
+    [chatTitle, t]
+  );
+
   const handleCompactClick = useCallback(async () => {
     try {
       await onCompactCurrentChat();
-      toast(t.chat.context.compactedSuccess, 'success');
+      toast(nameChat(t.chat.context.compactedSuccess), 'success');
     } catch (error) {
-      toast(resolveApiErrorMessage(error, t.chat.context.compactFailed), 'error');
+      toast(nameChat(resolveApiErrorMessage(error, t.chat.context.compactFailed)), 'error');
     }
-  }, [onCompactCurrentChat, t, toast]);
+  }, [onCompactCurrentChat, nameChat, t, toast]);
 
   const handleSummarizedChatClick = useCallback(async () => {
     try {
@@ -302,9 +313,9 @@ export function useChatContextControls({
         'success'
       );
     } catch (error) {
-      toast(resolveApiErrorMessage(error, t.chat.context.summarizedChatFailed), 'error');
+      toast(nameChat(resolveApiErrorMessage(error, t.chat.context.summarizedChatFailed)), 'error');
     }
-  }, [onStartSummarizedChat, t, toast]);
+  }, [onStartSummarizedChat, nameChat, t, toast]);
 
   useEffect(() => {
     if (!isAutoActionDue || isContextActionBlocked) return;

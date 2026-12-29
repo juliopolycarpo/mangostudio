@@ -256,6 +256,22 @@ describe('ChatPage before the model catalog answers', () => {
     expect(await screen.findByText(reason)).toBeInTheDocument();
   });
 
+  it.each([
+    ['succeeds', () => Promise.resolve(), en.chat.context.compactedSuccess],
+    ['fails', () => Promise.reject(new ApiError({ error: 'No credit.' })), 'No credit.'],
+  ] as const)('names the chat when its compaction %s', async (_outcome, action, message) => {
+    renderAfterWatchedReply({
+      chatTitle: 'Release notes',
+      contextSettings: {
+        ...DEFAULT_CONTEXT_SETTINGS,
+        compactionBehavior: 'auto_compact_current_chat',
+      },
+      onCompactCurrentChat: action,
+    });
+
+    expect(await screen.findByText(`“Release notes”: ${message}`)).toBeInTheDocument();
+  });
+
   it('holds an automatic compaction until the model resolves, then runs it', async () => {
     const auto = {
       ...DEFAULT_CONTEXT_SETTINGS,

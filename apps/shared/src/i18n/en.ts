@@ -301,6 +301,7 @@ export const messages: CoreMessages = {
       summarizedChatReady: 'Summarized chat started from “{title}”',
       compactFailed: 'Failed to compact chat',
       summarizedChatFailed: 'Failed to start summarized chat',
+      namedNotice: '“{title}”: {message}',
     },
     recovery: {
       title: 'Agent turn interrupted',
