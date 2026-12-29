@@ -8,6 +8,7 @@ import type { ProcessEntry } from '../../support/external-agents/process-tree';
 import {
   createManagedProcessFixture,
   type ManagedProcessFixture,
+  shellRemovalError,
 } from '../../support/fixtures/managed-process';
 import { createReleaseDiagnostics } from '../../support/fixtures/managed-process-diagnostics';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
@@ -251,6 +252,36 @@ describe('createManagedProcessFixture', () => {
     await expect(fixture.cleanup()).rejects.toThrow('removal denied');
     expect(calls).toBe(1);
     expect(existsSync(fixture.tempDir)).toBe(true);
+  });
+
+  it('waits for a file that another program still holds', async () => {
+    let refusals = 0;
+    const fixture = await createFixture({
+      removeTempDir: async (path) => {
+        if (refusals++ === 0) {
+          throw shellRemovalError(`rm: ${join(path, 'device-id.tmp')}: Device or resource busy\n`);
+        }
+        await removeFixtureDir({ role: 'managed-process', path });
+      },
+    });
+
+    await fixture.cleanup();
+
+    await fixture.assertReleased();
+    expect(refusals, 'attempts').toBe(2);
+  });
+
+  it.each([
+    ['Device or resource busy', 'EBUSY'],
+    ['Operation not permitted', 'EPERM'],
+    ['Directory not empty', 'ENOTEMPTY'],
+    ['Permission denied', undefined],
+  ])('reads "%s" from the shell as %s', (text, code) => {
+    const error = shellRemovalError(`rm: a.tmp: ${text}\n`);
+    expect({ code: error.code, message: error.message }).toEqual({
+      code,
+      message: `rm: a.tmp: ${text}`,
+    });
   });
 
   it('rejects a remover that resolves with the same empty root still present', async () => {

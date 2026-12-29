@@ -63,7 +63,7 @@ async function describeWindowsHolders(path: string): Promise<string> {
   }
 }
 
-const defaultRemovalRetryDependencies: RemovalRetryDependencies = {
+export const defaultRemovalRetryDependencies: RemovalRetryDependencies = {
   // eslint-disable-next-line no-restricted-syntax -- the retry loop removeFixtureDir delegates to.
   remove: (path) => rm(path, { recursive: true, force: true }),
   sleep: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
