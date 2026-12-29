@@ -1,6 +1,4 @@
-import { afterEach, beforeEach, spyOn } from 'bun:test';
-
-import { bunSecretStore } from '../../../src/services/secret-store/store';
+import { replaceOsKeychainForTest } from '../../../src/services/secret-store/store';
 import { InMemorySecretStore } from './mock-secret-store';
 
 /** A keychain that keeps what it holds but can refuse to store or to remove. */
@@ -19,30 +17,24 @@ export class RefusableSecretStore extends InMemorySecretStore {
   }
 }
 
+let keychain = new RefusableSecretStore();
+
 /**
- * Puts a fake behind the hub's shared secret store for every test in the file.
+ * The keychain of the running test, in memory. It starts empty and answering.
  *
  * @example
- * const keychain = useAppSecretStore();
- * keychain().refusesWrites = true;
+ * testKeychain().refusesWrites = true;
  */
-export function useAppSecretStore(): () => RefusableSecretStore {
-  let fake: RefusableSecretStore;
-  let restores: Array<() => void> = [];
+export function testKeychain(): RefusableSecretStore {
+  return keychain;
+}
 
-  beforeEach(() => {
-    const keychain = new RefusableSecretStore();
-    fake = keychain;
-    const spies = [
-      spyOn(bunSecretStore, 'isAvailable').mockImplementation(() => keychain.isAvailable()),
-      spyOn(bunSecretStore, 'getSecret').mockImplementation((s) => keychain.getSecret(s)),
-      spyOn(bunSecretStore, 'setSecret').mockImplementation((s, v) => keychain.setSecret(s, v)),
-      spyOn(bunSecretStore, 'deleteSecret').mockImplementation((s) => keychain.deleteSecret(s)),
-    ];
-    restores = spies.map((spy) => () => spy.mockRestore());
+/** Replaces the OS keychain with an empty one. The preload does this; a test need not. */
+export function installEmptyTestKeychain(): void {
+  keychain = new RefusableSecretStore();
+  replaceOsKeychainForTest({
+    get: (secret) => keychain.getSecret(secret),
+    set: ({ value, ...secret }) => keychain.setSecret(secret, value),
+    delete: (secret) => keychain.deleteSecret(secret),
   });
-  afterEach(() => {
-    for (const restore of restores) restore();
-  });
-  return () => fake;
 }

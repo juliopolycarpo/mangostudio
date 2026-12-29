@@ -10,11 +10,7 @@ import type { Database } from '../../../db/types';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { mcpEnvSecrets, mcpHeaderSecrets } from '../../../services/mcp/mcp-secret-bundle';
 import { runtimeTokenDescriptor } from '../../../services/runtime-client/runtime-token-secrets';
-import {
-  bunSecretStore,
-  type SecretDescriptor,
-  type SecretStore,
-} from '../../../services/secret-store/store';
+import { bunSecretStore, type SecretDescriptor } from '../../../services/secret-store/store';
 import { removeConnector } from '../../connectors/application/remove-connector';
 import { getChatGptTokenService } from '../../connectors/infrastructure/chatgpt/token-service';
 import { connectorSecretDescriptor } from '../../connectors/infrastructure/secret-persistence';
@@ -77,16 +73,15 @@ async function deleteUsageHistory(db: Kysely<Database>, userId: string): Promise
  */
 export async function removeAccountSecrets(
   db: Kysely<Database>,
-  userId: string,
-  store: SecretStore = bunSecretStore
+  userId: string
 ): Promise<string[]> {
   // The use cases below ignore a keychain that refuses, since they can be repeated.
   // Here the row that names the secret goes, so it has to be gone for certain.
-  const keychain = await store.isAvailable();
+  const keychain = await bunSecretStore.isAvailable();
   const forget = async (what: string, descriptor: SecretDescriptor): Promise<void> => {
     try {
       if (!keychain) throw new Error('the keychain does not answer');
-      await store.deleteSecret(descriptor);
+      await bunSecretStore.deleteSecret(descriptor);
     } catch (error) {
       throw new AccountKeyNotRemovedError(what, error);
     }

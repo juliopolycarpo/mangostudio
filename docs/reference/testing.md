@@ -1639,6 +1639,12 @@ API support lives in `apps/api/tests/support/`:
   `useProviderOverride()` registers a fake for one test and puts the real provider back
 - `mocks/` — fake collaborators (secret store, etc.)
 
+No API test reaches the OS keychain. The bootstrap puts an empty in-memory keychain where
+`Bun.secrets` is and replaces it after every test, so a test seeds it in `beforeEach` or in its
+own body, and drives failures through `testKeychain()` from `mocks/app-secret-store.ts`
+(`available`, `refusesWrites`, `refusesRemovals`). A hub spawned by a test loads no preload;
+give it `MANGO_SECRET_STORE_UNSAFE_FILE_FALLBACK_DIR` inside its temporary home.
+
 #### Test isolation
 
 The bootstrap points the config singleton at an in-memory database and a managed temp
