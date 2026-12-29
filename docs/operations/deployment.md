@@ -8,11 +8,19 @@ Release images are published to GitHub Container Registry. The default image is
 Debian Bookworm; Alpine images use the `-alpine` version suffix:
 
 ```bash
-docker run -p 3001:3001 \
+# Once. Keep this file: the container does not start without the secret, and a new one signs
+# everyone out.
+(umask 077 && echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" > mangostudio.env)
+
+docker run -d --name mangostudio \
+  -p 3001:3001 \
   -v mango-data:/data \
-  -e BETTER_AUTH_SECRET="$(openssl rand -base64 32)" \
+  --env-file mangostudio.env \
   -e GEMINI_API_KEY="your-key" \
   ghcr.io/juliopolycarpo/mangostudio:0.1.0
+
+# Stop. The extra seconds let a running reply finish.
+docker stop -t 20 mangostudio
 ```
 
 The image sets `HOME=/data`, so the default runtime files live under the mounted
@@ -67,19 +75,40 @@ Compose example:
 services:
   mangostudio:
     image: ghcr.io/juliopolycarpo/mangostudio:0.1.0
+    stop_grace_period: 20s
     ports:
       - "3001:3001"
     volumes:
       - mango-data:/data
     environment:
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
-      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?put it in .env beside this file}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       API_PORT: "3001"
       DATABASE_PATH: /data/.mango/database.sqlite
 
 volumes:
   mango-data:
 ```
+
+Compose reads `.env` beside the file. Write `BETTER_AUTH_SECRET=<value>` there once, and keep it.
+
+### Upgrade and roll back
+
+To upgrade, pull the new image, then stop and remove the container and run it again with the same
+volume and the same secret:
+
+```bash
+docker pull ghcr.io/juliopolycarpo/mangostudio:<version>
+docker stop -t 20 mangostudio
+docker rm mangostudio
+```
+
+With Compose, change the tag and run `docker compose up -d`.
+
+A new version can change the database when it starts, and an older one cannot open the changed
+database. Going back to an older tag then also means putting back the copy the hub saved before the
+change, in `/data/.mango/database-copies`. See
+[Database copies made before an update](backup.md#database-copies-made-before-an-update).
 
 ### Process model
 

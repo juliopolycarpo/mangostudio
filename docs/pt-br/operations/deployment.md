@@ -8,12 +8,48 @@ Imagens de release são publicadas no GitHub Container Registry. A imagem padrã
 usa Debian Bookworm; imagens Alpine usam o sufixo `-alpine`:
 
 ```bash
-docker run -p 3001:3001 \
+# Uma vez só. Guarde este arquivo: o container não inicia sem o segredo, e um segredo novo
+# desconecta todos.
+(umask 077 && echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" > mangostudio.env)
+
+docker run -d --name mangostudio \
+  -p 3001:3001 \
   -v mango-data:/data \
-  -e BETTER_AUTH_SECRET="$(openssl rand -base64 32)" \
+  --env-file mangostudio.env \
   -e GEMINI_API_KEY="sua-chave" \
   ghcr.io/juliopolycarpo/mangostudio:0.1.0
+
+# Parar. Os segundos a mais deixam uma resposta em andamento terminar.
+docker stop -t 20 mangostudio
 ```
+
+Com Compose:
+
+```yaml
+services:
+  mangostudio:
+    image: ghcr.io/juliopolycarpo/mangostudio:0.1.0
+    stop_grace_period: 20s
+    ports:
+      - "3001:3001"
+    volumes:
+      - mango-data:/data
+    environment:
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?coloque no .env ao lado deste arquivo}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+
+volumes:
+  mango-data:
+```
+
+O Compose lê o `.env` ao lado do arquivo. Escreva ali `BETTER_AUTH_SECRET=<valor>` uma vez e guarde.
+
+Para atualizar, baixe a imagem nova, pare e remova o container e execute-o de novo com o mesmo
+volume e o mesmo segredo (`docker pull`, `docker stop -t 20 mangostudio`, `docker rm mangostudio`).
+Com Compose, troque a tag e execute `docker compose up -d`. Uma versão nova pode alterar o banco ao
+iniciar, e uma versão antiga não abre o banco alterado. Voltar para uma tag antiga exige então
+repor a cópia que o hub salvou antes da alteração, em `/data/.mango/database-copies`. Veja
+[as cópias do banco feitas antes de uma atualização](backup.md#cópias-do-banco-feitas-antes-de-uma-atualização).
 
 A imagem define `HOME=/data`, então os arquivos de runtime padrão ficam no volume
 montado (`/data/.mango/…`). O container escuta em todas as interfaces, e a primeira
