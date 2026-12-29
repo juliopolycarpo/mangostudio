@@ -164,26 +164,42 @@ fn parse_nvm_version(nvm_script: &str) -> Option<String> {
     normalize_node_version(captures.get(1)?.as_str())
 }
 
-/// nvm has no `win32` build; the root is always `NVM_DIR`, or `~/.nvm`,
-/// whichever actually holds `nvm.sh`.
-async fn resolve_nvm_root(fs: &dyn NvmFileSystem, path_env: &PathEnv) -> Option<String> {
+/// Every directory nvm may be in, as `(root, script)`: `NVM_DIR`, then `~/.nvm`.
+/// The first one whose script exists is the one in use. None on Windows, which
+/// nvm has no build for. The detector and the toolchain of a command share it.
+///
+/// # Example
+///
+/// ```
+/// use mangostudio_runtime_cold::probing::detection::nvm::nvm_root_candidates;
+/// use mangostudio_runtime_cold::probing::detection::path_env::PathEnv;
+///
+/// let env = PathEnv { platform: "linux".into(), home_dir: "/home/a".into(), ..PathEnv::default() };
+/// assert_eq!(
+///     nvm_root_candidates(&env),
+///     vec![("/home/a/.nvm".to_string(), "/home/a/.nvm/nvm.sh".to_string())]
+/// );
+/// ```
+#[must_use]
+pub fn nvm_root_candidates(path_env: &PathEnv) -> Vec<(String, String)> {
     if path_env.is_windows() {
-        return None;
+        return Vec::new();
     }
-
-    let configured_root = path_env.non_blank_var("NVM_DIR");
+    let configured_root = path_env.non_blank_var("NVM_DIR").map(str::to_string);
     let default_root = join_path(&path_env.platform, &[&path_env.home_dir, ".nvm"]);
-    let mut candidates = Vec::new();
-    if let Some(configured_root) = configured_root {
-        candidates.push(configured_root.to_string());
-    }
-    if !candidates.contains(&default_root) {
-        candidates.push(default_root);
-    }
+    configured_root
+        .into_iter()
+        .chain([default_root])
+        .map(|root| {
+            let script = join_path(&path_env.platform, &[&root, "nvm.sh"]);
+            (root, script)
+        })
+        .collect()
+}
 
-    for root in candidates {
-        let nvm_sh = join_path(&path_env.platform, &[&root, "nvm.sh"]);
-        if fs.path_exists(&nvm_sh).await {
+async fn resolve_nvm_root(fs: &dyn NvmFileSystem, path_env: &PathEnv) -> Option<String> {
+    for (root, script) in nvm_root_candidates(path_env) {
+        if fs.path_exists(&script).await {
             return Some(root);
         }
     }
@@ -655,22 +671,35 @@ esac
                 node: "auto".to_string(),
                 bun: "auto".to_string(),
             };
-            let path = build(&host, Some(&auto), &fs)["PATH"].clone();
-            let status = detect_nvm(Arc::new(fs), &host, options(&schedule)).await;
+            let fs = Arc::new(fs);
+            // Left in the environment after its folder was moved or removed.
+            for stale_dir in [None, Some("/gone/nvm")] {
+                if let Some(dir) = stale_dir {
+                    host.env.insert("NVM_DIR".to_string(), dir.to_string());
+                }
+                let env = build(&host, Some(&auto), fs.as_ref());
+                let status = detect_nvm(fs.clone(), &host, options(&schedule)).await;
 
-            assert_eq!(
-                status.default_version.as_deref(),
-                expected,
-                "default alias {default_alias:?} in the Toolchains tab"
-            );
-            assert_eq!(
-                path.split(':').next(),
-                Some(expected.map_or("/base".to_string(), |version| {
-                    format!("/home/t/.nvm/versions/node/v{version}/bin")
-                }))
-                .as_deref(),
-                "default alias {default_alias:?} in commands"
-            );
+                assert_eq!(
+                    status.default_version.as_deref(),
+                    expected,
+                    "default alias {default_alias:?} in the Toolchains tab, NVM_DIR {stale_dir:?}"
+                );
+                assert_eq!(
+                    env["PATH"].split(':').next(),
+                    Some(expected.map_or("/base".to_string(), |version| {
+                        format!("/home/t/.nvm/versions/node/v{version}/bin")
+                    }))
+                    .as_deref(),
+                    "default alias {default_alias:?} in commands, NVM_DIR {stale_dir:?}"
+                );
+                if expected.is_some() {
+                    assert_eq!(
+                        env["NVM_DIR"], "/home/t/.nvm",
+                        "NVM_DIR of a command that started with {stale_dir:?}"
+                    );
+                }
+            }
         }
     }
 

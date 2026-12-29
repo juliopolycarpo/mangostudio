@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { lstatSync } from 'node:fs';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import type { InstallPlatform } from '@mangostudio/shared/environments';
 import { AGENT_CLI_DEFINITIONS } from '@mangostudio/shared/environments/detection';
@@ -54,6 +54,8 @@ function invokesWinget(recipe: (typeof INSTALL_RECIPES)[number]): boolean {
 }
 
 describe('install recipes', () => {
+  const makeHome = useFixtureDirs('install-recipes');
+
   it('keeps ids unique, and every recipe carries a timeout and writes', () => {
     expect(new Set(INSTALL_RECIPES.map((recipe) => recipe.id)).size).toBe(INSTALL_RECIPES.length);
     for (const recipe of INSTALL_RECIPES) {
@@ -188,9 +190,39 @@ describe('install recipes', () => {
     // Without it the script hands macOS to Homebrew and fnm lands outside its root.
     expect(script).toContain('--force-install');
     // The dirs are the detector's candidate ladder, not XDG_DATA_HOME.
-    expect(script).toContain('"$HOME/.local/share/fnm"');
-    expect(script).toContain('"$HOME/Library/Application Support/fnm"');
     expect(script).not.toContain('XDG_DATA_HOME');
+  });
+
+  it.skipIf(process.platform === 'win32').each([
+    { name: 'its default for a first install', folders: [], expected: '.local/share/fnm' },
+    { name: 'an older folder in use', folders: ['.fnm'], expected: '.fnm' },
+    {
+      name: 'the older macOS folder in use',
+      folders: ['Library/Application Support/fnm'],
+      expected: 'Library/Application Support/fnm',
+    },
+    {
+      name: 'the default over an older folder, as fnm does',
+      folders: ['.fnm', '.local/share/fnm'],
+      expected: '.local/share/fnm',
+    },
+    { name: 'FNM_DIR over all', folders: ['.fnm'], fnmDir: '/opt/fnm', expected: '/opt/fnm' },
+  ])('installs fnm into $name', async ({ folders, fnmDir = '', expected }) => {
+    const home = makeHome();
+    for (const folder of folders) await mkdir(join(home, folder), { recursive: true });
+    const installer = join(home, 'installer.sh');
+    await writeFile(installer, 'shift $(($# - 1)); printf "%s" "$1"');
+    const argv = getInstallRecipe('fnm.install.official').argv?.(
+      { kind: 'none' },
+      { platform: 'linux', binaryPaths: {} }
+    );
+
+    const { stdout, stderr } = Bun.spawnSync([...(argv ?? []), installer], {
+      env: { PATH: process.env.PATH, HOME: home, FNM_DIR: fnmDir },
+    });
+
+    expect(stderr.toString()).toBe('');
+    expect(stdout.toString()).toBe(resolve(home, expected));
   });
 
   it('copies the fnm install as a tagged, shell-untouching command', () => {
@@ -466,7 +498,6 @@ describe('install recipes', () => {
 
   describe('copyable uninstall commands', () => {
     const NONE = { kind: 'none' } as const;
-    const makeHome = useFixtureDirs('uninstall-command');
 
     async function writeHomeFile(home: string, path: string): Promise<void> {
       await mkdir(dirname(join(home, path)), { recursive: true });

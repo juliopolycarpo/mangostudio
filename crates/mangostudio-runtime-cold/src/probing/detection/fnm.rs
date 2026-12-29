@@ -2,7 +2,7 @@
 //! alias (a symlink rather than a named alias, unlike nvm's), and the
 //! installed-version scan.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::time::SystemTime;
@@ -82,10 +82,10 @@ fn node_binary_path(root: &str, version_dir: &str, platform: &str) -> String {
     }
 }
 
-/// Every directory fnm may call its root, most specific first: `FNM_DIR`,
-/// the platform default (`%APPDATA%\fnm`, `~/Library/Application
-/// Support/fnm` on macOS, `~/.local/share/fnm` elsewhere), then the
-/// pre-XDG `~/.fnm`. One list for the detector and the well-known Node
+/// Every directory fnm may call its root, in the order fnm itself tries them:
+/// `FNM_DIR`, the default (`%APPDATA%\fnm` on Windows, `~/.local/share/fnm`
+/// elsewhere, macOS included), then the older `~/.fnm` and, on macOS,
+/// `~/Library/Application Support/fnm`. One list for the detector and the well-known Node
 /// directories in [`crate::probing::detection::runtime_definitions`], so
 /// no two of them can disagree about where fnm lives on a platform.
 ///
@@ -99,40 +99,37 @@ fn node_binary_path(root: &str, version_dir: &str, platform: &str) -> String {
 /// let env = PathEnv { platform: "darwin".to_string(), home_dir: "/Users/a".to_string(), env: HashMap::new() };
 /// assert_eq!(
 ///     fnm_root_candidates(&env),
-///     vec!["/Users/a/Library/Application Support/fnm".to_string(), "/Users/a/.fnm".to_string()]
+///     vec![
+///         "/Users/a/.local/share/fnm",
+///         "/Users/a/.fnm",
+///         "/Users/a/Library/Application Support/fnm",
+///     ]
 /// );
 /// ```
 #[must_use]
 pub fn fnm_root_candidates(path_env: &PathEnv) -> Vec<String> {
-    let configured_root = path_env.non_blank_var("FNM_DIR").map(str::to_string);
-    let platform_default = if path_env.is_windows() {
-        windows_default_fnm_dir(path_env)
-    } else if path_env.platform == "darwin" {
-        Some(join_path(
-            &path_env.platform,
-            &[&path_env.home_dir, "Library", "Application Support", "fnm"],
-        ))
-    } else {
-        Some(join_path(
-            &path_env.platform,
-            &[&path_env.home_dir, ".local", "share", "fnm"],
-        ))
-    };
-    let legacy_root = if path_env.is_windows() {
-        None
-    } else {
-        Some(join_path(&path_env.platform, &[&path_env.home_dir, ".fnm"]))
-    };
-
-    let mut candidates = Vec::new();
-    for candidate in [configured_root, platform_default, legacy_root]
+    let mut candidates: Vec<String> = path_env
+        .non_blank_var("FNM_DIR")
+        .map(str::to_string)
         .into_iter()
-        .flatten()
-    {
-        if !candidates.contains(&candidate) {
-            candidates.push(candidate);
+        .collect();
+    if path_env.is_windows() {
+        candidates.extend(windows_default_fnm_dir(path_env));
+    } else {
+        let under_home = |parts: &[&str]| {
+            join_path(
+                &path_env.platform,
+                &[&[path_env.home_dir.as_str()], parts].concat(),
+            )
+        };
+        candidates.push(under_home(&[".local", "share", "fnm"]));
+        candidates.push(under_home(&[".fnm"]));
+        if path_env.platform == "darwin" {
+            candidates.push(under_home(&["Library", "Application Support", "fnm"]));
         }
     }
+    let mut seen = HashSet::new();
+    candidates.retain(|candidate| seen.insert(candidate.clone()));
     candidates
 }
 
@@ -147,10 +144,8 @@ pub fn fnm_default_alias_bin_dir(platform: &str, root: &str) -> String {
     }
 }
 
-/// `FNM_DIR` first, then the platform default, then `~/.fnm` — fnm's own
-/// pre-XDG layout — as a legacy fallback. Each candidate has to actually
-/// be on disk: an `FNM_DIR` pointing nowhere must not shadow a real
-/// install sitting at the platform default.
+/// The first of [`fnm_root_candidates`] that is on disk: an `FNM_DIR`
+/// pointing nowhere must not shadow a real install in a default folder.
 async fn resolve_fnm_root(fs: &FnmFileSystem, path_env: &PathEnv) -> Option<String> {
     for root in fnm_root_candidates(path_env) {
         if fs.path_exists(&root).await {
@@ -412,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn fnm_root_candidates_use_the_macos_default_not_the_xdg_one() {
+    fn fnm_root_candidates_on_macos_are_in_the_order_of_fnm() {
         let path_env = PathEnv {
             platform: "darwin".to_string(),
             home_dir: "/Users/t".to_string(),
@@ -422,10 +417,11 @@ mod tests {
         assert_eq!(
             candidates,
             vec![
+                "/Users/t/.local/share/fnm".to_string(),
+                "/Users/t/.fnm".to_string(),
                 "/Users/t/Library/Application Support/fnm".to_string(),
-                "/Users/t/.fnm".to_string()
             ],
-            "expected the macOS fnm default then the legacy root | received {candidates:?}"
+            "expected the XDG default, then the two older roots | received {candidates:?}"
         );
     }
 
