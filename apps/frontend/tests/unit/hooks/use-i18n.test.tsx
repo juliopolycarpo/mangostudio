@@ -16,6 +16,7 @@ import {
   type LocaleDictionaryStore,
   preloadStartupLocale,
 } from '../../../src/lib/locale-dictionaries';
+import { blockBrowserStorage } from '../../support/mocks/fake-blocked-storage';
 import { createFakeDictionaryLoader } from '../../support/mocks/fake-locale-dictionaries';
 
 function Probe() {
@@ -270,5 +271,26 @@ describe('I18nProvider', () => {
     await settle();
 
     expectDocumentLanguage('en');
+  });
+});
+
+describe('I18nProvider with storage blocked', () => {
+  it('still switches locale', async () => {
+    const restore = blockBrowserStorage();
+    try {
+      const { store, ptLoader } = storeWithFakePtLoader();
+      renderProbe(store);
+      await screen.findByTestId('probe-text');
+
+      await act(async () => {
+        screen.getByText('to-pt').click();
+        ptLoader.resolveNext(ptBR);
+        await Promise.resolve();
+      });
+
+      expect((await screen.findByText(ptBR.auth.loginButton)).dataset.testid).toBe('probe-text');
+    } finally {
+      restore();
+    }
   });
 });
