@@ -16,12 +16,18 @@
  * bun ./scripts/protocol/check.ts --ts-only
  */
 
+import { parseScriptArgsOrExit } from '../lib/args';
 import { ROOT_DIR } from '../lib/config';
 import { exitWithResults, runCommand } from '../lib/runner';
 import { runProtocolTasks } from './run-tasks';
 import { protocolCheckTasks } from './tasks';
 
 const args = process.argv.slice(2);
+parseScriptArgsOrExit(
+  { booleanFlags: ['--skip-format', '--ts-only', '--rs-only'] },
+  'Usage: bun run protocol:check [--skip-format] [--ts-only | --rs-only]',
+  args
+);
 
 exitWithResults(
   await runProtocolTasks(protocolCheckTasks(args), (task) =>

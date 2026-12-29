@@ -17,16 +17,19 @@
 import { cp, mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { parseScriptArgsOrExit } from '../lib/args';
 import { ROOT_DIR } from '../lib/config';
 import { assertSafeToDelete } from '../lib/fs-assert';
-import { assertNoUnexpectedArguments, fatal, info, parseArgs, runCommand } from '../lib/runner';
+import { fatal, info, runCommand } from '../lib/runner';
 import { type ProtocolManifest, publishedManifest, type RootCatalogs } from './package-contents';
 
 const PACKAGE_DIR = join(ROOT_DIR, 'packages', 'protocol');
 const DEFAULT_OUT = join(ROOT_DIR, '.mango', 'out', 'protocol');
 
-const { positional, values } = parseArgs({ valueFlags: ['--out'] });
-assertNoUnexpectedArguments(positional);
+const { values } = parseScriptArgsOrExit(
+  { valueFlags: ['--out'] },
+  'Usage: bun run protocol:pack [--out <dir>]'
+);
 const outDir = values['--out'] ? join(ROOT_DIR, values['--out']) : DEFAULT_OUT;
 const stageDir = join(outDir, 'package');
 

@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 
+import { parseScriptArgsOrExit } from './lib/args';
 import { ROOT_DIR } from './lib/config';
 
 const SCHEDULE_URL = 'https://raw.githubusercontent.com/nodejs/Release/main/schedule.json';
@@ -192,5 +193,6 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) {
+  parseScriptArgsOrExit({}, 'Usage: bun run update:node-release-schedule');
   await main();
 }

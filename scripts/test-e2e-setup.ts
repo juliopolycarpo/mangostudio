@@ -1,6 +1,14 @@
+import { parseScriptArgsOrExit } from './lib/args';
 import { BROWSER_SMOKE_SETUP_COMMAND } from './lib/browser-smoke';
 import { ROOT_DIR } from './lib/config';
 import { exitWithResults, header, runCommand } from './lib/runner';
+
+parseScriptArgsOrExit(
+  {},
+  `Usage: bun run test:e2e:setup
+
+Installs Playwright Chromium and, on Linux, its system packages (may ask for the sudo password).`
+);
 
 header('Browser Smoke Setup');
 

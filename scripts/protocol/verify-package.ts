@@ -15,6 +15,7 @@
 
 import { join } from 'node:path';
 
+import { parseScriptArgsOrExit } from '../lib/args';
 import { ROOT_DIR } from '../lib/config';
 import { withTempDir } from '../lib/fs';
 import { captureCommand, error, runCommand, success } from '../lib/runner';
@@ -24,6 +25,8 @@ import {
   publishedExports,
   publishedSubpaths,
 } from './package-contents';
+
+parseScriptArgsOrExit({}, 'Usage: bun run protocol:verify-package');
 
 const PACKAGE_DIR = join(ROOT_DIR, 'packages', 'protocol');
 const manifest = (await Bun.file(join(PACKAGE_DIR, 'package.json')).json()) as ProtocolManifest;

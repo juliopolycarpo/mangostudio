@@ -13,6 +13,7 @@
  * bun run protocol:release:prepare 0.2.1
  */
 
+import { parseScriptArgsOrExit } from '../lib/args';
 import { ROOT_DIR } from '../lib/config';
 import { PROTOCOL_CHANGELOG, PROTOCOL_CLIFF_CONFIG, protocolTag } from '../lib/protocol';
 import { fatal, runCommand, runSequential } from '../lib/runner';
@@ -21,9 +22,10 @@ import { assertLockstep, readVersions, writeVersions } from './versions';
 /** The excluded fuzz workspace's manifest, whose own lock also records the protocol version. */
 const FUZZ_MANIFEST = 'crates/mango-protocol/fuzz/Cargo.toml';
 
-const version = process.argv[2];
+const USAGE = 'Usage: bun run protocol:release:prepare <version>';
+const [version] = parseScriptArgsOrExit({ maxPositionals: 1 }, USAGE).positional;
 if (!version) {
-  fatal('Usage: bun run protocol:release:prepare <version>');
+  fatal(USAGE);
 }
 
 const tag = protocolTag(version);
