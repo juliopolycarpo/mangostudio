@@ -143,7 +143,7 @@ async function writeImageReply(
   // Nothing is recorded before the provider call above, so this commit is the
   // only record of a generation that was already paid for: durable, or a power
   // loss leaves the user with no image and a retry that is charged again.
-  await runDurably(db, 'image_turn', (conn) =>
+  const stored = await runDurably(db, 'image_turn', (conn) =>
     persistImageTurn(
       {
         userId: input.userId,
@@ -177,7 +177,7 @@ async function writeImageReply(
       role: 'user',
       text: input.prompt,
       referenceImage: input.referenceImageUrl,
-      timestamp: now,
+      timestamp: stored.userTimestamp,
       isGenerating: false,
     },
     aiMessage: {
@@ -187,7 +187,7 @@ async function writeImageReply(
       text: '',
       imageUrl,
       generatedImages,
-      timestamp: aiTimestamp,
+      timestamp: stored.aiTimestamp,
       isGenerating: false,
       generationTime,
       modelName: modelId,

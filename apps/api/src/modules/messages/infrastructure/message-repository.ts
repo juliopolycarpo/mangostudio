@@ -185,8 +185,28 @@ function sliceRowsAfterCompactionBoundary<T extends { parts: string | null }>(ro
   return rows;
 }
 
-export async function insertMessage(data: CreateMessageData, db: Kysely<Database>): Promise<void> {
-  await db
+/**
+ * Adds a message at the end of its chat and returns the time it was stored under:
+ * `data.timestamp`, or one past the chat's newest when that is not earlier. A clock set
+ * back (dual boot, dead battery, restored VM) would otherwise file a new question above
+ * the whole chat, off the newest page and out of order in the model's history. A writer
+ * that also stores a reply takes its time from the returned value.
+ *
+ * `keepTimestamp` stores `data.timestamp` as given, for a row that belongs at that place:
+ * a compaction summary sits after what it covers, not after what was sent while it was
+ * written, and a message created through the API at the time its caller gave.
+ *
+ * @example const askedAt = await insertMessage(question, trx);
+ */
+export async function insertMessage(
+  data: CreateMessageData,
+  db: Kysely<Database>,
+  { keepTimestamp = false }: { keepTimestamp?: boolean } = {}
+): Promise<number> {
+  // One statement, so no other writer can slip between the lookup and the insert.
+  // The lookup is one seek on `idx_messages_chat_id_timestamp`.
+  const afterNewest = sql<number>`max(${data.timestamp}, coalesce((select max("timestamp") from "messages" where "chatId" = ${data.chatId}) + 1, ${data.timestamp}))`;
+  const stored = await db
     .insertInto('messages')
     .values({
       id: data.id,
@@ -195,7 +215,7 @@ export async function insertMessage(data: CreateMessageData, db: Kysely<Database
       text: data.text,
       imageUrl: data.imageUrl ?? null,
       referenceImage: data.referenceImage ?? null,
-      timestamp: data.timestamp,
+      timestamp: keepTimestamp ? data.timestamp : afterNewest,
       isGenerating: boolToInt(data.isGenerating),
       generationTime: data.generationTime ?? null,
       modelName: data.modelName ?? null,
@@ -205,9 +225,11 @@ export async function insertMessage(data: CreateMessageData, db: Kysely<Database
       providerState: data.providerState ?? null,
       expandedText: data.expandedText ?? null,
     })
-    .execute();
+    .returning('timestamp')
+    .executeTakeFirstOrThrow();
   // Image requests are not part of the history a provider is sent.
   if (data.interactionMode !== 'image') await clearProviderCursor(data.chatId, db);
+  return stored.timestamp;
 }
 
 export async function updateMessage(

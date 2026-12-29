@@ -192,7 +192,9 @@ async function persistSummaryMessage(params: {
       generationTime: '0.0s',
       modelName: params.modelName,
     },
-    params.db
+    params.db,
+    // A boundary is the place itself: what was sent meanwhile stays after the summary.
+    { keepTimestamp: params.timestamp !== undefined }
   );
 
   const snapshot = buildPersistedContextSnapshot(

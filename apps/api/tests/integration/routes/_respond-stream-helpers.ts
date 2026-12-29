@@ -381,7 +381,11 @@ function createInsertCapture(
       if (table === 'messages') insertedMessages.push({ ...values });
       onInsert?.(table, values);
       const insert = { execute: () => Promise.resolve() };
-      return { ...insert, onConflict: () => insert };
+      // `insertMessage` reads back the time SQLite stored the row under.
+      const returning = () => ({
+        executeTakeFirstOrThrow: () => Promise.resolve({ timestamp: Date.now() }),
+      });
+      return { ...insert, onConflict: () => insert, returning };
     },
     // `insertCheckpointDelta` inserts from a select, so there are no values to capture.
     columns: () => ({

@@ -201,7 +201,9 @@ export async function insertTestMessage(
       id,
       chatId,
     },
-    getDb()
+    getDb(),
+    // Seeded as given: tests build ties and older rows on purpose.
+    { keepTimestamp: true }
   );
   return id;
 }

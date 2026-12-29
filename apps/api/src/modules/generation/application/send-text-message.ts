@@ -132,7 +132,7 @@ async function writeTextReply(
   // typed, with the expansion beside it so later turns replay what the model saw.
   const effectivePrompt = await expandNativeSlashCommand(db, input.userId, input.prompt);
 
-  const attachments = await persistUserMessage(
+  const { attachments, timestamp: askedAt } = await persistUserMessage(
     {
       id: userMsgId,
       userId: input.userId,
@@ -198,15 +198,14 @@ async function writeTextReply(
   }
 
   const generationTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
-  const aiTimestamp = Date.now();
   const aiMsgId = generateId();
 
-  await persistAiResponse(
+  const aiTimestamp = await persistAiResponse(
     {
       id: aiMsgId,
       chatId: input.chatId,
       text: result.text,
-      timestamp: aiTimestamp,
+      timestamp: Date.now(),
       generationTime,
       modelName: modelId,
     },
@@ -226,7 +225,7 @@ async function writeTextReply(
       chatId: input.chatId,
       role: 'user',
       text: input.prompt,
-      timestamp: now,
+      timestamp: askedAt,
       isGenerating: false,
       interactionMode: 'chat',
       attachments: attachments.length > 0 ? attachments : undefined,

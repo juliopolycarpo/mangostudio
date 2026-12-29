@@ -43,7 +43,9 @@ export async function createMessageUseCase(
       styleParams: input.styleParams,
       interactionMode: input.interactionMode,
     },
-    db
+    db,
+    // The caller states when it was written, which can be long ago for an imported chat.
+    { keepTimestamp: true }
   );
 
   // No feed row: a message written straight through this route is not a turn
