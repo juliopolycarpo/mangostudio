@@ -588,9 +588,9 @@ actions right-aligned at natural width, the quiet one first and the primary last
 - **Accessibility.** `role="dialog"`, `aria-modal`, named by the title and described by
   `description`. Focus moves in (unless a control inside takes it with `autoFocus`), Tab
   stays inside, Escape and a click on the backdrop call `onClose`, and focus returns to
-  whatever opened it. A drag that starts in the panel and ends on the backdrop does not
-  close it. The dialog mounts on `document.body`, so a transformed ancestor cannot cut
-  the scrim short.
+  whatever opened it, unless something else has taken focus meanwhile. A drag that starts in
+  the panel and ends on the backdrop does not close it. The dialog mounts on `document.body`,
+  so a transformed ancestor cannot cut the scrim short.
 
 ### `ConfirmDialog`
 
