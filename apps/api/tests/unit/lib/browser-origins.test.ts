@@ -48,6 +48,13 @@ describe('allowedBrowserOrigins on a hub that listens on every address', () => {
   });
 });
 
+it.each(['::', '[::]'])('treats %s like 0.0.0.0', (bound) => {
+  listenOn(bound);
+  expect(isAllowed('http://[fd00::5]:3001', '[fd00::5]:3001')).toBe(true);
+  expect(isAllowed('http://192.168.1.20:3001', '192.168.1.20:3001')).toBe(true);
+  expect(isAllowed('http://attacker.example:3001', 'attacker.example:3001')).toBe(false);
+});
+
 it('keeps to the configured origins on a hub that listens on one address', () => {
   listenOn('127.0.0.1');
   expect(isAllowed('http://192.168.1.20:3001', '192.168.1.20:3001')).toBe(false);

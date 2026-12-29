@@ -906,6 +906,21 @@ describe('auth.url validation', () => {
     expect(() => loadConfig(join(TMP_DIR, 'nonexistent.toml'))).toThrow(CliError);
   });
 
+  test.each([
+    ['::', '::', 'http://localhost:3001'],
+    ['[::]', '::', 'http://localhost:3001'],
+    ['::1', '::1', 'http://[::1]:3001'],
+    ['[::1]', '::1', 'http://[::1]:3001'],
+    ['fd00::5', 'fd00::5', 'http://[fd00::5]:3001'],
+  ])('derives a usable auth.url for API_HOST=%s', (apiHost, host, url) => {
+    process.env.API_HOST = apiHost;
+
+    const cfg = loadConfig(join(TMP_DIR, 'nonexistent.toml'));
+
+    expect([cfg.server.host, cfg.auth.url]).toEqual([host, url]);
+    if (url.includes('[')) expect(cfg.corsOrigins).toContain(url);
+  });
+
   // Unlike an allowed origin, this one is not required to be bare: Better Auth
   // appends its basePath to it, so a subpath deployment is legitimate.
   test('accepts a base URL carrying a path', () => {

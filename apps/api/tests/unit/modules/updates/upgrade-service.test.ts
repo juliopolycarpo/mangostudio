@@ -1075,6 +1075,27 @@ describe('upgrade-service delegate plans', () => {
     expect(env?.ANTHROPIC_API_KEY).toBeUndefined();
   });
 
+  it('brings an IPv6 hub back with a target `serve` reads', async () => {
+    const waiterCalls: { afterSuccess?: readonly string[] }[] = [];
+    const service = createUpgradeService(
+      baseDeps({
+        probe: () => npmProbe({ platform: 'win32' }),
+        platform: 'win32',
+        readState: () => Promise.resolve(detachedState({ host: '::', port: 4000 })),
+        isAlive: () => true,
+        stopHub: () => Promise.resolve(),
+        spawnDetachedWaiter: (input) => {
+          waiterCalls.push(input);
+          return 1;
+        },
+      })
+    );
+
+    await collect(service);
+
+    expect(waiterCalls[0]?.afterSuccess).toEqual(['mangostudio', 'serve', '-d', '[::]:4000']);
+  });
+
   it('stops a live detached hub first, then has the waiter bring it back once the manager succeeds', async () => {
     // The CLI invoking `mangostudio upgrade` (d.pid) is not the process
     // holding mangostudio.exe open — a hub launched separately (`serve -d`)

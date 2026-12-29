@@ -20,6 +20,7 @@ import { TERMINAL_SCROLLBACK_MAX_BYTES } from '@mangostudio/shared/terminal';
 import type { UpdateChannel } from '@mangostudio/shared/updates';
 
 import { CliError } from '../cli/errors';
+import { browserHost, formatHostForUrl, withoutIpv6Brackets } from './ip-address';
 import { isStandaloneExecutable } from './standalone-executable';
 import { describeTomlError, parseTomlDocument } from './toml';
 
@@ -524,16 +525,6 @@ export function isDevelopmentVersion(version: string): boolean {
 }
 
 /**
- * Maps the IPv4 wildcard bind address to a browser-reachable host. `0.0.0.0`
- * accepts connections on every interface but is not itself routable from a
- * browser, so user-facing URLs and the derived auth baseURL must fall back to
- * localhost. // Usage: displayHost('0.0.0.0') // → "localhost"
- */
-export function displayHost(host: string): string {
-  return host === '0.0.0.0' ? 'localhost' : host;
-}
-
-/**
  * Returns why a Better Auth secret is unusable, or null when it is safe to use.
  * // Usage: getAuthSecretValidationMessage(process.env.BETTER_AUTH_SECRET ?? '')
  */
@@ -939,10 +930,12 @@ function computeDerived(cfg: MangoConfig, tomlPath: string): void {
   // is OR-ed over whatever MANGO_CONTAINER asked for.
   cfg.environments.container = cfg.environments.container || existsSync('/.dockerenv');
 
-  // auth.url defaults to the server address; the 0.0.0.0 wildcard is not a valid
-  // browser baseURL, so fall back to localhost (matches the running-server log).
+  // `[::1]` is how an IPv6 address reads in a URL; a socket takes it bare.
+  cfg.server.host = withoutIpv6Brackets(cfg.server.host);
+
+  // auth.url defaults to the server address (matches the running-server log).
   if (!cfg.auth.url) {
-    cfg.auth.url = `http://${displayHost(cfg.server.host)}:${cfg.server.port}`;
+    cfg.auth.url = `http://${browserHost(cfg.server.host)}:${cfg.server.port}`;
   }
   assertValidAuthUrl(cfg.auth.url);
 
@@ -999,7 +992,7 @@ function computeDerived(cfg: MangoConfig, tomlPath: string): void {
   const sPort = cfg.server.port;
   const origins = new Set([`http://localhost:${sPort}`, `http://127.0.0.1:${sPort}`]);
   if (sHost !== 'localhost' && sHost !== '127.0.0.1') {
-    origins.add(`http://${sHost}:${sPort}`);
+    origins.add(`http://${formatHostForUrl(sHost)}:${sPort}`);
   }
   for (const origin of cfg.server.allowedOrigins) origins.add(origin);
   cfg.corsOrigins = [...origins];

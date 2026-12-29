@@ -12,6 +12,7 @@ import { HIDDEN_WINDOW } from '@mangostudio/shared/process';
 
 import { RUNTIME_CONFIG_ENV_KEYS } from '../lib/config';
 import { HUB_LOG_FILE_ENV, RESTART_WAIT_PID_ENV } from '../lib/hub-launch-env';
+import { listenTarget } from '../lib/ip-address';
 import { ensureRuntimeDirs, getServerLogPath } from '../lib/mango-paths';
 import { isStandaloneExecutable } from '../lib/runtime-paths';
 import { PRIVATE_DIR_MODE, SECRET_FILE_MODE } from '../lib/safe-file';
@@ -597,7 +598,7 @@ export function spawnDetachedWaiter(input: SpawnDetachedWaiterInput): number {
  * either default.
  */
 function buildServeCommand(host: string, port: number, executable?: readonly string[]): string[] {
-  const target = `${host}:${port}`;
+  const target = listenTarget(host, port);
   if (executable && executable.length > 0) {
     return [...executable, '__serve', target];
   }

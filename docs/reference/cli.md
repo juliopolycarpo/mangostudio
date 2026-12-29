@@ -66,6 +66,9 @@ order, e.g. `mangostudio serve 127.0.0.1:3000 -d`.
 Host aliases: `lan`, `all`, `any`, and `public` bind `0.0.0.0`; `local` binds
 `127.0.0.1`.
 
+An IPv6 address is taken as it is (`::1`, `::`) or in brackets when a port
+follows (`[::1]:3001`). `::` listens on every address, like `0.0.0.0`.
+
 `status` probes `/api/health` and prints `ok`, `unreachable` or `unprobed`
 beside the URL and the launch mode. The probe only ever fetches loopback — it
 will not issue a request to an arbitrary address named in a local state file —

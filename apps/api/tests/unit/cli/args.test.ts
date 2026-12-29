@@ -92,6 +92,23 @@ describe('parseServeArgs', () => {
     });
   });
 
+  it.each([
+    ['[::]', '::', undefined],
+    ['::', '::', undefined],
+    ['::1', '::1', undefined],
+    ['[::1]:4555', '::1', 4555],
+    ['[fd00::5]', 'fd00::5', undefined],
+  ])('parses the IPv6 target %s', (target, host, port) => {
+    expect(parseServeArgs([target])).toEqual({ host, port, detached: false });
+  });
+
+  it.each(['[localhost]', '[::1]4555', '[::1]:', '[::1', ':::3001', 'fd00::5:abcde'])(
+    'refuses the IPv6 target %s',
+    (target) => {
+      expect(() => parseServeArgs([target])).toThrow(CliError);
+    }
+  );
+
   it('rejects an unknown option', () => {
     expect(() => parseServeArgs(['--bogus'])).toThrow(CliError);
   });

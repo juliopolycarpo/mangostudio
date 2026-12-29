@@ -187,6 +187,45 @@ function isPrivateOrLocalIPv4(octets: readonly [number, number, number, number])
 }
 
 /**
+ * A host without the brackets an IPv6 address carries inside a URL. A socket takes
+ * `::1`, so `[::1]` typed as a bind host is unwrapped where it is read.
+ */
+export function withoutIpv6Brackets(value: string): string {
+  return value.startsWith('[') && value.endsWith(']') ? value.slice(1, -1) : value;
+}
+
+/**
+ * A bind address and port as one argument that `serve` reads back. Unlike a URL it
+ * keeps an IPv6 zone id, which the socket needs.
+ * // Usage: listenTarget('::', 3001) // → "[::]:3001"
+ */
+export function listenTarget(host: string, port: number): string {
+  const bare = withoutIpv6Brackets(host);
+  return bare.includes(':') ? `[${bare}]:${port}` : `${bare}:${port}`;
+}
+
+/**
+ * True for the two addresses that listen on every interface, `0.0.0.0` and `::`,
+ * in any spelling.
+ */
+export function isAllAddresses(value: string): boolean {
+  const parsed = parseIpAddress(value);
+  if (parsed === null) return false;
+  const parts: readonly number[] = parsed.family === 4 ? parsed.octets : parsed.groups;
+  return parts.every((part) => part === 0);
+}
+
+/**
+ * The host of a URL a browser on this machine opens for a hub bound to `value`: a
+ * wildcard cannot be dialled, so it reads as `localhost`, and an IPv6 address gets
+ * its brackets.
+ * // Usage: browserHost('::') // → "localhost"; browserHost('::1') // → "[::1]"
+ */
+export function browserHost(value: string): string {
+  return isAllAddresses(value) ? 'localhost' : formatHostForUrl(value);
+}
+
+/**
  * True for `localhost` and any address in the 127.0.0.0/8 or `::1` loopback ranges.
  *
  * Fails **open** on an address it cannot parse (`false` — "not proven loopback"),

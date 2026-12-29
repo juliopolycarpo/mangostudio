@@ -24,6 +24,7 @@ Commands:
   serve [host|port|host:port] [-d]
                       Start the server (default localhost:3001).
                       Host aliases: lan, all, any, public => 0.0.0.0; local => 127.0.0.1.
+                      IPv6: ::1, [::] or [::1]:3001.
                       -d / --detach runs it in the background.
   status [--json]     Show whether a server is running and its details.
                       --json prints the machine-readable status document.

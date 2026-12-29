@@ -14,7 +14,6 @@ import { eraseDeletedText } from '../db/erase-deleted-text';
 import { getBuildInfo } from '../lib/build-info';
 import {
   assertValidAuthSecret,
-  displayHost,
   getConfig,
   getVersion,
   isTestRuntime,
@@ -24,6 +23,7 @@ import { isDiskFull } from '../lib/disk-full';
 import { hubListenOptions } from '../lib/hub-connection-limits';
 import { issueHubControlToken } from '../lib/hub-control';
 import { HUB_LOG_FILE_ENV, HUB_SERVICE_UNIT_ENV } from '../lib/hub-launch-env';
+import { browserHost, listenTarget } from '../lib/ip-address';
 import { ensureRuntimeDirs, getLogsDir, getPidFilePath } from '../lib/mango-paths';
 import { closePrivateDataToOtherAccounts } from '../lib/private-files';
 import { readProcessStartToken } from '../lib/process-start-token';
@@ -205,7 +205,7 @@ export function listenOrExit(port: number, host: string): void {
     app.listen(hubListenOptions(host, port));
   } catch (error) {
     if (isAddressInUse(error)) {
-      console.error(`[api] Address ${host}:${port} is already in use.`);
+      console.error(`[api] Address ${listenTarget(host, port)} is already in use.`);
       process.exit(1);
     }
     throw error;
@@ -269,7 +269,7 @@ async function persistState(port: number, host: string, frontendDir: string): Pr
 }
 
 function logRunning(host: string, port: number, devFrontend: boolean): void {
-  const shown = displayHost(host);
+  const shown = browserHost(host);
   console.warn(`[api] MangoStudio API running on http://${shown}:${port}`);
   console.warn(`[api] Scalar UI available at http://${shown}:${port}/scalar`);
   if (devFrontend) {

@@ -177,6 +177,9 @@ mangostudio status
 mangostudio stop
 ```
 
+Um endereço IPv6 é aceito como está (`::1`, `::`) ou entre colchetes quando vem uma porta
+(`[::1]:3001`). `::` escuta em todos os endereços, como `0.0.0.0`.
+
 `serve lan` e qualquer host fora do loopback deixam outras máquinas abrirem o hub. Se ele ainda
 não tem conta, `serve` mostra um aviso: quem o abrir primeiro fica com a primeira conta, e uma
 conta pode rodar comandos nesta máquina. Depois da primeira conta, o cadastro fica fechado, a
