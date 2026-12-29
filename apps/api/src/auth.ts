@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto';
+
 import { apiKey } from '@better-auth/api-key';
 import {
   API_KEY_HEADER,
@@ -44,6 +46,19 @@ export function isRefusedAuthEndpoint(method: string, path: string): boolean {
 }
 
 /**
+ * The first part of this hub's cookie names. Cookies ignore the port, so two hubs on one
+ * host name (an installed one and a checkout, or a tunnel to another machine) would share
+ * Better Auth's default names and sign each other out. Derived from the auth secret, one
+ * way, so it is stable for a hub and differs between hubs.
+ */
+export function sessionCookiePrefix(authSecret: string): string {
+  const digest = createHmac('sha256', authSecret)
+    .update('mangostudio.session-cookie-prefix.v1')
+    .digest('hex');
+  return `mango-${digest.slice(0, 16)}`;
+}
+
+/**
  * Builds a Better Auth instance over `db`. The app uses the memoized `getAuth()`
  * over the shared database; a test passes its own database to look at how the
  * library commits to it.
@@ -80,6 +95,7 @@ export function createAuthInstance(db: Kysely<Database> = getDb()) {
     trustedOrigins: (request) => [...allowedBrowserOrigins(request?.headers)],
 
     advanced: {
+      cookiePrefix: sessionCookiePrefix(config.auth.secret),
       // Better Auth reads at most 100 rows by default, the oldest first. Listing or revoking the
       // sessions of an account with more of them would silently leave out the newest.
       database: { defaultFindManyLimit: ALL_ROWS },
