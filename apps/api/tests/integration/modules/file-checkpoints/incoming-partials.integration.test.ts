@@ -15,6 +15,7 @@ import { fixtures } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../../src/db/database';
 import { getConfig } from '../../../../src/lib/config';
+import { enforceChatRetention } from '../../../../src/modules/file-checkpoints/application/enforce-chat-retention';
 import {
   hashCheckpointBytes,
   INCOMING_STALE_AFTER_MS,
@@ -22,10 +23,8 @@ import {
   storeCheckpointBlobStream,
   sweepStaleIncomingBlobs,
 } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-blob-store';
-import {
-  enforceChatRetention,
-  insertCheckpointRow,
-} from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-repository';
+import { insertCheckpointRow } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-repository';
+import { finishPendingRemovals } from '../../../../src/modules/removals/application/pending-removals';
 import { insertTestChat, insertTestMessage, insertTestUser } from '../../../support/factories';
 import { removeFixtureDir } from '../../../support/remove-fixture-dir';
 
@@ -188,5 +187,49 @@ describe('retention', () => {
     expect(existsSync(partial), `expected retention to leave the partial | path: ${partial}`).toBe(
       true
     );
+  });
+
+  it('tries a blob it could not remove again', async () => {
+    const user = await insertTestUser();
+    const chat = await insertTestChat(user.id);
+    // Past the 50 messages a chat keeps, so the first one goes.
+    const blobKeys: string[] = [];
+    for (let index = 0; index < 51; index += 1) {
+      const messageId = fixtures.uuid();
+      await insertTestMessage(chat.id, { id: messageId, role: 'ai' });
+      const blobKey = randomUUID().replaceAll('-', '').padEnd(64, '1');
+      blobKeys.push(blobKey);
+      await insertCheckpointRow(getDb(), {
+        chatId: chat.id,
+        messageId,
+        environmentId: 'local',
+        path: `/work/${index}.txt`,
+        op: 'edit',
+        beforeHash: blobKey,
+        afterHash: 'a'.repeat(64),
+        movedTo: null,
+        blobKey,
+      });
+      await getDb()
+        .updateTable('file_checkpoints')
+        .set({ createdAt: index })
+        .where('messageId', '=', messageId)
+        .execute();
+    }
+    const [oldest = ''] = blobKeys;
+    const blobPath = join(getConfig().checkpoints.dir, oldest.slice(0, 2), oldest);
+    // A folder in its place is something `rm` refuses, on every platform.
+    await mkdir(blobPath, { recursive: true });
+    created.push(blobPath);
+
+    await enforceChatRetention(getDb(), chat.id, () => false);
+    const pending = await getDb().selectFrom('pending_removals').select('leftoversJson').execute();
+    expect(JSON.stringify(pending), 'names still to remove').toContain(oldest);
+
+    await removeFixtureDir({ role: 'blob-in-the-way', path: blobPath });
+    await writeFile(blobPath, 'old contents');
+    await finishPendingRemovals(getDb());
+
+    expect(existsSync(blobPath), `expected a second try to remove | path: ${blobPath}`).toBe(false);
   });
 });
