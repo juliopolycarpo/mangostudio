@@ -42,6 +42,27 @@ const LOCATIONS_ADDED_AFTER_CORPUS_FREEZE: [&str; 10] = [
     "antigravity-settings",
 ];
 
+/// Entries of a `directory-of-dirs` location that the TypeScript readers named
+/// with their extension cut, and that keep their whole name since: (scan case,
+/// recorded slug, slug now). The corpus is frozen, so the replay renames them.
+const SLUGS_CHANGED_AFTER_CORPUS_FREEZE: [(&str, &str, &str); 1] =
+    [("skills-mixed-validity", "file-not-dir", "file-not-dir.md")];
+
+fn with_current_slugs(case_name: &str, mut instances: Vec<Value>) -> Vec<Value> {
+    for (case, recorded, current) in SLUGS_CHANGED_AFTER_CORPUS_FREEZE {
+        if case != case_name {
+            continue;
+        }
+        let entry = instances
+            .iter_mut()
+            .find(|entry| entry["ref"]["slug"] == recorded)
+            .unwrap_or_else(|| panic!("scan case {case} no longer records slug {recorded}"));
+        entry["ref"]["slug"] = current.into();
+        entry["instance"]["title"] = current.into();
+    }
+    instances
+}
+
 fn corpus() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ts-library/corpus.json");
     let text = std::fs::read_to_string(&path).expect("the committed TypeScript corpus is readable");
@@ -253,8 +274,8 @@ fn location_scans_match_read_location_instances() {
         let scanned = read_location_instances(location, &location_path.to_string_lossy(), &context)
             .unwrap_or_else(|error| panic!("scan case {name} failed: {error:?}"));
         let received = relativize(serde_json::to_value(&scanned).unwrap(), &root);
-        let expected_entries =
-            sorted_by_path(case["expected"]["instances"].as_array().unwrap().clone());
+        let recorded = case["expected"]["instances"].as_array().unwrap().clone();
+        let expected_entries = sorted_by_path(with_current_slugs(name, recorded));
         let received_entries = sorted_by_path(received["entries"].as_array().unwrap().clone());
         assert_eq!(
             received_entries, expected_entries,

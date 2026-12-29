@@ -5,10 +5,16 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use tokio_util::sync::CancellationToken;
+
 use super::*;
+use crate::library::cache::LibraryCache;
+use crate::library::fs::NativeLibraryFs;
 use crate::library::mutation::disk::NativeMutationFs;
 use crate::library::mutation::fakes::{FsOp, Home};
 use crate::library::mutation::undo::execute_undo;
+use crate::library::reader::{ScanContext, read_location_instances};
+use crate::probing::locations::location_by_id;
 
 fn never() -> Option<Interrupt> {
     None
@@ -176,6 +182,50 @@ fn removes_a_skill_tree_backs_it_up_and_hands_back_the_undo_handle() {
     .unwrap();
     assert_eq!(undone.restored.len(), 1, "received {undone:?}");
     assert_eq!(tree(&destination), before, "the undo is byte-identical");
+}
+
+/// The operation names what the scan lists, so a slug the scan cuts short is
+/// one the removal cannot find, or finds on the folder beside it.
+#[test]
+fn removes_the_dotted_folder_the_scan_listed_and_keeps_the_skill_beside_it() {
+    let home = Home::new("removal-dotted");
+    let kept = home.skill(&home.path(&[".claude", "skills", "gh"]), "current");
+    let dotted = home.skill(&home.path(&[".claude", "skills", "gh.bak"]), "old");
+    let cache = LibraryCache::default();
+    let cancel = CancellationToken::new();
+    let scanned = read_location_instances(
+        location_by_id("claude-skills").expect("the location is registered"),
+        &home.text(&[".claude", "skills"]),
+        &ScanContext {
+            cache: &cache,
+            force: false,
+            fs: &NativeLibraryFs,
+            platform: crate::health::node_platform(),
+            cancel: &cancel,
+            warn: &|_| {},
+        },
+    )
+    .expect("the scan completes");
+    let listed = scanned
+        .entries
+        .iter()
+        .find(|entry| std::path::Path::new(&entry.instance.path) == dotted)
+        .expect("the dotted folder is listed");
+    let operation = RemovalOperation {
+        resource_key: format!("skill:{}", listed.resource.slug),
+        location_id: "claude-skills".into(),
+        slug: listed.resource.slug.clone(),
+        kind: ResourceKind::Directory,
+        expected_path: listed.instance.path.clone(),
+        expected_content_hash: home.hash(&dotted, ResourceKind::Directory),
+        last_copy: true,
+    };
+
+    let result = run(&home, std::slice::from_ref(&operation), &[]);
+
+    assert!(result.failed.is_empty(), "received {result:?}");
+    assert!(!dotted.exists(), "the listed folder is removed");
+    assert!(kept.exists(), "the skill beside it stays");
 }
 
 #[test]

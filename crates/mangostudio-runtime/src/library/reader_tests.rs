@@ -740,6 +740,30 @@ mod location_scan {
     }
 
     #[test]
+    fn a_dotted_skill_folder_is_not_the_skill_before_the_dot() {
+        let skill = b"---\nname: gh\ndescription: d\n---\n";
+        let mut fs = MemFs::default().dir("/lib/skills", &["gh", "gh.bak", "gh."]);
+        for name in ["gh", "gh.bak", "gh."] {
+            let folder = format!("/lib/skills/{name}");
+            fs = fs
+                .dir(&folder, &["SKILL.md"])
+                .file(&format!("{folder}/SKILL.md"), skill);
+        }
+        let scanned = scan(&fs, &Mutex::new(Vec::new()));
+        assert_eq!(
+            described(&scanned),
+            [("gh", Some("gh"), true), ("gh.bak", Some("gh.bak"), false)],
+            "expected each folder under its whole name as (slug, title, valid)"
+        );
+        let unreadable: Vec<_> = scanned
+            .unreadable_entries
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.reason))
+            .collect();
+        assert_eq!(unreadable, [("gh.", "invalid-name")]);
+    }
+
+    #[test]
     fn a_command_is_titled_by_its_own_name_when_a_link_to_it_was_scanned_first() {
         let fs = MemFs::default()
             .dir("/lib/commands", &["rv.md", "review.md"])
