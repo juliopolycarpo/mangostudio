@@ -64,8 +64,6 @@ export interface ExternalIdentityIsolationRegistry {
   resolve(claim: ExternalIdentityIsolationClaim): ExternalIdentityIsolation | undefined;
   /** Whether a fingerprint has been seen under more than one user. */
   isContested(fingerprint: string): boolean;
-  /** Test seam; production state is only ever grown by observation. */
-  reset(): void;
 }
 
 export interface ExternalIdentityIsolationRegistryOptions {
@@ -135,10 +133,6 @@ export function createExternalIdentityIsolationRegistry(
 
     isContested(fingerprint) {
       return byFingerprint.get(fingerprint)?.contested === true;
-    },
-
-    reset() {
-      byFingerprint.clear();
     },
   };
 }

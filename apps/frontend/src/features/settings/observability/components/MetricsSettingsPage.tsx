@@ -17,11 +17,11 @@ import { formatCompactDuration } from '@/features/settings/connectors/components
 import { connectorQueryOptions } from '@/features/settings/connectors/hooks/use-connectors';
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
-import { formatMessage } from '@/lib/i18n-format';
+import { formatDateTime, formatMessage } from '@/lib/i18n-format';
 import { ICON_LG } from '@/lib/icon-sizes';
 
 import { observabilityMetricsQueryOptions } from '../queries';
-import { formatPercent, formatTimestamp, formatTokenCount, probeOperationLabels } from '../utils';
+import { formatPercent, formatTokenCount, probeOperationLabels } from '../utils';
 import { ChatGptMetricsCard } from './ChatGptMetricsCard';
 import { ObservabilityPageActions } from './ObservabilityPageActions';
 
@@ -168,7 +168,7 @@ export function MetricsSettingsPage() {
         data ? (
           <ObservabilityPageActions
             updatedLabel={formatMessage(labels.generatedAtLabel, {
-              value: formatTimestamp(data.generatedAt, locale),
+              value: formatDateTime(data.generatedAt, locale),
             })}
             refreshLabel={labels.refresh}
             refreshing={isFetching}

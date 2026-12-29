@@ -27,9 +27,7 @@ import {
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { useApp } from '@/lib/app-context';
-import { formatMessage } from '@/lib/i18n-format';
-
-import { formatTimestamp } from '../utils';
+import { formatDateTime, formatMessage } from '@/lib/i18n-format';
 
 export function ExternalAgentDiscoveryLog() {
   const { t, locale } = useI18n(settingsMessages);
@@ -70,7 +68,7 @@ export function ExternalAgentDiscoveryLog() {
                     // The time and its footnotes sit beside the state, so a row with
                     // a probe and a row without one are the same height.
                     <span className="font-mono text-micro text-fg-muted tabular-nums">
-                      {formatTimestamp(agent.discovery.probedAtMs, locale)}
+                      {formatDateTime(agent.discovery.probedAtMs, locale)}
                       {agent.discovery.attempts > 1
                         ? ` · ${formatMessage(labels.attempts, { count: String(agent.discovery.attempts) })}`
                         : ''}

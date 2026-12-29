@@ -1,4 +1,4 @@
-export { isAgentId } from './agent-id';
+export { BUILT_IN_AGENT_IDS, isAgentId, isBuiltInAgentId, isUserAgentId } from './agent-id';
 export * from './profile';
 export {
   type AgentId,

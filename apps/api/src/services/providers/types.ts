@@ -205,12 +205,6 @@ export interface ImageGenerationResult {
   usedImageSize?: string;
 }
 
-/** Declared model parameter with allowed values (from provider discovery). */
-export interface ModelParameterInfo {
-  id: string;
-  values: string[];
-}
-
 /** Provider capabilities and metadata for a single model. */
 export interface ModelInfo {
   modelId: string;
@@ -219,8 +213,6 @@ export interface ModelInfo {
   provider: ProviderType;
   /** Maximum input tokens accepted by the model (from provider API). */
   inputTokenLimit?: number;
-  /** Provider-specific parameter definitions discovered from the model catalog. */
-  parameters?: ModelParameterInfo[];
   capabilities: ModelCapabilities;
   /**
    * The connectors whose model list has this model. Left out when the list is

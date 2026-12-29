@@ -10,11 +10,11 @@ import { Chip } from '@/components/ui/Chip';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
-import { formatMessage } from '@/lib/i18n-format';
+import { formatDateTime, formatMessage } from '@/lib/i18n-format';
 import { ICON_LG } from '@/lib/icon-sizes';
 
 import { observabilityLogsQueryOptions } from '../queries';
-import { formatTimestamp, probeOperationLabels } from '../utils';
+import { probeOperationLabels } from '../utils';
 import { ExternalAgentDiscoveryLog } from './ExternalAgentDiscoveryLog';
 import { ObservabilityPageActions } from './ObservabilityPageActions';
 
@@ -32,7 +32,7 @@ export function LogsSettingsPage() {
         data ? (
           <ObservabilityPageActions
             updatedLabel={formatMessage(labels.generatedAtLabel, {
-              value: formatTimestamp(data.generatedAt, locale),
+              value: formatDateTime(data.generatedAt, locale),
             })}
             refreshLabel={labels.refresh}
             refreshing={isFetching}
@@ -61,7 +61,7 @@ export function LogsSettingsPage() {
                 <h3 className="text-sm font-semibold text-fg">{t.providers[entry.provider]}</h3>
                 <Badge variant="warning">{labels.eventKinds.probeTimeout}</Badge>
                 <span className="ml-auto text-xs text-fg-muted">
-                  {formatTimestamp(entry.timestamp, locale)}
+                  {formatDateTime(entry.timestamp, locale)}
                 </span>
               </div>
               <p className="text-sm text-fg">{entry.message}</p>

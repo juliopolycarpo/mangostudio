@@ -227,7 +227,6 @@ export function keyedFindings(findings: readonly RuntimeFinding[], prefix = ''):
  */
 export interface InstallationGroup {
   readonly canonical: RuntimeInstallation;
-  readonly aliases: readonly RuntimeInstallation[];
   /** Total number of paths that reach this binary, the canonical one included. */
   readonly aliasCount: number;
   readonly effective: boolean;
@@ -254,7 +253,6 @@ export function groupInstallations(
     if (!canonical) continue;
     groups.push({
       canonical,
-      aliases: members.filter((member) => member !== canonical),
       aliasCount: members.length,
       effective: members.some((member) => member.effective),
     });

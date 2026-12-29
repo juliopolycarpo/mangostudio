@@ -107,7 +107,6 @@ void mock.module('../../../../src/features/external-agents/useExternalDisclosure
   useExternalDisclosures: () => ({
     records: [],
     isLoading: false,
-    forTarget: () => undefined,
     accept,
     revoke: jest.fn(() => Promise.resolve()),
   }),

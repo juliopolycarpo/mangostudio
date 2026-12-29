@@ -163,8 +163,6 @@ export interface PlannedWrite {
   readonly operation: PropagationOperation;
   readonly blockedReason?: PropagationDestination['blockedReason'];
   readonly adaptation?: NonNullable<PropagationDestination['outcomes'][number]['adaptation']>;
-  /** Only a model-drafted conversion demands an explicit sign-off. */
-  readonly requiresAcknowledgement: boolean;
 }
 
 /**
@@ -186,12 +184,7 @@ export function plannedWrite(
     destination,
   };
   if (destination.blockedReason) {
-    return {
-      ...base,
-      operation: 'blocked',
-      blockedReason: destination.blockedReason,
-      requiresAcknowledgement: false,
-    };
+    return { ...base, operation: 'blocked', blockedReason: destination.blockedReason };
   }
 
   const choice = resolutionFor(draft, entry.resourceKey);
@@ -199,7 +192,6 @@ export function plannedWrite(
     return {
       ...base,
       operation: destination.currentContentHash === undefined ? 'create' : 'overwrite',
-      requiresAcknowledgement: false,
     };
   }
 
@@ -208,21 +200,14 @@ export function plannedWrite(
     ? destination.outcomes.find((candidate) => candidate.winnerContentHash === group.contentHash)
     : undefined;
   if (!outcome) {
-    return { ...base, operation: 'blocked', requiresAcknowledgement: false };
+    return { ...base, operation: 'blocked' };
   }
 
-  const strategy =
-    draft.strategies[
-      operationKey(entry.resourceKey, destination.environmentId, destination.locationId)
-    ];
   return {
     ...base,
     operation: outcome.operation,
     ...(outcome.blockedReason && { blockedReason: outcome.blockedReason }),
     ...(outcome.adaptation && { adaptation: outcome.adaptation }),
-    // `requiresReview` is always true for the `agent` strategy, so the draft it
-    // produces can never be applied on the strength of the preview alone.
-    requiresAcknowledgement: strategy === 'agent',
   };
 }
 
@@ -336,8 +321,6 @@ export function mixedEditFormats(preview: PropagationPreview, draft: WizardDraft
 export interface ApplySummary {
   readonly writes: number;
   readonly backups: number;
-  readonly blocked: number;
-  readonly noop: number;
 }
 
 const WRITING_OPERATIONS: ReadonlySet<PropagationOperation> = new Set([
@@ -356,8 +339,6 @@ export function applySummary(writes: readonly PlannedWrite[]): ApplySummary {
   return {
     writes: writes.filter((write) => WRITING_OPERATIONS.has(write.operation)).length,
     backups: writes.filter((write) => BACKED_UP_OPERATIONS.has(write.operation)).length,
-    blocked: writes.filter((write) => write.operation === 'blocked').length,
-    noop: writes.filter((write) => write.operation === 'noop').length,
   };
 }
 

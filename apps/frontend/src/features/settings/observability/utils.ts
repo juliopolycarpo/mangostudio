@@ -1,23 +1,6 @@
 import type { Locale, Messages } from '@mangostudio/shared/i18n';
 import type { ProviderProbeOperation } from '@mangostudio/shared/observability';
 
-const timestampFormatters = new Map<Locale, Intl.DateTimeFormat>();
-
-/**
- * Formats a Settings timestamp in the selected app language and viewer timezone.
- * Invalid timestamps retain Intl's RangeError.
- *
- * @example
- * formatTimestamp(entry.timestamp, locale);
- */
-export function formatTimestamp(timestamp: number, locale: Locale): string {
-  const cached = timestampFormatters.get(locale);
-  const formatter =
-    cached ?? new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
-  if (!cached) timestampFormatters.set(locale, formatter);
-  return formatter.format(timestamp);
-}
-
 export function formatPercent(value: number): string {
   return `${Math.round(value * 100)}%`;
 }

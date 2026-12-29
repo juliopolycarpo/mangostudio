@@ -59,7 +59,6 @@ interface UseUpgradeStreamState {
 
 export interface UseUpgradeStreamResult extends UseUpgradeStreamState {
   start(body: MachineUpgradeBody): void;
-  reset(): void;
 }
 
 const IDLE_STATE: UseUpgradeStreamState = {
@@ -216,12 +215,6 @@ export function useUpgradeStream(): UseUpgradeStreamResult {
     };
   }, []);
 
-  const reset = useCallback(() => {
-    controllerRef.current?.abort();
-    controllerRef.current = null;
-    setState(IDLE_STATE);
-  }, []);
-
   const start = useCallback(
     (body: MachineUpgradeBody) => {
       // One connection attempt per dialog open; a second `start()` while one is
@@ -238,5 +231,5 @@ export function useUpgradeStream(): UseUpgradeStreamResult {
     [frameTooLongMessage]
   );
 
-  return { ...state, start, reset };
+  return { ...state, start };
 }
