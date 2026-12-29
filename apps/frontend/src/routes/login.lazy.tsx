@@ -1,9 +1,13 @@
 import { createLazyFileRoute, Link, useRouter } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
+import {
+  type AuthFailure,
+  authFailure,
+  AuthFailureCallout,
+} from '@/components/layout/AuthFailureCallout';
 import { BrandLockup } from '@/components/layout/BrandLockup';
 import { Button } from '@/components/ui/Button';
-import { Callout } from '@/components/ui/Callout';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { useI18n } from '@/hooks/use-i18n';
@@ -22,7 +26,7 @@ function LoginPage() {
   const { redirect } = Route.useSearch();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [failure, setFailure] = useState<'refused' | 'unreachable' | null>(null);
+  const [failure, setFailure] = useState<AuthFailure | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -44,10 +48,9 @@ function LoginPage() {
         { email, password },
         {
           // The server's sentence is English and says what its library thinks, not
-          // what to do. Whatever refused the request, the person gets the same
-          // translated line, in the page's language.
-          onError: () => {
-            setFailure('refused');
+          // what to do. The person gets the page's own line, in the page's language.
+          onError: ({ error }) => {
+            setFailure(authFailure(error.code));
           },
         }
       );
@@ -75,13 +78,7 @@ function LoginPage() {
         >
           <h1 className="text-title font-semibold text-fg">{t.auth.loginTitle}</h1>
 
-          {failure && (
-            <Callout
-              tone="danger"
-              role="alert"
-              title={failure === 'unreachable' ? t.auth.hubUnreachable : t.auth.loginError}
-            />
-          )}
+          {failure && <AuthFailureCallout failure={failure} refused={t.auth.loginError} />}
 
           <div className="space-y-3">
             <Input

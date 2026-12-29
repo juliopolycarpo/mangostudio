@@ -15,6 +15,7 @@ import { hadAccounts, hasAnyAccount } from './db/accounts';
 import { getDb } from './db/database';
 import { KeepExpiredApiKeys } from './db/keep-expired-api-keys';
 import type { Database } from './db/types';
+import { allowedBrowserOrigins } from './lib/browser-origins';
 import { assertValidAuthSecret, getConfig } from './lib/config';
 import { isStandaloneExecutable } from './lib/runtime-paths';
 import { isOnlyReachableLocally } from './lib/unclaimed-hub';
@@ -76,7 +77,7 @@ export function createAuthInstance(db: Kysely<Database> = getDb()) {
     // origin-check middleware unions this result with the list it resolved at
     // context creation, so an origin *removed* after init stays trusted on that
     // path until the process restarts.
-    trustedOrigins: () => getConfig().corsOrigins,
+    trustedOrigins: (request) => [...allowedBrowserOrigins(request?.headers)],
 
     advanced: {
       // Better Auth reads at most 100 rows by default, the oldest first. Listing or revoking the

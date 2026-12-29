@@ -690,6 +690,14 @@ account can run commands on this machine. After the first account, sign-up is cl
 `ALLOW_SIGN_UP=true` or `allowSignUp = true` under `[security]` opens it. See
 [Accounts](../operations/deployment.md#accounts).
 
+Open such a hub by its IP address (`http://192.168.1.20:3001`). Sign-in at a host name is refused
+until its origin is listed, because the owner of a domain can point it at your hub:
+
+```toml
+[server]
+allowedOrigins = ["http://studio.local:3001"]
+```
+
 ## How background mode works
 
 `serve -d` re-executes the same binary with a hidden `__serve` subcommand as a
