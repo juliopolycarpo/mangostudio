@@ -1116,6 +1116,14 @@ export const messages = {
         file: 'Conector excluído, mas o hub não conseguiu remover a chave salva do arquivo secrets.json. Para concluir, apague estas entradas nesse arquivo: {entries}',
       },
       errorRequired: 'Nome e chave de API são obrigatórios.',
+      keyCheckErrors: {
+        'key-rejected':
+          'O provedor rejeitou a chave de API (HTTP {status}). Verifique se a chave é válida e tem acesso à conta, organização ou projeto.',
+        'request-refused':
+          'O provedor recusou a requisição usada para verificar a chave (HTTP {status}). Verifique a URL base e as configurações do conector.',
+        'provider-unavailable':
+          'Não foi possível verificar a chave porque o provedor não respondeu ou está com falhas. Tente novamente.',
+      },
       failedToLoad: 'Falha ao carregar conectores',
       failedToAdd: 'Falha ao adicionar conector',
       failedToDelete: 'Falha ao excluir conector',

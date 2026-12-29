@@ -6,7 +6,6 @@
  */
 
 import type Anthropic from '@anthropic-ai/sdk';
-import { APIError as AnthropicAPIError } from '@anthropic-ai/sdk';
 
 import { describeCutShortReply } from '../core/cut-short-reply';
 
@@ -22,21 +21,6 @@ export function toMessageCreateParams(
   params: Record<string, unknown>
 ): Anthropic.MessageCreateParams {
   return params as unknown as Anthropic.MessageCreateParams;
-}
-
-// ---------------------------------------------------------------------------
-// Error narrowing
-// ---------------------------------------------------------------------------
-
-/** Narrow a caught `unknown` into an object with an optional HTTP status. */
-export function narrowSdkError(err: unknown): { status?: number; message: string } {
-  if (err instanceof AnthropicAPIError) {
-    return { status: err.status as number | undefined, message: err.message };
-  }
-  if (err instanceof Error) {
-    return { message: err.message };
-  }
-  return { message: String(err) };
 }
 
 // ---------------------------------------------------------------------------

@@ -35,7 +35,6 @@ import { extractReasoningChunks, extractReasoningFromCompleted } from './normali
 import { openAIPromptCacheParams } from './prompt-cache';
 import { streamAgentTurnWithResponsesAPI, streamWithResponsesAPI } from './responses-stream';
 
-export { OpenAIAuthError, OpenAIConfigError } from './client';
 export { streamWithResponsesAPI } from './responses-stream';
 // Re-export for backward compatibility with test imports and external consumers
 export {

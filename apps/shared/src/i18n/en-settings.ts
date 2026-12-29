@@ -500,6 +500,14 @@ export const messages: FeatureMessages<'settings'> = {
         file: 'Connector deleted, but the hub could not remove its saved key from its secrets.json file. To finish, delete these entries in that file: {entries}',
       },
       errorRequired: 'Name and API key are required.',
+      keyCheckErrors: {
+        'key-rejected':
+          'The provider rejected the API key (HTTP {status}). Check that the key is valid and has access to the account, organization or project.',
+        'request-refused':
+          'The provider refused the request used to check the key (HTTP {status}). Check the base URL and the connector settings.',
+        'provider-unavailable':
+          'The key could not be checked because the provider did not answer or is failing. Try again.',
+      },
       failedToLoad: 'Failed to load connectors',
       failedToAdd: 'Failed to add connector',
       failedToDelete: 'Failed to delete connector',

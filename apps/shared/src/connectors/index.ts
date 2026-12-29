@@ -24,6 +24,8 @@ export {
   ChatGptUsageStatsSchema,
   type ChatGptUsageWindowKey,
   ChatGptUsageWindowKeySchema,
+  type ConnectorKeyCheckReason,
+  ConnectorKeyCheckReasonSchema,
   ConnectorStatusSchema,
   type RedeemChatGptResetCreditBody,
   RedeemChatGptResetCreditBodySchema,

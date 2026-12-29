@@ -9,7 +9,6 @@ import Value from 'typebox/value';
 import { getDb } from '../../../src/db/database';
 import { TEST_MANAGED_CONFIG_PATH } from '../../../src/lib/config';
 import { settingsRoutes } from '../../../src/routes/settings';
-import { OpenAIAuthError, OpenAIConfigError } from '../../../src/services/providers/openai/index';
 import {
   getSecretMetadataById,
   listSecretMetadata,
@@ -968,75 +967,63 @@ describe('openai project-scoped connector routes', () => {
     });
   });
 
-  it('POST /settings/connectors returns 401 when OpenAI rejects credentials', async () => {
-    // Stub validateOpenAIAuthContext at the module level so the route sees it.
-    await mockModule('../../../src/services/providers/openai/index', () => ({
-      validateOpenAIAuthContext: () =>
-        Promise.reject(
-          new OpenAIAuthError(
-            'OpenAI API key is invalid or expired. Verify your key and try again.',
-            401
-          )
-        ),
-      OpenAIAuthError,
-      OpenAIConfigError,
-    }));
+  // Vendor HTTP is faked, so each provider's own healthcheck runs.
+  it.each([
+    { provider: 'openai', vendorStatus: 401, reason: 'key-rejected', status: 422 },
+    { provider: 'openai', vendorStatus: 403, reason: 'key-rejected', status: 422 },
+    { provider: 'anthropic', vendorStatus: 401, reason: 'key-rejected', status: 422 },
+    { provider: 'deepseek', vendorStatus: 401, reason: 'key-rejected', status: 422 },
+    { provider: 'gemini', vendorStatus: 401, reason: 'key-rejected', status: 422 },
+    { provider: 'openai-compatible', vendorStatus: 401, reason: 'key-rejected', status: 422 },
+    { provider: 'openai-compatible', vendorStatus: 404, reason: 'request-refused', status: 422 },
+    { provider: 'anthropic', vendorStatus: 503, reason: 'provider-unavailable', status: 502 },
+    { provider: 'deepseek', vendorStatus: 429, reason: 'provider-unavailable', status: 502 },
+    {
+      provider: 'openai-compatible',
+      vendorStatus: undefined,
+      reason: 'provider-unavailable',
+      status: 502,
+    },
+  ])(
+    'POST /settings/connectors answers $status when $provider answers $vendorStatus',
+    async ({ provider, vendorStatus, reason, status }) => {
+      const apiKey = `sk-live-${provider}-${vendorStatus}-eeee`;
+      const vendor = (() =>
+        vendorStatus === undefined
+          ? Promise.reject(new TypeError('Unable to connect'))
+          : Promise.resolve(
+              Response.json(
+                { error: { message: `Incorrect API key provided: ${apiKey}` } },
+                { status: vendorStatus }
+              )
+            )) as unknown as typeof fetch;
 
-    const { app, restore } = createAuthenticatedApiTestApp(OPENAI_FAIL_USER, settingsRoutes);
-    restoreAuth = restore;
+      await withFetch(vendor, async () => {
+        const { app, restore } = createAuthenticatedApiTestApp(OPENAI_FAIL_USER, settingsRoutes);
+        restoreAuth = restore;
 
-    const response = await app.handle(
-      new Request('http://localhost/settings/connectors', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: 'bad-openai-key',
-          apiKey: 'sk-bad-key-cccc',
-          source: 'config-file',
-          provider: 'openai',
-        }),
-      })
-    );
+        const response = await app.handle(
+          new Request('http://localhost/settings/connectors', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: 'refused-key',
+              apiKey,
+              source: 'config-file',
+              provider,
+              ...(provider === 'openai-compatible' && { baseUrl: 'https://93.184.216.34/v1' }),
+            }),
+          })
+        );
 
-    expect(response.status).toBe(401);
-
-    const payload = (await response.json()) as ErrorPayload;
-    expect(payload.error).toContain('invalid or expired');
-  });
-
-  it('POST /settings/connectors returns 403 when OpenAI denies org/project access', async () => {
-    await mockModule('../../../src/services/providers/openai/index', () => ({
-      validateOpenAIAuthContext: () =>
-        Promise.reject(
-          new OpenAIAuthError(
-            'OpenAI access denied. Check that your organization ID, project ID, and key permissions are correct.',
-            403
-          )
-        ),
-      OpenAIAuthError,
-      OpenAIConfigError,
-    }));
-
-    const { app, restore } = createAuthenticatedApiTestApp(OPENAI_FAIL_USER, settingsRoutes);
-    restoreAuth = restore;
-
-    const response = await app.handle(
-      new Request('http://localhost/settings/connectors', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: 'forbidden-openai-key',
-          apiKey: 'sk-forbidden-key-dddd',
-          source: 'config-file',
-          provider: 'openai',
-          organizationId: 'org-wrongorg',
-        }),
-      })
-    );
-
-    expect(response.status).toBe(403);
-
-    const payload = (await response.json()) as ErrorPayload;
-    expect(payload.error).toContain('organization ID');
-  });
+        const body = await response.text();
+        expect(response.status).toBe(status);
+        expect(body).not.toContain(apiKey);
+        expect(JSON.parse(body)).toMatchObject({
+          code: status === 502 ? ERROR_CODES.PROVIDER_ERROR : ERROR_CODES.VALIDATION,
+          details: { reason, ...(vendorStatus && { status: String(vendorStatus) }) },
+        });
+      });
+    }
+  );
 });

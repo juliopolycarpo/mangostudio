@@ -1785,18 +1785,15 @@ describe('settingsRoutes', () => {
 
 ```typescript
 import { describe, expect, it } from 'bun:test';
-import {
-  InvalidGeminiApiKeyError,
-  validateGeminiApiKey,
-} from '../../../src/services/providers/gemini/secret';
+import { validateGeminiApiKey } from '../../../src/services/providers/gemini/secret';
 
 describe('validateGeminiApiKey', () => {
   it('rejects the key when Gemini answers 401', async () => {
     const fakeRejectingFetch = () => Promise.resolve(new Response('{}', { status: 401 }));
 
-    await expect(validateGeminiApiKey('bad-key', fakeRejectingFetch)).rejects.toBeInstanceOf(
-      InvalidGeminiApiKeyError
-    );
+    await expect(validateGeminiApiKey('bad-key', fakeRejectingFetch)).rejects.toMatchObject({
+      reason: 'key-rejected',
+    });
   });
 });
 ```

@@ -5,11 +5,7 @@ import type { SecretMetadataRow } from '@mangostudio/shared/types';
 
 import { createProviderSecretService } from '../../../../src/services/providers/core/secret-service';
 import { createOpenAIClient } from '../../../../src/services/providers/openai/client';
-import {
-  OpenAIAuthError,
-  OpenAIConfigError,
-  validateOpenAIAuthContext,
-} from '../../../../src/services/providers/openai/index';
+import { validateOpenAIAuthContext } from '../../../../src/services/providers/openai/index';
 import { InMemorySecretStore } from '../../../support/mocks/mock-secret-store';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
 import { createMetadataHarness } from '../../../support/mocks/secret-metadata-harness';
@@ -279,7 +275,7 @@ describe('validateOpenAIAuthContext', () => {
     }
   });
 
-  it('throws OpenAIAuthError for 401 response', async () => {
+  it('rejects with the status of a 401 response', async () => {
     const originalFetch = globalThis.fetch;
     // Migrated from ESLint
     globalThis.fetch = (async (input: string | URL | Request, _init?: RequestInit) => {
@@ -300,19 +296,15 @@ describe('validateOpenAIAuthContext', () => {
     }) as typeof fetch;
 
     try {
-      await (expect(validateOpenAIAuthContext({ apiKey: 'sk-invalid-key' })).rejects.toThrow(
-        OpenAIAuthError
-      ) as unknown as Promise<void>);
-
-      await (expect(validateOpenAIAuthContext({ apiKey: 'sk-invalid-key' })).rejects.toThrow(
-        'invalid or expired'
-      ) as unknown as Promise<void>);
+      await (expect(validateOpenAIAuthContext({ apiKey: 'sk-invalid-key' })).rejects.toMatchObject({
+        status: 401,
+      }) as unknown as Promise<void>);
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 
-  it('throws OpenAIAuthError with status 403 for permission denied', async () => {
+  it('rejects with the status of a 403 response', async () => {
     const originalFetch = globalThis.fetch;
     // Migrated from ESLint
     globalThis.fetch = (async (input: string | URL | Request, _init?: RequestInit) => {
@@ -338,15 +330,13 @@ describe('validateOpenAIAuthContext', () => {
       } catch (err) {
         caughtError = err;
       }
-      expect(caughtError).toBeInstanceOf(OpenAIAuthError);
-      expect((caughtError as OpenAIAuthError).status).toBe(403);
-      expect((caughtError as OpenAIAuthError).message).toContain('organization ID');
+      expect(caughtError).toMatchObject({ status: 403 });
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 
-  it('throws OpenAIConfigError for unexpected non-auth HTTP errors', async () => {
+  it('rejects with the status of a non-auth HTTP error', async () => {
     const originalFetch = globalThis.fetch;
     // Migrated from ESLint
     globalThis.fetch = (async (input: string | URL | Request, _init?: RequestInit) => {
@@ -361,9 +351,9 @@ describe('validateOpenAIAuthContext', () => {
     }) as typeof fetch;
 
     try {
-      await (expect(validateOpenAIAuthContext({ apiKey: 'sk-any-key' })).rejects.toThrow(
-        OpenAIConfigError
-      ) as unknown as Promise<void>);
+      await (expect(validateOpenAIAuthContext({ apiKey: 'sk-any-key' })).rejects.toMatchObject({
+        status: 503,
+      }) as unknown as Promise<void>);
     } finally {
       globalThis.fetch = originalFetch;
     }

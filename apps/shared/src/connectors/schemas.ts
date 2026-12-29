@@ -34,6 +34,18 @@ export const UpdateConnectorModelsBodySchema = Type.Object({
 
 export type UpdateConnectorModelsBody = Static<typeof UpdateConnectorModelsBodySchema>;
 
+/**
+ * Why a new connector's key could not be verified, sent as `details.reason` of
+ * the refusal. `details.status` is the provider's HTTP status, when it answered.
+ */
+export const ConnectorKeyCheckReasonSchema = Type.Union([
+  Type.Literal('key-rejected'),
+  Type.Literal('request-refused'),
+  Type.Literal('provider-unavailable'),
+]);
+
+export type ConnectorKeyCheckReason = Static<typeof ConnectorKeyCheckReasonSchema>;
+
 /** One metered rate-limit window (5-hour, weekly, ...) of a ChatGPT plan. */
 const ChatGptUsageWindowSchema = Type.Object({
   /** Percentage of the window already consumed (0–100). */
