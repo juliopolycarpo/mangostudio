@@ -13,7 +13,7 @@ mod read_cache;
 use crate::probing::detection::{
     fnm::{fnm_default_alias_bin_dir, fnm_root_candidates},
     lts_policy::normalize_node_version,
-    nvm::{NvmAliasStep, NvmDefaultWalk},
+    nvm::{NvmAliasStep, NvmDefaultWalk, nvm_root_candidates},
     path_env::{PathEnv, dirname_path, join_path},
     runtime_definitions::well_known_node_directories,
     types::{RuntimeAutoReason, RuntimeAutoSelection, RuntimeId, RuntimeInstallation},
@@ -235,9 +235,7 @@ pub fn build(
         .flatten()
         .filter_map(|value| value.manager.as_ref())
     {
-        if host.non_blank_var(key).is_none() {
-            env.insert((*key).into(), value.clone());
-        }
+        env.insert((*key).into(), value.clone());
     }
     if dirs.is_empty() {
         return env;
@@ -347,9 +345,7 @@ fn managed(
 }
 
 fn auto_node(host: &PathEnv, fs: &dyn ToolchainFs) -> Option<Resolved> {
-    if !host.is_windows()
-        && let Some(nvm) = auto_nvm(host, fs)
-    {
+    if let Some(nvm) = auto_nvm(host, fs) {
         return Some(nvm);
     }
     for root in fnm_root_candidates(host) {
@@ -391,16 +387,18 @@ fn auto_node(host: &PathEnv, fs: &dyn ToolchainFs) -> Option<Resolved> {
 }
 
 fn auto_nvm(host: &PathEnv, fs: &dyn ToolchainFs) -> Option<Resolved> {
-    let root = host
-        .non_blank_var("NVM_DIR")
-        .map(str::to_owned)
-        .unwrap_or_else(|| join_path("linux", &[&host.home_dir, ".nvm"]));
+    let (root, _) = nvm_root_candidates(host)
+        .into_iter()
+        .find(|(_, script)| fs.exists(script))?;
     let version = nvm_default(fs, &root)?;
     let dir = join_path(
         "linux",
         &[&root, "versions", "node", &format!("v{version}"), "bin"],
     );
-    managed(host, fs, "NVM_DIR", &root, dir, "node")
+    let mut found = managed(host, fs, "NVM_DIR", &root, dir, "node")?;
+    // Also when the user's own NVM_DIR leads nowhere: the command must not see another folder.
+    found.manager = Some(("NVM_DIR", root));
+    Some(found)
 }
 
 fn nvm_default(fs: &dyn ToolchainFs, root: &str) -> Option<String> {
@@ -594,6 +592,8 @@ mod tests {
     fn aliases_are_resolved_fresh_and_manager_variables_are_inferred() {
         let mut fs = FakeFs::default();
         fs.files
+            .insert("/home/test/.nvm/nvm.sh".into(), String::new());
+        fs.files
             .insert("/home/test/.nvm/alias/default".into(), "lts/*".into());
         fs.files
             .insert("/home/test/.nvm/alias/lts/*".into(), "v22.1.0".into());
@@ -684,6 +684,8 @@ mod tests {
     #[test]
     fn auto_selection_names_the_nvm_default_that_a_spawn_would_put_first() {
         let mut fs = FakeFs::default();
+        fs.files
+            .insert("/home/test/.nvm/nvm.sh".into(), String::new());
         fs.files
             .insert("/home/test/.nvm/alias/default".into(), "v22.1.0".into());
         let nvm_node = "/home/test/.nvm/versions/node/v22.1.0/bin/node";
@@ -778,6 +780,7 @@ mod tests {
         host.env.insert("NVM_DIR".into(), "/custom/nvm".into());
         host.env.insert("BUN_INSTALL".into(), "/custom/bun".into());
         let mut fs = FakeFs::default();
+        fs.files.insert("/custom/nvm/nvm.sh".into(), String::new());
         fs.files
             .insert("/custom/nvm/alias/default".into(), "v22.1.0".into());
         fs.files.insert(

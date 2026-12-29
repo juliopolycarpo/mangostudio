@@ -99,9 +99,9 @@ nothing, and the two never share a platform. It runs the verified file as
 directory and the file path stays a positional argument:
 
 - `--skip-shell`: the script never appends to `.bashrc`, `.zshrc` or fish's `conf.d`.
-- `--install-dir`: a non-blank `FNM_DIR`, else an existing `~/.fnm`, else the platform default
-  (`~/Library/Application Support/fnm` on macOS, `~/.local/share/fnm` elsewhere). This is the same
-  ladder as `fnm_root_candidates` in the runtime's detector, so the next probe finds the binary
+- `--install-dir`: a non-blank `FNM_DIR`, else the first folder that exists of `~/.local/share/fnm`,
+  `~/.fnm` and `~/Library/Application Support/fnm`, else the first of them. This is the order of fnm
+  itself and of `fnm_root_candidates` in the runtime's detector, so the next probe finds the binary
   and its Node versions with no shell restart. The script's own default would also honour
   `XDG_DATA_HOME`, which detection never reads.
 - `--force-install`: on macOS the script otherwise runs `brew install fnm`, and the binary lands in

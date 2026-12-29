@@ -1072,6 +1072,7 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         fake_binary_on_path(&bin, "node", "v24.1.0");
         std::fs::create_dir_all(dir.join("nvm/alias")).unwrap();
+        std::fs::write(dir.join("nvm/nvm.sh"), "").unwrap();
         std::fs::write(dir.join("nvm/alias/default"), "v24.1.0\n").unwrap();
         let empty = dir.join("empty-path");
         std::fs::create_dir(&empty).unwrap();

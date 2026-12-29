@@ -416,8 +416,9 @@ const FNM_DOWNLOADS = vendorDownloads({
 
 /**
  * Runs the verified installer with an explicit install dir, picked with the
- * same ladder the detector reads (`fnm_root_candidates`): a non-blank
- * `FNM_DIR`, an existing legacy `~/.fnm`, then the platform default. The
+ * same ladder the detector and fnm itself read (`fnm_root_candidates`): a
+ * non-blank `FNM_DIR`, then the first folder that exists of fnm's default and
+ * its two older ones, then the default. The
  * script's own default also honours `XDG_DATA_HOME`, which the detector never
  * reads, so leaving the choice to the script could install an fnm that the
  * next probe cannot find. `--force-install` stops the script from delegating
@@ -429,10 +430,11 @@ const FNM_DOWNLOADS = vendorDownloads({
  */
 const FNM_INSTALL_SHELL = [
   // eslint-disable-next-line no-template-curly-in-string -- bash `${var// /}` expansion for the target shell, not a JS placeholder
-  'if [ -n "${FNM_DIR// /}" ]; then dir="$FNM_DIR"',
-  'elif [ -d "$HOME/.fnm" ]; then dir="$HOME/.fnm"',
-  'elif [ "$(uname -s)" = Darwin ]; then dir="$HOME/Library/Application Support/fnm"',
-  'else dir="$HOME/.local/share/fnm"',
+  'if [ -n "${FNM_DIR// /}" ]; then dir="$FNM_DIR"; else',
+  '  dir="$HOME/.local/share/fnm"',
+  '  for found in "$dir" "$HOME/.fnm" "$HOME/Library/Application Support/fnm"; do',
+  '    if [ -d "$found" ]; then dir="$found"; break; fi',
+  '  done',
   'fi',
   `exec bash "$1" --skip-shell --force-install --release ${FNM_RELEASE_TAG} --install-dir "$dir"`,
 ].join('\n');
