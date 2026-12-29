@@ -17,7 +17,8 @@ import type {
 } from '../../../services/tools/types';
 
 /**
- * `context.signal` is the caller's own; the tool gets one that also aborts at the deadline.
+ * `context.signal` is the caller's own; the tool gets one that also aborts at the deadline,
+ * unless it manages its own.
  *
  * // Usage: await executeBuiltinTool({ tool, effectiveSettings }, args, context)
  */
@@ -30,7 +31,7 @@ export async function executeBuiltinTool(
   const { name } = tool.definition;
   const timeoutMs = resolveEffectiveToolTimeoutMs(tool, effectiveSettings);
   const parentSignal = context.signal;
-  const run = (signal: AbortSignal) =>
+  const run = (signal: AbortSignal | undefined) =>
     executeTool(name, args, { ...context, signal }, effectiveSettings, resolved);
 
   // The image tool ends itself at a deadline it can read off its signal, and its
@@ -44,25 +45,14 @@ export async function executeBuiltinTool(
     }
   }
 
-  const timeoutController = new AbortController();
-  const onParentAbort = () => timeoutController.abort(parentSignal?.reason);
-  if (parentSignal) {
-    if (parentSignal.aborted) timeoutController.abort(parentSignal.reason);
-    else parentSignal.addEventListener('abort', onParentAbort, { once: true });
-  }
+  // Tools that enforce their own timeout (e.g. shells) get no second, equally long
+  // timer: it can win the race and reject before the tool has finished killing and
+  // reaping its child process.
+  if (tool.settings.managesOwnTimeout) return run(parentSignal);
 
-  try {
-    const toolPromise = run(timeoutController.signal);
-
-    // Tools that enforce their own timeout (e.g. shells) are not wrapped,
-    // because a second, equally-long timer can win the race and reject
-    // before the tool has finished killing and reaping its child process.
-    return tool.settings.managesOwnTimeout
-      ? await toolPromise
-      : await withToolTimeout(toolPromise, name, timeoutMs, timeoutController);
-  } finally {
-    parentSignal?.removeEventListener('abort', onParentAbort);
-  }
+  const deadline = new AbortController();
+  const signal = parentSignal ? AbortSignal.any([parentSignal, deadline.signal]) : deadline.signal;
+  return withToolTimeout(run(signal), name, timeoutMs, deadline);
 }
 
 function withToolTimeout<T>(
