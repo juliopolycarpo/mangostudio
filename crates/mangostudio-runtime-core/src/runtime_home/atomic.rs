@@ -149,7 +149,9 @@ pub fn rename_with_retry(
 ///
 /// # Errors
 /// Any I/O failure creating the temporary file, writing to it, or renaming
-/// it into place. The temporary file is removed on either kind of
+/// it into place, and, when `mode` is `Some`, a temporary file that cannot
+/// be restricted to its owner: nothing is published then. The temporary file
+/// is removed on either kind of
 /// failure — a create/write failure and a rename failure both clean up
 /// after themselves; only a process that never reaches either `remove_file`
 /// call at all (a `SIGKILL` mid-write) leaves one behind, and a reader or a
