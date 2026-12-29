@@ -428,6 +428,42 @@ fn require(exec: &impl Exec, program: &str, args: &[&str]) -> io::Result<()> {
     require_within(exec, COMMAND_TIMEOUT, program, args)
 }
 
+/// What to tell the operator when `loginctl enable-linger` did not work.
+#[cfg(target_os = "linux")]
+fn linger_warning(result: &io::Result<ExecOutput>) -> Option<String> {
+    let said = match result {
+        Ok(output) if output.success() => return None,
+        Ok(output) => output.stderr.trim().to_owned(),
+        Err(error) => error.to_string(),
+    };
+    let needs_root = [
+        "Access denied",
+        "not authorized",
+        "Interactive authentication required",
+    ]
+    .iter()
+    .any(|marker| said.contains(marker));
+    Some(if needs_root {
+        "linger was not enabled (needs root). Run:\n  sudo loginctl enable-linger $USER".to_owned()
+    } else {
+        format!("could not enable user lingering; the service may stop at logout: {said}")
+    })
+}
+
+/// Whether linger is on for the current user, or `None` when `loginctl` cannot say.
+#[cfg(target_os = "linux")]
+fn linger_enabled(exec: &impl Exec) -> Option<bool> {
+    let uid = exec.run("id", &["-u"]).ok().filter(ExecOutput::success)?;
+    let shown = exec
+        .run(
+            "loginctl",
+            &["show-user", uid.stdout.trim(), "-p", "Linger"],
+        )
+        .ok()
+        .filter(ExecOutput::success)?;
+    Some(shown.stdout.contains("Linger=yes"))
+}
+
 /// Whether launchd still has the job in its domain, running or on its way out.
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 fn launchd_job_loaded(exec: &impl Exec, target: &str) -> io::Result<bool> {
@@ -522,13 +558,8 @@ fn operate(
             } else {
                 require(exec, "systemctl", &["--user", "enable", "--now", UNIT])?;
             }
-            if !exec
-                .run("loginctl", &["enable-linger"])
-                .is_ok_and(|output| output.success())
-            {
-                eprintln!(
-                    "mangostudio-runtime: could not enable user lingering; the service may stop at logout"
-                );
+            if let Some(warning) = linger_warning(&exec.run("loginctl", &["enable-linger"])) {
+                eprintln!("mangostudio-runtime: {warning}");
             }
         }
         ServiceAction::Uninstall => {
@@ -570,7 +601,10 @@ fn operate(
                     .run("systemctl", &["--user", "is-active", UNIT])
                     .is_ok_and(|output| output.success());
             let current = slot_current_binary_path(RuntimeSlot::Remote, home);
-            let status = json!({"schemaVersion":1,"platform":"linux","unitName":UNIT,"installed":installed,"enabled":enabled,"running":running,"execUsesCurrent":body.contains(&quote_systemd_word(&current.to_string_lossy())),"currentBinaryPresent":current.is_file(),"manager":{"unitPath":path}});
+            let mut status = json!({"schemaVersion":1,"platform":"linux","unitName":UNIT,"installed":installed,"enabled":enabled,"running":running,"execUsesCurrent":body.contains(&quote_systemd_word(&current.to_string_lossy())),"currentBinaryPresent":current.is_file(),"manager":{"unitPath":path}});
+            if let Some(linger) = linger_enabled(exec) {
+                status["linger"] = json!(linger);
+            }
             return Ok(with_mode(status, unit_mode, home));
         }
         ServiceAction::Start => require(exec, "systemctl", &["--user", "start", UNIT])?,
@@ -2393,6 +2427,7 @@ mod tests {
             let stdout = match (program, args.first()) {
                 ("id", _) => "501\n",
                 ("launchctl", Some(&"print")) => "state = running",
+                ("loginctl", Some(&"show-user")) => "Linger=yes\n",
                 _ => "",
             };
             answered(0, stdout, "")
@@ -2776,6 +2811,27 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_refused_linger_names_the_command_that_needs_root() {
+        for said in [
+            "Could not enable linger: Access denied",
+            "Interactive authentication required.",
+        ] {
+            let warning = linger_warning(&answered(1, "", said)).unwrap_or_default();
+            assert!(
+                warning.ends_with("sudo loginctl enable-linger $USER"),
+                "expected the root command for {said:?} | received: {warning:?}"
+            );
+        }
+        let other = linger_warning(&answered(1, "", "bus is gone")).unwrap_or_default();
+        assert!(
+            other.ends_with(": bus is gone"),
+            "expected the manager's text | received: {other:?}"
+        );
+        assert_eq!(linger_warning(&answered(0, "", "")), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn uninstall_reports_a_manager_failure_before_removing_the_unit() {
         let home = scratch_dir("service-uninstall-failure");
         let path = unit_path(&home);
@@ -2877,6 +2933,7 @@ mod tests {
         ] {
             assert_eq!(status[field], true, "service status {field}");
         }
+        assert_eq!(status["linger"], true, "service status linger");
         for action in [
             ServiceAction::Start,
             ServiceAction::Restart,
@@ -2897,6 +2954,8 @@ mod tests {
                 "systemctl --user show-environment",
                 "systemctl --user is-enabled mangostudio-runtime.service",
                 "systemctl --user is-active mangostudio-runtime.service",
+                "id -u",
+                "loginctl show-user 501 -p Linger",
                 "systemctl --user start mangostudio-runtime.service",
                 "systemctl --user --no-block restart mangostudio-runtime.service",
                 "systemctl --user stop mangostudio-runtime.service",
