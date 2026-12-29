@@ -83,7 +83,11 @@ export function RemoteActions({
       toast(done, 'success');
     } catch (error) {
       onFailureChange(error);
-      toast(resolveApiErrorMessage(error, labels.actionError), 'error');
+      // The notice below says it already, and a toast would cover the buttons it
+      // points at.
+      if (remoteFailureGuidance(error, labels) === null) {
+        toast(resolveApiErrorMessage(error, labels.actionError), 'error');
+      }
     }
   };
 
@@ -164,7 +168,8 @@ export function RemoteActions({
 
       {guidance ? (
         <Callout tone="warning" className="mt-2 w-full">
-          <p>{guidance}</p>
+          {/* Announced, since no toast says it. */}
+          <output className="block">{guidance}</output>
           {replaceableTip ? (
             <Button
               type="button"
