@@ -18,6 +18,9 @@ import type {
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 
+import { useToast } from '@/components/ui/Toast';
+import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { refreshExternalAccountLimits } from '@/services/external-agent-service';
 
 import {
@@ -37,6 +40,8 @@ export function useExternalAccountLimits(
   descriptor: ExternalAgentDescriptor | null
 ): ExternalAccountLimitsState {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const { t } = useI18n();
   const key = externalAccountLimitsKey(descriptor);
   const targetId = descriptor?.targetId;
   const environmentId = descriptor?.environmentId;
@@ -69,7 +74,13 @@ export function useExternalAccountLimits(
       // "Improve" is by the vendor's clock, not by arrival: a refresh that
       // overlaps a turn streaming its own reading down can settle second with
       // the older of the two, and this is the same entry the stream writes.
-      if (refreshed) cacheExternalAccountLimitsIfNewer(queryClient, key, refreshed);
+      if (refreshed) {
+        cacheExternalAccountLimitsIfNewer(queryClient, key, refreshed);
+      } else if (targetId) {
+        // The agent answers only over an open session, so a press before any turn finds nothing.
+        const runner = t.externalAgents.target[targetId] ?? targetId;
+        toast(formatMessage(t.externalAgents.limits.refreshEmpty, { runner }));
+      }
     },
   });
 

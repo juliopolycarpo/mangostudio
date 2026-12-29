@@ -4748,6 +4748,8 @@ export const messages = {
       stale: 'Cota desatualizada',
       exhausted: 'Cota esgotada',
       refresh: 'Atualizar cota',
+      refreshEmpty:
+        'Nenhuma leitura nova da cota. O {runner} a informa enquanto uma conversa com ele está aberta: envie uma mensagem nela para atualizar.',
     },
     model: {
       label: 'Modelo do agente',

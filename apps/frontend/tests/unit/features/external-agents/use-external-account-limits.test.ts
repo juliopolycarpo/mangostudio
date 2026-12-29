@@ -24,7 +24,7 @@ import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { externalAccountLimitsKey } from '../../../../src/features/external-agents/queries';
 import { useExternalAccountLimits } from '../../../../src/features/external-agents/use-external-account-limits';
 import { externalAgentDescriptor } from '../../../support/fixtures/external-agent-descriptor';
-import { act, flushAsyncRender, renderHook } from '../../../support/harness/render';
+import { act, flushAsyncRender, renderHook, screen } from '../../../support/harness/render';
 
 // Spread rather than replaced: `bun test` resolves the whole namespace, so a
 // factory returning only these two breaks every other consumer of the module.
@@ -177,6 +177,8 @@ describe('useExternalAccountLimits', () => {
     await flushAsyncRender();
     expect(result.current.limits).toEqual(limitsFixture(40));
     expect(result.current.refreshing).toBe(false);
+    // Said out loud: a press that changes nothing looks like a broken button.
+    expect(screen.getByText(/No new quota reading\. Codex/)).toBeInTheDocument();
   });
 
   it('keeps a snapshot the turn streamed in while the refresh was still open', async () => {

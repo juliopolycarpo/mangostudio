@@ -591,6 +591,36 @@ describe('external session manager', () => {
         expect({ held, elsewhere }).toEqual({ held: [true, true, false], elsewhere: false });
       });
 
+      it('is found by its account until it ends, for a quota refresh', async () => {
+        const account = {
+          userId,
+          environmentId: 'local',
+          targetId: 'codex',
+          vendorAccountFingerprint: 'account-a',
+        } as const;
+        const manager = managerFor(createFakeExternalRuntime({ nativeSessionId }));
+        const handle = await manager.ensureSession(baseInput());
+
+        expect({
+          same: manager.sessionOfAccount(account),
+          otherAccount: manager.sessionOfAccount({
+            ...account,
+            vendorAccountFingerprint: 'account-b',
+          }),
+          otherUser: manager.sessionOfAccount({ ...account, userId: 'someone-else' }),
+          otherMachine: manager.sessionOfAccount({ ...account, environmentId: 'remote' }),
+          otherAgent: manager.sessionOfAccount({ ...account, targetId: 'claude' }),
+        }).toEqual({
+          same: handle.sessionId,
+          otherAccount: undefined,
+          otherUser: undefined,
+          otherMachine: undefined,
+          otherAgent: undefined,
+        });
+        await handle.retire();
+        expect(manager.sessionOfAccount(account), 'after it ended').toBeUndefined();
+      });
+
       it('is not left held by a resume that failed', async () => {
         await managerFor(createFakeExternalRuntime({ nativeSessionId })).ensureSession(baseInput());
         const manager = managerFor(

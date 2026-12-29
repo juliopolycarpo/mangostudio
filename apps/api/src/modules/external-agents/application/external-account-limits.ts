@@ -1,10 +1,9 @@
 /**
  * Hub-side account-quota refresh and cache read.
  *
- * No-live-session policy: open a short-lived runtime probe via
- * `external-agent.refresh-account-usage` rather than reporting unknown. The
- * selector refresh button has to work before any turn starts — that is when
- * the user most needs to see remaining quota.
+ * A refresh asks an open session of the account. The agent SDK has no quota read
+ * without one, so with none open the runtime answers nothing and the page says
+ * when the number will move.
  */
 
 import type { ExternalAccountLimits } from '@mangostudio/shared/external-agents';
@@ -19,10 +18,11 @@ import {
   readExternalAccountLimitsCache,
   writeExternalAccountLimitsCache,
 } from '../infrastructure/external-account-limits-cache';
+import { externalSessionManager } from './external-session-manager';
 
 const logger = createDiagnosticLogger('external-account-limits');
 
-/** Bound for a manual refresh: cold app-server start on a remote machine. */
+/** Bound for a manual refresh, the vendor's own request included. */
 const REFRESH_TIMEOUT_MS = 30_000;
 
 export async function readCachedExternalAccountLimits(
@@ -36,8 +36,13 @@ export async function refreshExternalAccountLimits(
 ): Promise<ExternalAccountLimits | undefined> {
   try {
     const runtime = await getRuntimeClient(key.userId, key.environmentId);
+    const sessionId = externalSessionManager.sessionOfAccount(key);
     const result = await runtime.externalAgents.refreshAccountUsage(
-      { targetId: key.targetId, timeoutMs: REFRESH_TIMEOUT_MS },
+      {
+        targetId: key.targetId,
+        ...(sessionId ? { sessionId } : {}),
+        timeoutMs: REFRESH_TIMEOUT_MS,
+      },
       { timeoutMs: REFRESH_TIMEOUT_MS + 5_000 }
     );
     if (!result.limits) return undefined;
