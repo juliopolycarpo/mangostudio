@@ -4,6 +4,7 @@ import {
   markdownToMdcAdapter,
   MDC_DESCRIPTION_MAX_LENGTH,
   mdcToMarkdownAdapter,
+  textUnderGeneratedMdcHeader,
 } from '../../../../../src/modules/library/application/adapters/markdown-mdc';
 
 const input = (content: string, from: 'markdown-plain' | 'mdc', to: 'markdown-plain' | 'mdc') => ({
@@ -75,5 +76,33 @@ describe('Markdown and MDC adapters', () => {
       input('# No frontmatter\n', 'mdc', 'markdown-plain')
     );
     expect(result).toMatchObject({ ok: false, error: { code: 'invalid-source' } });
+  });
+});
+
+describe('textUnderGeneratedMdcHeader', () => {
+  const generated = async (content: string) => {
+    const wrapped = await markdownToMdcAdapter.adapt(input(content, 'markdown-plain', 'mdc'));
+    if (!wrapped.ok) throw new Error(`expected a wrapped rule | received ${wrapped.error.code}`);
+    return wrapped.content;
+  };
+
+  it.each([
+    '# Rules\n\nKeep it short.\n',
+    '\uFEFF# Rules\r\n\r\nKeep.\r\n',
+    '\nLeading blank line.',
+    '',
+  ])('returns the exact text the adapter wrapped: %j', async (content) => {
+    expect(textUnderGeneratedMdcHeader(await generated(content))).toBe(content);
+  });
+
+  it.each([
+    ['an edited description', (rule: string) => rule.replace('"Rules"', '"Other"')],
+    ['another flag', (rule: string) => rule.replace('true', 'false')],
+    ['an added field', (rule: string) => rule.replace('---\n', '---\nglobs: "*.ts"\n')],
+    ['CRLF header lines', (rule: string) => rule.replaceAll('\n', '\r\n')],
+    ['a missing blank line', (rule: string) => rule.replace('---\n\n', '---\n')],
+    ['no header', () => '# Rules\n'],
+  ])('keeps a rule with %s whole', async (_case, edit) => {
+    expect(textUnderGeneratedMdcHeader(edit(await generated('# Rules\n')))).toBeUndefined();
   });
 });

@@ -14,17 +14,9 @@ export const markdownToMdcAdapter: FormatAdapter = {
   strategy: 'mechanical',
   lossy: false,
   adapt: ({ content }) => {
-    const description = deriveDescription(content);
     return {
       ok: true,
-      content: [
-        '---',
-        `description: ${JSON.stringify(description)}`,
-        'alwaysApply: true',
-        '---',
-        '',
-        content,
-      ].join('\n'),
+      content: markdownToMdc(content),
       notes: [
         {
           code: 'metadata-added',
@@ -42,6 +34,31 @@ export const markdownToMdcAdapter: FormatAdapter = {
     };
   },
 };
+
+function markdownToMdc(content: string): string {
+  return [
+    '---',
+    `description: ${JSON.stringify(deriveDescription(content))}`,
+    'alwaysApply: true',
+    '---',
+    '',
+    content,
+  ].join('\n');
+}
+
+/**
+ * The text of a rule that is exactly what `markdownToMdc` writes for it. Any
+ * other header, an edited description included, is part of the rule.
+ *
+ * @example
+ * textUnderGeneratedMdcHeader(markdownToMdc('# Rules')); // '# Rules'
+ */
+export function textUnderGeneratedMdcHeader(rule: string): string | undefined {
+  const body = extractFrontmatterBody(rule);
+  if (body === undefined) return undefined;
+  const text = removeFrontmatterSeparator(body);
+  return markdownToMdc(text) === rule ? text : undefined;
+}
 
 export const mdcToMarkdownAdapter: FormatAdapter = {
   kind: 'instruction',

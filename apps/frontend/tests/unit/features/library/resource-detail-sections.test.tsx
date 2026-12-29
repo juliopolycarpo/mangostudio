@@ -127,6 +127,43 @@ describe('ResourceDetail', () => {
   });
 });
 
+describe('ResourceDetail of a converted copy', () => {
+  it('lists it in one version with its source', async () => {
+    const answer = {
+      body: resource({
+        divergence: 'uniform',
+        instances: [
+          instance({ locationId: 'agents-skills', contentHash: 'a3f9c1' }),
+          instance({ locationId: 'claude-skills', contentHash: 'wrapped' }),
+        ],
+        contentGroups: [
+          {
+            contentHash: 'a3f9c1',
+            locationIds: ['agents-skills', 'claude-skills'],
+            instanceCount: 2,
+          },
+        ],
+      }),
+    };
+    const scenario = createFetchScenario()
+      .respondWithJson('GET', '/api/environments', { body: [] })
+      .respondWithJson('GET', '/api/library/locations', { body: [] })
+      .respondWithJson('GET', '/api/library/targets', { body: [] })
+      .respondWithJson('GET', '/api/library/resources/skill:gh', answer)
+      .respondWithJson('GET', '/api/library/resources/skill%3Agh', answer)
+      .install();
+    try {
+      await renderWithRouter(<ResourceDetail resourceKey="skill:gh" />);
+      await screen.findByText(en.library.detail.contentHeading);
+      const version = document.querySelector('[data-content-hash="a3f9c1"]');
+      expect(version).toHaveTextContent('claude-skills');
+      expect(version).toHaveTextContent('agents-skills');
+    } finally {
+      scenario.restore();
+    }
+  });
+});
+
 describe('ResourceDetail of copies kept different', () => {
   it('says so and takes the decision back', async () => {
     const kept = resource({

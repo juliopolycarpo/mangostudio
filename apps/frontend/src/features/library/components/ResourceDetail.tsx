@@ -353,22 +353,24 @@ function contentGroupsOf(
 ): PropagationSourceGroup[] {
   const instances = validInstances(resource);
   return resource.contentGroups.flatMap((group) => {
-    const members = instances.filter((instance) => instance.contentHash === group.contentHash);
-    if (members.length === 0) return [];
+    const members = instances.filter((instance) => group.locationIds.includes(instance.locationId));
+    // The copy `contentHash` belongs to, which is the one to read.
+    const files = members.filter((instance) => instance.contentHash === group.contentHash);
+    if (files.length === 0) return [];
     const locationIds = members.map((instance) => instance.locationId).sort();
     return [
       {
         contentHash: group.contentHash,
         placements: locationIds.map((locationId) => ({ environmentId, locationId })),
         instanceCount: members.length,
-        formats: [...new Set(members.map((instance) => instance.format))].sort(),
+        formats: [...new Set(files.map((instance) => instance.format))].sort(),
         newestModifiedAtMs: Math.max(...members.map((instance) => instance.modifiedAtMs)),
-        sizeBytes: members[0].sizeBytes,
-        contentLocationId: locationIds[0],
+        sizeBytes: files[0].sizeBytes,
+        contentLocationId: files[0].locationId,
         // The detail view describes one machine, so every group on it is that
         // machine's. The wizard is where copies from several machines meet.
         contentEnvironmentId: environmentId,
-        contentPath: members[0].path,
+        contentPath: files[0].path,
       },
     ];
   });

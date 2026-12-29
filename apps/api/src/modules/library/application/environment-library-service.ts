@@ -36,6 +36,7 @@ import {
 } from '../../environments/application/probing-service';
 import { assertLibrarySupported } from '../domain/library-feature-error';
 import { hubLibraryEnvFor } from '../infrastructure/location-probe';
+import { readComparableHashes } from './comparable-content';
 import { groupLibraryScanEntries } from './library-discovery';
 import type { SettingsSourcePayload } from './settings-inspection';
 
@@ -205,11 +206,22 @@ export function createEnvironmentLibraryService(
         },
         { timeoutMs: requestTimeoutMs }
       );
+      const entries = result.entries as RuntimeLibraryScanEntry[];
+      const comparableHashes = await readComparableHashes(entries, async ({ path, locationId }) => {
+        const read = await client.library.read(
+          {
+            path,
+            locationId,
+            pathEnv: pathEnvParams(scope, discoverOptions.workspaceRoot),
+            maxBytes: MAX_LIBRARY_CONTENT_BYTES,
+            truncateOversize: true,
+          },
+          { timeoutMs: requestTimeoutMs }
+        );
+        return read.denied ? undefined : read.content;
+      });
       const scan: EnvironmentLibraryScan = {
-        resources: groupLibraryScanEntries(
-          result.entries as RuntimeLibraryScanEntry[],
-          result.locationDiagnostics
-        ),
+        resources: groupLibraryScanEntries(entries, result.locationDiagnostics, comparableHashes),
         // Additive protocol field. A runtime a release behind still connects —
         // the handshake only pins major/minor — and answers without this key,
         // so spreading it unguarded would turn "no unreadable entries" into a

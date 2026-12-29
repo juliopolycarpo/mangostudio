@@ -47,6 +47,7 @@ import { dirname, join } from 'node:path';
 
 import type {
   LibraryLocationId,
+  LibraryResource,
   PropagationApply,
   PropagationDecision,
   PropagationPreview,
@@ -56,12 +57,14 @@ import type {
 
 import { getDb } from '../../../src/db/database';
 import { listDivergenceAcks } from '../../../src/modules/library/application/conflict-resolution';
+import { environmentLibraryService } from '../../../src/modules/library/application/environment-library-service';
 import {
   applyLibraryPropagation,
   type PropagationApplyDeps,
   undoLibraryPropagation,
 } from '../../../src/modules/library/application/propagation-apply';
 import { previewLibraryPropagation } from '../../../src/modules/library/application/propagation-preview';
+import { previewLibraryRemoval } from '../../../src/modules/library/application/removal-preview';
 import { readBackupManifest } from '../../support/library-backup-reader';
 import {
   type LibraryBox,
@@ -91,14 +94,17 @@ const INSTRUCTION_LOCATIONS: readonly LibraryLocationId[] = [
   'claude-instructions',
   'codex-instructions',
 ];
+const INSTRUCTION_AND_RULE_LOCATIONS: readonly LibraryLocationId[] = [
+  ...INSTRUCTION_LOCATIONS,
+  'cursor-rules',
+];
 const ALL_LOCATIONS: readonly LibraryLocationId[] = [
   ...SKILL_LOCATIONS,
-  ...INSTRUCTION_LOCATIONS,
+  ...INSTRUCTION_AND_RULE_LOCATIONS,
   'claude-agents',
   'codex-agents',
   'claude-commands',
   'codex-prompts',
-  'cursor-rules',
 ];
 const SKILL_DIRECTORIES: Record<string, readonly string[]> = {
   'mango-skills': ['.mango', 'skills'],
@@ -1184,6 +1190,132 @@ describe('Rust runtime propagation — copies that are one file', () => {
       expect(undone.skipped).toMatchObject([
         { reason: 'shared-copy', reasonPaths: [skillDir(box, 'claude-skills')] },
       ]);
+    },
+    TIMEOUT_MS
+  );
+});
+
+describe('Rust runtime propagation — converted copies', () => {
+  const RULES = '# Repository rules\n\nAnswer briefly.\n';
+  const DESTINATIONS = ['claude-instructions', 'codex-instructions', 'cursor-rules'] as const;
+
+  async function propagateInstructions(box: LibraryBox): Promise<PropagationApply> {
+    writeAt(box, 'mango-instructions', RULES);
+    const taken = await previewOf('instruction:global', INSTRUCTION_AND_RULE_LOCATIONS);
+    const winner = winnerFrom(taken.entry, 'mango-instructions');
+    return apply(taken, [
+      {
+        ...adoptAll(taken.entry, winner),
+        destinations: taken.entry.destinations.map(({ environmentId, locationId, toFormat }) => ({
+          environmentId,
+          locationId,
+          action: 'apply' as const,
+          ...(toFormat === 'mdc' && { strategy: 'mechanical' as const }),
+        })),
+      },
+    ]);
+  }
+
+  /** The resource as the matrix gets it. */
+  async function scanned(): Promise<LibraryResource | undefined> {
+    const { resources } = await environmentLibraryService.discover(
+      getDb(),
+      { userId: USER.id, environmentId: BOX },
+      { force: true, kinds: ['instruction'] }
+    );
+    return resources.find(({ key }) => key === 'instruction:global');
+  }
+
+  it.skipIf(!binary.available || process.platform !== 'linux')(
+    'reports a Cursor rule written from the source as in sync, then writes nothing',
+    async () => {
+      const { box } = await openBox();
+      const first = await propagateInstructions(box);
+      expect(first.applied.map((item) => item.locationId).sort()).toEqual([...DESTINATIONS].sort());
+
+      const resource = await scanned();
+      expect(resource?.divergence).toBe('uniform');
+      expect(resource?.contentGroups).toHaveLength(1);
+      // The version is still named by the hash of a file that is the text.
+      expect(resource?.contentGroups[0]?.comparableHash).toBeUndefined();
+
+      const again = await previewOf('instruction:global', INSTRUCTION_AND_RULE_LOCATIONS);
+      expect(again.entry.requiresWinnerSelection).toBe(false);
+      expect(again.entry.sourceGroups.map((group) => group.formats)).toEqual([['markdown-plain']]);
+      expect(
+        again.entry.destinations.flatMap(({ outcomes }) => outcomes.map((o) => o.operation))
+      ).toEqual(INSTRUCTION_AND_RULE_LOCATIONS.map(() => 'noop'));
+
+      const removal = await previewLibraryRemoval(USER.id, {
+        resourceKeys: ['instruction:global'],
+        locationIds: [...INSTRUCTION_AND_RULE_LOCATIONS],
+        environmentIds: [BOX],
+      });
+      expect(removal.entries[0]?.divergence).toBe('uniform');
+      expect(removal.entries[0]?.instancePlacements).toHaveLength(4);
+      const rule = removal.entries[0]?.locations.find((l) => l.locationId === 'cursor-rules');
+      const source = removal.entries[0]?.locations.find(
+        (l) => l.locationId === 'mango-instructions'
+      );
+      // The file hash stays the expected-hash of the removal; the text's is apart.
+      expect(rule?.contentHash).not.toBe(source?.contentHash);
+      expect(rule?.comparableHash).toBe(source?.contentHash ?? '<no source hash>');
+
+      await undo(first.backupId);
+      expect(DESTINATIONS.filter((id) => existsSync(filePath(box, id)))).toEqual([]);
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!binary.available || process.platform !== 'linux').each([
+    ['text', (rule: string) => rule.replace('Answer briefly.', 'Answer at length.')],
+    ['header', (rule: string) => rule.replace('alwaysApply: true', 'alwaysApply: false')],
+    ['description', (rule: string) => rule.replace('"Repository rules"', '"Mine"')],
+  ])(
+    'keeps a rule with a changed %s apart, and converts it by its own format',
+    async (_part, edit) => {
+      const { box } = await openBox();
+      await propagateInstructions(box);
+      writeAt(box, 'cursor-rules', edit(readFileSync(filePath(box, 'cursor-rules'), 'utf8')));
+
+      expect((await scanned())?.divergence).toBe('divergent');
+      const taken = await previewOf('instruction:global', INSTRUCTION_AND_RULE_LOCATIONS);
+      expect(taken.entry.requiresWinnerSelection).toBe(true);
+      expect(taken.entry.sourceGroups.map((group) => group.instanceCount)).toEqual([3, 1]);
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!binary.available || process.platform !== 'linux')(
+    'converts a rule that is the only copy of its text back to plain markdown',
+    async () => {
+      const { box } = await openBox();
+      await propagateInstructions(box);
+      // Another machine's state: the rule survives, the plain copies moved on.
+      for (const id of ['mango-instructions', 'claude-instructions'] as const) {
+        writeAt(box, id, '# Other\n');
+      }
+      writeAt(box, 'codex-instructions', '# Other\n');
+
+      const kept = await previewOf('instruction:global', INSTRUCTION_AND_RULE_LOCATIONS);
+      await apply(kept, [
+        { resourceKey: 'instruction:global', resolution: 'keep-per-location', destinations: [] },
+      ]);
+      const [record] = await listDivergenceAcks(USER.id);
+      // Recorded by text, so the plain source of the rule stays accepted.
+      expect(record?.contentHashes).toContain(
+        kept.entry.sourceGroups.find((group) => group.comparableHash)?.comparableHash ?? '<none>'
+      );
+
+      const taken = await previewOf('instruction:global', INSTRUCTION_AND_RULE_LOCATIONS);
+      const winner = winnerFrom(taken.entry, 'cursor-rules');
+      const result = await apply(taken, [
+        adoptAll(taken.entry, winner, { skip: ['cursor-rules'], strategy: 'mechanical' }),
+      ]);
+
+      expect(result.failed).toEqual([]);
+      expect(readFileSync(filePath(box, 'claude-instructions'), 'utf8')).toBe(RULES);
+      expect((await scanned())?.divergence).toBe('uniform');
     },
     TIMEOUT_MS
   );

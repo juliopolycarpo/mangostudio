@@ -99,6 +99,20 @@ function instanceAt(
 }
 
 /**
+ * What tells this copy's version apart: its group, which holds a converted copy
+ * together with its source although their file hashes differ.
+ */
+function versionAt(
+  resource: LibraryResource,
+  locationId: LibraryLocationId | undefined
+): string | undefined {
+  const hash = instanceAt(resource, locationId)?.contentHash;
+  if (hash === undefined || locationId === undefined) return hash;
+  const group = resource.contentGroups.find(({ locationIds }) => locationIds.includes(locationId));
+  return group?.contentHash ?? hash;
+}
+
+/**
  * The hash a majority of copies agree on, or null when there is no majority —
  * either because every copy agrees already, or because the largest two groups
  * are the same size and nothing can claim to be the common version.
@@ -150,7 +164,7 @@ export function coverageCell(resource: LibraryResource, coverage: LibraryCoverag
 
   const localHashes = new Set(
     [coverage.effectiveLocationId, ...coverage.shadowedLocationIds]
-      .map((locationId) => instanceAt(resource, locationId)?.contentHash)
+      .map((locationId) => versionAt(resource, locationId))
       .filter((hash): hash is string => hash !== undefined)
   );
   const differs = resource.keptDifferent ? 'kept-different' : 'divergent';
@@ -160,7 +174,7 @@ export function coverageCell(resource: LibraryResource, coverage: LibraryCoverag
 
   if (resource.contentGroups.length > 1 && effective?.contentHash !== undefined) {
     const majority = majorityContentHash(resource.contentGroups);
-    if (majority === null || effective.contentHash !== majority) {
+    if (majority === null || versionAt(resource, coverage.effectiveLocationId) !== majority) {
       return { ...base, state: differs };
     }
   }
@@ -213,9 +227,10 @@ export function shadowedCopyComparison(
   shadowedLocationId: LibraryLocationId
 ): ShadowedCopyComparison {
   if (resource.divergence === 'incomparable') return 'unknown';
-  const shadowedHash = instanceAt(resource, shadowedLocationId)?.contentHash;
-  if (cell.contentHash === undefined || shadowedHash === undefined) return 'unknown';
-  return cell.contentHash === shadowedHash ? 'identical' : 'differs';
+  const effectiveHash = versionAt(resource, cell.effectiveLocationId);
+  const shadowedHash = versionAt(resource, shadowedLocationId);
+  if (effectiveHash === undefined || shadowedHash === undefined) return 'unknown';
+  return effectiveHash === shadowedHash ? 'identical' : 'differs';
 }
 
 export interface TargetCoverageSummary {

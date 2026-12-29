@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+
 import type { AppSettings } from '@mangostudio/shared/app-settings';
 import { libraryLocationsFor } from '@mangostudio/shared/app-settings';
 import {
@@ -21,6 +23,7 @@ import type { Database } from '../../../db/types';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';
 import { hubLibraryDiscoveryCache } from '../infrastructure/library-cache';
 import { createLibraryPathEnv } from '../infrastructure/location-probe';
+import { type ComparableHashes, readComparableHashes } from './comparable-content';
 import { resolveLibraryCoverage } from './coverage-resolver';
 import { describeDivergence, type InstanceComparison } from './divergence';
 
@@ -95,7 +98,11 @@ export function discoverLibraryResourcesFromSettings(
         ({ reason }) => reason !== 'not-directory'
       );
       return {
-        resources: groupResources(scanned.instances, uncertainLocations),
+        resources: groupResources(
+          scanned.instances,
+          uncertainLocations,
+          await readComparableHashes(scanned.instances, ({ path }) => readFile(path, 'utf8'))
+        ),
         unreadableEntries: [...scanned.unreadableEntries],
         locationDiagnostics: [...locationDiagnostics],
       };
@@ -105,7 +112,8 @@ export function discoverLibraryResourcesFromSettings(
 
 function groupResources(
   scanned: readonly ReadLibraryInstance[],
-  diagnostics?: readonly LibraryLocationDiagnostic[]
+  diagnostics?: readonly LibraryLocationDiagnostic[],
+  comparableHashes?: ComparableHashes
 ): LibraryResource[] {
   const failedLocations = diagnostics?.length
     ? new Set(diagnostics.map(({ locationId }) => locationId))
@@ -116,7 +124,11 @@ function groupResources(
   for (const entry of scanned) {
     const key = resourceKey(entry.ref.kind, entry.ref.slug);
     const instances = byKey.get(key) ?? [];
-    instances.push({ instance: entry.instance, whitespaceHash: entry.whitespaceHash });
+    instances.push({
+      instance: entry.instance,
+      whitespaceHash: entry.whitespaceHash,
+      comparableHash: comparableHashes?.get(entry.instance),
+    });
     byKey.set(key, instances);
     refByKey.set(key, entry.ref);
   }
@@ -146,9 +158,10 @@ function groupResources(
  */
 export function groupLibraryScanEntries(
   scanned: readonly ReadLibraryInstance[],
-  diagnostics?: readonly LibraryLocationDiagnostic[]
+  diagnostics?: readonly LibraryLocationDiagnostic[],
+  comparableHashes?: ComparableHashes
 ): LibraryResource[] {
-  return groupResources(scanned, diagnostics);
+  return groupResources(scanned, diagnostics, comparableHashes);
 }
 
 export function resetLibraryDiscoveryCache(): void {
