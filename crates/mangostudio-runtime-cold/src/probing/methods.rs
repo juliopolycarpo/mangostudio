@@ -714,10 +714,13 @@ fn map_runtime_findings(
         .cloned()
         .map(|finding| {
             if finding.code == RuntimeFindingCode::NotFound {
-                RuntimeFinding::new(
-                    RuntimeFindingCode::CliNotInstalled,
-                    &[("targetId", wire_str(&target_id))],
-                )
+                RuntimeFinding {
+                    severity: finding.severity,
+                    ..RuntimeFinding::new(
+                        RuntimeFindingCode::CliNotInstalled,
+                        &[("targetId", wire_str(&target_id))],
+                    )
+                }
             } else {
                 finding
             }
@@ -1644,9 +1647,10 @@ mod tests {
         assert_eq!(statuses[0]["health"], "missing");
         let findings = statuses[0]["findings"].as_array().unwrap();
         assert!(
-            findings
-                .iter()
-                .any(|finding| finding["code"] == "cli-not-installed")
+            findings.iter().any(|finding| {
+                finding["code"] == "cli-not-installed" && finding["severity"] == "info"
+            }),
+            "expected an absent optional CLI as detail | received {findings:?}"
         );
     }
 

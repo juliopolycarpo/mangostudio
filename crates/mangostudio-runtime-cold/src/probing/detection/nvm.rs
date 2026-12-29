@@ -287,9 +287,9 @@ pub async fn detect_nvm(
             default_alias: None,
             default_version: None,
             current_version: None,
-            findings: vec![super::types::RuntimeFinding::new(
-                super::types::RuntimeFindingCode::NotFound,
-                &[("manager", "nvm".to_string())],
+            findings: vec![super::types::RuntimeFinding::absent_manager(
+                "nvm",
+                !path_env.is_windows() && path_env.non_blank_var("NVM_DIR").is_some(),
             )],
         };
     };
@@ -482,6 +482,29 @@ mod tests {
             current_node_path: None,
             latest_by_major: BTreeMap::new(),
             live_data_available: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_absent_nvm_is_detail_unless_nvm_dir_names_it() {
+        let schedule = schedule();
+        for (nvm_dir, expected) in [
+            (None, super::super::types::RuntimeFindingSeverity::Info),
+            (
+                Some("/opt/nvm"),
+                super::super::types::RuntimeFindingSeverity::Warn,
+            ),
+        ] {
+            let mut path_env = linux_env("/home/t");
+            if let Some(nvm_dir) = nvm_dir {
+                path_env
+                    .env
+                    .insert("NVM_DIR".to_string(), nvm_dir.to_string());
+            }
+            let fs = Arc::new(FakeNvmFs::default());
+            let status = detect_nvm(fs, &path_env, options(&schedule)).await;
+
+            assert_eq!(status.findings[0].severity, Some(expected), "{nvm_dir:?}");
         }
     }
 

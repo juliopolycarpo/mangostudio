@@ -453,6 +453,32 @@ impl RuntimeFinding {
             severity: None,
         }
     }
+
+    /// The finding of a version manager with no install. Nobody has to have
+    /// one, so it is detail, unless a setting of this machine names its
+    /// directory. The warn severity is spelled out then: a reader takes an
+    /// unmarked absence of an optional tool for detail.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let finding = RuntimeFinding::absent_manager("nvm", false);
+    /// assert_eq!(finding.severity, Some(RuntimeFindingSeverity::Info));
+    /// ```
+    pub(crate) fn absent_manager(manager: &str, named_by_setting: bool) -> Self {
+        let severity = if named_by_setting {
+            RuntimeFindingSeverity::Warn
+        } else {
+            RuntimeFindingSeverity::Info
+        };
+        Self {
+            severity: Some(severity),
+            ..Self::new(
+                RuntimeFindingCode::NotFound,
+                &[("manager", manager.to_string())],
+            )
+        }
+    }
 }
 
 /// Why `auto` lands on the installation it does when a process is spawned.
