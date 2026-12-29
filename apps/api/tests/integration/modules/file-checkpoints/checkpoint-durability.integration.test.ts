@@ -6,9 +6,8 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
 import type {
@@ -31,18 +30,15 @@ import {
   withMutationPersistence,
 } from '../../../../src/services/tools/file-mutation-snapshot';
 import type { ToolContext } from '../../../../src/services/tools/types';
-import {
-  type ChatFixture,
-  insertTestChat,
-  insertTestMessage,
-  type UserFixture,
-} from '../../../support/factories';
+import { insertCheckpointTurn } from '../../../support/checkpoint-turn';
+import { type ChatFixture, insertTestMessage, type UserFixture } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 let tempDir: string;
 let chat: ChatFixture;
 let messageId: string;
+let turnContext: () => ToolContext;
 
 // One user, and one Local runtime connection, for the whole file — the
 // helper's doc comment carries the rationale.
@@ -53,28 +49,15 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  // A fresh directory per case is what isolates read freshness: the runtime
-  // keys it by chat and path and keeps it as long as its process lives.
-  tempDir = mkdtempSync(join(tmpdir(), 'checkpoint-durability-test-'));
-  chat = await insertTestChat(user.id);
-  messageId = fixtures.uuid();
-  await insertTestMessage(chat.id, { id: messageId, role: 'ai' });
+  ({ tempDir, chat, messageId, turnContext } = await insertCheckpointTurn(
+    user.id,
+    'checkpoint-durability-test-'
+  ));
 });
 
 afterEach(() => {
   removeFixtureDirSync({ role: 'checkpoint-durability', path: tempDir });
 });
-
-function turnContext(): ToolContext {
-  return {
-    userId: chat.userId,
-    chatId: chat.id,
-    assistantMessageId: messageId,
-    db: getDb(),
-    workdir: tempDir,
-    parameters: {},
-  };
-}
 
 async function seedAndRead(name: string, content: string): Promise<string> {
   const path = join(tempDir, name);

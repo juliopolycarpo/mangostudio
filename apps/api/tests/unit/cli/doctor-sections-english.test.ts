@@ -37,7 +37,6 @@ import {
 } from '../../../src/cli/library-doctor-checks';
 import { collectMcpDoctorChecks } from '../../../src/cli/mcp-doctor-checks';
 import { collectSkillsDoctorChecks } from '../../../src/cli/skills-doctor-checks';
-import type { McpServerSelect } from '../../../src/db/types';
 import type { MangoConfig } from '../../../src/lib/config';
 import {
   CHATGPT_REAUTH_REQUIRED_CODE,
@@ -51,6 +50,7 @@ import {
 import type { InstallOriginProbe } from '../../../src/modules/updates/domain/install-origin';
 import { SecretStorageUnavailableError } from '../../../src/services/secret-store/store';
 import { makeTokenBundle } from '../../support/chatgpt';
+import { makeMcpServerRow } from '../../support/mcp-server-row';
 import { FakeProcessController } from '../../support/mocks/fake-process-controller';
 import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
@@ -731,33 +731,12 @@ const SKILLS_CASES: readonly SectionCase[] = [
 // MCP
 // ---------------------------------------------------------------------------
 
-function mcpServer(overrides: Partial<McpServerSelect> = {}): McpServerSelect {
-  return {
-    id: 'server-1',
-    userId: 'user-1',
-    name: 'GitHub',
-    slug: 'github',
-    transport: 'stdio',
-    environmentId: 'local',
-    command: 'uvx',
-    argsJson: '[]',
-    envJson: '{}',
-    url: null,
-    enabled: 1,
-    timeoutMs: null,
-    secretSlot: 'primary',
-    createdAt: 1,
-    updatedAt: 1,
-    ...overrides,
-  };
-}
-
 const MCP_CASES: readonly SectionCase[] = [
   {
     name: 'a healthy stdio server, probed, beside a running hub',
     rows: () =>
       collectMcpDoctorChecks(
-        [mcpServer()],
+        [makeMcpServerRow()],
         { probe: true, serverRunning: true },
         {
           resolveCommandOnPath: () => true,
@@ -780,7 +759,7 @@ const MCP_CASES: readonly SectionCase[] = [
     name: 'a command off PATH and a failed probe',
     rows: () =>
       collectMcpDoctorChecks(
-        [mcpServer()],
+        [makeMcpServerRow()],
         { probe: true, serverRunning: false },
         {
           resolveCommandOnPath: () => false,
@@ -806,7 +785,7 @@ const MCP_CASES: readonly SectionCase[] = [
     name: 'an enabled stdio server with no command',
     rows: () =>
       collectMcpDoctorChecks(
-        [mcpServer({ command: null })],
+        [makeMcpServerRow({ command: null })],
         { probe: false, serverRunning: false },
         {
           resolveCommandOnPath: () => true,
@@ -826,7 +805,7 @@ const MCP_CASES: readonly SectionCase[] = [
     name: 'a disabled stdio server with no command',
     rows: () =>
       collectMcpDoctorChecks(
-        [mcpServer({ command: '', enabled: 0 })],
+        [makeMcpServerRow({ command: '', enabled: 0 })],
         { probe: false, serverRunning: false },
         {
           resolveCommandOnPath: () => true,
@@ -846,7 +825,7 @@ const MCP_CASES: readonly SectionCase[] = [
     name: 'a disabled server whose command is off PATH',
     rows: () =>
       collectMcpDoctorChecks(
-        [mcpServer({ enabled: 0 })],
+        [makeMcpServerRow({ enabled: 0 })],
         { probe: false, serverRunning: false },
         {
           resolveCommandOnPath: () => false,
@@ -866,7 +845,7 @@ const MCP_CASES: readonly SectionCase[] = [
     name: 'an http server',
     rows: () =>
       collectMcpDoctorChecks(
-        [mcpServer({ transport: 'http', command: null, url: 'https://example.test/mcp' })],
+        [makeMcpServerRow({ transport: 'http', command: null, url: 'https://example.test/mcp' })],
         { probe: false, serverRunning: false },
         {
           resolveCommandOnPath: () => true,
