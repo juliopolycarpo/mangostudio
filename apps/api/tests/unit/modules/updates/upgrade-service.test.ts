@@ -137,6 +137,64 @@ function stages(events: UpgradeStreamEvent[]): string[] {
     .map((event) => (event as { stage: string }).stage);
 }
 
+describe('upgrade-service with a configuration that cannot be loaded', () => {
+  const PROBLEM = 'Cannot parse config file /home/j/.mango/config.toml, line 2';
+  const unreadable = {
+    configProblem: () => PROBLEM,
+    configuredChannel: (): never => {
+      throw new Error('(upgrade) expected no read of a configuration that cannot be loaded');
+    },
+  };
+
+  it('installs and restarts nothing', async () => {
+    const script = fakeRunScript(0);
+    let restarts = 0;
+    const service = createUpgradeService(
+      baseDeps({
+        ...unreadable,
+        runScript: script.runScript,
+        restartHub: () => {
+          restarts += 1;
+          return Promise.resolve();
+        },
+      })
+    );
+
+    const { report } = await collect(service);
+
+    expect(report.outcome).toBe('refused');
+    expect(report.message).toBe(`Nothing was installed or restarted. ${PROBLEM}`);
+    expect(script.calls).toEqual([]);
+    expect(restarts).toBe(0);
+  });
+
+  it('rolls back but leaves the running hub alone, saying why', async () => {
+    const script = fakeRunScript(0);
+    let restarts = 0;
+    const service = createUpgradeService(
+      baseDeps({
+        ...unreadable,
+        runScript: script.runScript,
+        probe: () =>
+          selfManagedProbe({
+            readFile: () =>
+              JSON.stringify({ origin: 'installer', channel: 'stable', version: '0.0.9' }),
+          }),
+        restartHub: () => {
+          restarts += 1;
+          return Promise.resolve();
+        },
+      })
+    );
+
+    const report = await service.rollback(() => undefined);
+
+    expect(report.outcome, report.message).toBe('upgraded');
+    expect(report.message).toContain(`The hub was not restarted. ${PROBLEM}`);
+    expect(restarts).toBe(0);
+  });
+});
+
 describe('upgrade-service self-managed', () => {
   it('omits buildSha from the resolve context rather than passing the unstamped-build sentinel', async () => {
     // build-info.ts's own fallback for a build with no BUILD_GIT_SHA is the

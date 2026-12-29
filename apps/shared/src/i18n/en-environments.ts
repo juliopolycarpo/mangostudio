@@ -878,6 +878,8 @@ export const messages: FeatureMessages<'environments'> = {
           'core.detail.directoryParentNotWritable': '{path} (parent not writable)',
           'core.detail.configFile': '{host}:{port} ({path})',
           'core.detail.configDefaults': '{host}:{port} (defaults)',
+          'core.detail.configUnreadable': '{message}',
+          'core.detail.databaseNotChecked': 'Not checked: the configuration could not be loaded.',
           'core.detail.databaseInMemory': 'in-memory',
           'core.detail.databasePath': '{path}',
           'core.detail.frontendPresent': '{path} (present)',
@@ -1134,6 +1136,8 @@ export const messages: FeatureMessages<'environments'> = {
             'The service manager could not install the unit here. Run the command below in a terminal instead.',
           'uninstall-failed':
             'The service manager could not remove the unit here. Run the command below in a terminal instead.',
+          'config-unreadable':
+            'config.toml cannot be loaded, so MangoStudio would not start again. Correct the file first; the command below says what is wrong.',
         },
       },
       update: {

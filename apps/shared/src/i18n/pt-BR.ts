@@ -3408,6 +3408,9 @@ export const messages = {
             '{path} (diretório pai sem permissão de escrita)',
           'core.detail.configFile': '{host}:{port} ({path})',
           'core.detail.configDefaults': '{host}:{port} (padrões)',
+          'core.detail.configUnreadable': '{message}',
+          'core.detail.databaseNotChecked':
+            'Não verificado: não foi possível carregar a configuração.',
           'core.detail.databaseInMemory': 'em memória',
           'core.detail.databasePath': '{path}',
           'core.detail.frontendPresent': '{path} (presente)',
@@ -3644,6 +3647,8 @@ export const messages = {
             'O gerenciador de serviço não conseguiu instalar a unidade aqui. Execute o comando abaixo em um terminal.',
           'uninstall-failed':
             'O gerenciador de serviço não conseguiu remover a unidade aqui. Execute o comando abaixo em um terminal.',
+          'config-unreadable':
+            'Não é possível carregar o config.toml, então o MangoStudio não voltaria a iniciar. Corrija o arquivo primeiro; o comando abaixo mostra o que está errado.',
         },
       },
       update: {

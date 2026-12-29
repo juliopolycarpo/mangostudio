@@ -20,6 +20,8 @@ export interface MachineActionsInput {
   readonly guard: InstallGuard;
   /** Whether the auth secret is stored where a unit could load it. */
   readonly secretPersisted: boolean;
+  /** Whether config.toml can be loaded; a hub started now would refuse it otherwise. */
+  readonly configLoads: boolean;
 }
 
 export const RESTART_COMMAND = 'mangostudio restart';
@@ -34,6 +36,7 @@ export function restartReason(input: MachineActionsInput): MachineActionReason |
   if (!input.guard.allowed) return 'guard';
   if (input.launch === 'foreground') return 'foreground';
   if (input.launch === 'service' && input.platform === 'win32') return 'windows-service';
+  if (!input.configLoads) return 'config-unreadable';
   return null;
 }
 
@@ -42,6 +45,7 @@ export function installServiceReason(input: MachineActionsInput): MachineActionR
   if (input.service.platform === 'unsupported') return 'unsupported-platform';
   if (input.service.error) return 'service-unreadable';
   if (input.service.installed) return 'already-installed';
+  if (!input.configLoads) return 'config-unreadable';
   if (!input.secretPersisted) return 'secret-not-persisted';
   return null;
 }
@@ -57,7 +61,7 @@ export function uninstallServiceReason(input: MachineActionsInput): MachineActio
   return null;
 }
 
-/** The three actions with their availability. // Usage: machineActions({ launch, platform, service, guard, secretPersisted }) */
+/** The three actions with their availability. // Usage: machineActions(input) */
 export function machineActions(input: MachineActionsInput): MachineActions {
   return {
     guard: input.guard,

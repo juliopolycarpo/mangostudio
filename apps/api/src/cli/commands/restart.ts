@@ -6,6 +6,7 @@
 
 import type { UserServiceManager } from '@mangostudio/shared/machine/service';
 
+import { getConfig } from '../../lib/config';
 import {
   classifyStateProcess,
   readState,
@@ -62,6 +63,8 @@ export interface RestartDeps {
   pathExists: (path: string) => boolean;
   /** Runs the launcher with `--version` before the old hub is stopped; throws when it cannot run. */
   readTargetVersion: (argv: readonly string[]) => Promise<string>;
+  /** Throws when the configuration cannot be loaded: the hub would not come back. */
+  assertConfig: () => void;
 }
 
 /**
@@ -90,6 +93,8 @@ export async function runRestart(deps: Partial<RestartDeps> = {}): Promise<void>
 }
 
 async function restartHub(d: Required<RestartDeps>): Promise<void> {
+  // Before anything is stopped.
+  d.assertConfig();
   const state = await d.readState();
   // A recycled pid (token mismatch) reads as no instance, like a dead one; an unconfirmed pid
   // goes on to `stopPidOrThrow`, which refuses it.
@@ -216,5 +221,6 @@ function resolveDeps(deps: Partial<RestartDeps>): Required<RestartDeps> {
     launcherPath: deps.launcherPath ?? currentLauncherPath,
     pathExists: deps.pathExists ?? currentHubExecutableProbe().pathExists,
     readTargetVersion: deps.readTargetVersion ?? readRestartTargetVersion,
+    assertConfig: deps.assertConfig ?? (() => void getConfig()),
   };
 }

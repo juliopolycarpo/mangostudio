@@ -51,6 +51,7 @@ import { restartDetachedHub } from '../../../cli/restart-detached';
 import { sleep } from '../../../cli/sleep';
 import { type BuildInfo, getBuildInfo, isKnownBuildSha } from '../../../lib/build-info';
 import {
+  findConfigProblem,
   getConfig,
   getGithubApiToken,
   getVersion,
@@ -129,6 +130,11 @@ export interface UpgradeServiceDeps {
   /** Same shape `resolveInstallStatus`/`detectInstallOrigin` read; freshly probed each call. */
   readonly probe: () => InstallOriginProbe;
   readonly configuredChannel: () => UpdateChannel | null;
+  /**
+   * Why the configuration on disk cannot be loaded, if it cannot. An upgrade ends in a restart,
+   * and the new hub would refuse to start.
+   */
+  readonly configProblem: () => string | undefined;
   readonly resolveUpgradeTarget: (
     request: UpgradeTargetRequest,
     context: UpgradeTargetContext
@@ -731,12 +737,18 @@ async function runInner(
   installedViaRef: { current: InstallOrigin }
 ): Promise<UpgradeReport> {
   emit(stageEvent('resolve'));
-  const { installedVia, channel, plan } = resolveInstallStatus(d.probe(), d.configuredChannel(), {
-    channel: request.channel,
-    version: request.version,
-    sha: request.sha,
-  });
+  const problem = d.configProblem();
+  const { installedVia, channel, plan } = resolveInstallStatus(
+    d.probe(),
+    problem === undefined ? d.configuredChannel() : null,
+    { channel: request.channel, version: request.version, sha: request.sha }
+  );
   installedViaRef.current = installedVia;
+  if (problem !== undefined) {
+    return report('refused', installedVia, d.getVersion(), {
+      message: `Nothing was installed or restarted. ${problem}`,
+    });
+  }
 
   if (plan.kind === 'refused') {
     return report('refused', installedVia, d.getVersion(), {
@@ -756,7 +768,13 @@ async function rollbackInner(
   restart: boolean
 ): Promise<UpgradeReport> {
   emit(stageEvent('resolve'));
-  const { installedVia, plan } = resolveInstallStatus(d.probe(), d.configuredChannel());
+  // A rollback stays possible: it is the way out when only the newer version rejects the file.
+  // It must not restart, though, which could leave no hub running.
+  const problem = d.configProblem();
+  const { installedVia, plan } = resolveInstallStatus(
+    d.probe(),
+    problem === undefined ? d.configuredChannel() : null
+  );
   installedViaRef.current = installedVia;
 
   if (plan.kind !== 'self') {
@@ -779,17 +797,20 @@ async function rollbackInner(
       message: 'No previous version recorded to roll back to.',
     });
   }
-  return await runInstallScript(
+  const rolledBack = await runInstallScript(
     {
       installedVia,
       stagingName: `.rollback-${record.version}-${d.pid}`,
       firstStage: stageEvent('install'),
-      restart,
+      restart: restart && problem === undefined,
       buildFlags: (_stagingDir, kind) => Promise.resolve(rollbackFlags(kind)),
     },
     d,
     emit
   );
+  if (problem === undefined || rolledBack.outcome !== 'upgraded') return rolledBack;
+  const message = joinMessages(rolledBack.message, `The hub was not restarted. ${problem}`);
+  return { ...rolledBack, message: fitToLimit(message ?? problem, UPDATE_ERROR_MAX) };
 }
 
 /**
@@ -857,6 +878,7 @@ function resolveDeps(deps: Partial<UpgradeServiceDeps>): UpgradeServiceDeps {
   return {
     probe: deps.probe ?? (() => currentInstallOriginProbe()),
     configuredChannel: deps.configuredChannel ?? (() => getConfig().updates.channel),
+    configProblem: deps.configProblem ?? findConfigProblem,
     resolveUpgradeTarget:
       deps.resolveUpgradeTarget ??
       ((request, context) => resolveUpgradeTargetImpl(request, context, safeFetchDeps)),

@@ -95,6 +95,10 @@ export function checkDir(labelKey: MachineCheckKey, path: string, fs: FsProbe): 
     : row('fail', 'core.detail.directoryParentNotWritable');
 }
 
+/**
+ * The row for a configuration that loaded. One that did not load has no `MangoConfig` to pass
+ * here: the collector builds that row from the error.
+ */
 export function checkConfig(config: MangoConfig): CheckResult {
   const { host, port } = config.server;
   return config.configFilePath

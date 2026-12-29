@@ -86,9 +86,9 @@ async function chooseStorageTarget(
 }
 
 /**
- * Refuse when a file already holds a secret that the loaded config does not show: a config.toml
- * that does not parse is loaded as if it were empty, and a blank value hides the one below it.
- * Generating then would replace that secret, or hide it, and sign everyone out.
+ * Refuse when a file already holds a secret that the loaded config does not show: a blank value
+ * hides the one below it. Generating then would replace that secret, or hide it, and sign
+ * everyone out.
  */
 function assertNoStoredSecret({ envPath, tomlPath }: AuthSecretStorageOptions): void {
   if (readStoredSecret(envPath, readEnvFileSecret)) {

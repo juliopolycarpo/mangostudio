@@ -160,6 +160,22 @@ como cada alvo é construído e verificado.
 
 ## Configuração
 
+### Um arquivo que o hub não consegue usar
+
+O hub não inicia com um `config.toml` que não consegue ler ou interpretar, e o mesmo vale para um
+`.env` ao lado dele que não consegue ler. O erro informa o arquivo, a linha e o motivo. Um arquivo
+ausente não é problema.
+
+Enquanto o arquivo não puder ser carregado:
+
+- `serve`, `restart`, `upgrade`, `setup`, `backup`, `env`, `library`, `service install`, `start` e
+  `restart`, e `reset-password` sem um hub em execução, recusam.
+- `doctor`, `status`, `logs`, `stop`, `killserver`, `open`, `version`, `help`, `service status`,
+  `stop` e `uninstall` continuam funcionando.
+- `upgrade --rollback` instala a versão anterior e não reinicia o hub.
+- Um hub já em execução mantém os valores que carregou. Ele não grava no arquivo e se recusa a
+  reiniciar ou instalar o serviço pela página da máquina.
+
 ### Contas
 
 Uma conta pode rodar comandos na máquina do hub como o usuário de sistema do hub, então um hub

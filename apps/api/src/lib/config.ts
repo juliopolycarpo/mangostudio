@@ -13,13 +13,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 
+import { isTomlTable } from '@mangostudio/shared/library/machine';
 import { SNAPSHOT_DEFAULT_MAX_BYTES } from '@mangostudio/shared/runtime-contract';
-import { parseRuntimeEnvFile } from '@mangostudio/shared/runtime-env';
+import { parseRuntimeEnvContent, parseRuntimeEnvFile } from '@mangostudio/shared/runtime-env';
 import { TERMINAL_SCROLLBACK_MAX_BYTES } from '@mangostudio/shared/terminal';
 import type { UpdateChannel } from '@mangostudio/shared/updates';
 
 import { CliError } from '../cli/errors';
-import { parseTomlDocument } from './toml';
+import { describeTomlError, parseTomlDocument } from './toml';
 
 /** `terminal.scrollback_kib` is threaded to the runtime as bytes; it cannot ask for more than the ring buffer holds. */
 const TERMINAL_SCROLLBACK_KIB_MAX = TERMINAL_SCROLLBACK_MAX_BYTES / 1024;
@@ -995,8 +996,41 @@ function loadTestSandboxConfig(): MangoConfig {
 }
 
 /**
+ * The configuration file is there but cannot be used: unreadable or not TOML. Going on with
+ * defaults would open another database and reopen sign-up.
+ */
+export class ConfigFileError extends CliError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfigFileError';
+  }
+}
+
+/** The text of a file the configuration comes from, or null when there is no such file. */
+function readConfigText(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch (error) {
+    const { code, message } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT') return null;
+    throw new ConfigFileError(`Cannot read config file ${path}: ${message}`);
+  }
+}
+
+function parseConfigToml(tomlPath: string, content: string): Record<string, unknown> {
+  try {
+    return parseTomlDocument(content);
+  } catch {
+    throw new ConfigFileError(
+      `Cannot parse config file ${tomlPath}, ${describeTomlError(content)}. Correct the file and try again.`
+    );
+  }
+}
+
+/**
  * Loads configuration from config.toml with .env overrides.
  * @param overridePath - Force a specific config.toml path (for tests).
+ * @throws {CliError} When the file cannot be read or parsed, or a value is rejected.
  */
 export function loadConfig(overridePath?: string): MangoConfig {
   // Safety net: under the test runner an absent overridePath means something
@@ -1014,31 +1048,17 @@ export function loadConfig(overridePath?: string): MangoConfig {
 
   // 1. Determine and read config.toml
   const tomlPath = overridePath ?? resolveConfigTomlPath();
-  if (existsSync(tomlPath)) {
-    let parsed: Record<string, unknown> | null = null;
-    try {
-      const content = readFileSync(tomlPath, 'utf8');
-      parsed = parseTomlDocument(content);
-    } catch (err) {
-      console.warn(`[config] Failed to parse ${tomlPath}:`, err);
-    }
-    // Outside the try/catch above on purpose: that one is for a file that
-    // does not parse as TOML at all, which falls back to defaults. A value
-    // this hub understands as TOML but rejects on its own terms — an
-    // updates.channel it does not recognize — is a `CliError` the operator
-    // needs to see, not a warning next to a config that silently kept
-    // running on some other channel.
-    if (parsed) {
-      // Either key: host is as deprecated (and as ignored) as port.
-      const frontendTable = parsed.frontend as Record<string, unknown> | undefined;
-      frontendPortInToml = frontendTable?.port !== undefined || frontendTable?.host !== undefined;
-      applyToml(cfg, parsed);
-    }
+  const content = readConfigText(tomlPath);
+  if (content !== null) {
+    const parsed = parseConfigToml(tomlPath, content);
+    // Either key: host is as deprecated (and as ignored) as port.
+    const frontend = isTomlTable(parsed.frontend) ? parsed.frontend : {};
+    frontendPortInToml = frontend.port !== undefined || frontend.host !== undefined;
+    applyToml(cfg, parsed);
   }
 
   // 2. Read .env next to config.toml (overrides config.toml)
-  const envPath = getConfigEnvFilePath(tomlPath);
-  const envOverrides = parseRuntimeEnvFile(envPath);
+  const envOverrides = parseRuntimeEnvContent(readConfigText(getConfigEnvFilePath(tomlPath)) ?? '');
   applyEnvOverrides(cfg, envOverrides);
 
   // 3. Apply process.env (highest priority — works in dev and standalone binary)
@@ -1057,6 +1077,39 @@ export function loadConfig(overridePath?: string): MangoConfig {
   return cfg;
 }
 
+/**
+ * Whether the hub runs in a container. Answers without a usable config.toml too, because
+ * `rollback` and the install probe have to work then.
+ *
+ * @example
+ * const container = isContainerRuntime();
+ */
+export function isContainerRuntime(load: () => MangoConfig = getConfig): boolean {
+  try {
+    return load().environments.container;
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    return parseBooleanFlag(process.env.MANGO_CONTAINER ?? '') || existsSync('/.dockerenv');
+  }
+}
+
+/**
+ * Why the configuration on disk cannot be loaded, or undefined when it can. Asked before anything
+ * that ends a running hub: its successor would refuse to start.
+ *
+ * @example
+ * const problem = findConfigProblem();
+ */
+export function findConfigProblem(load: () => MangoConfig = loadConfig): string | undefined {
+  try {
+    load();
+    return undefined;
+  } catch (error) {
+    if (error instanceof CliError) return error.message;
+    throw error;
+  }
+}
+
 // -- Singleton management --
 
 let configInstance: MangoConfig | null = null;
@@ -1068,6 +1121,18 @@ export function getConfig(): MangoConfig {
   if (!configInstance) {
     configInstance = loadConfig();
   }
+  return configInstance;
+}
+
+/**
+ * Reads the configuration again in a running process. When the file cannot be used, this throws
+ * and the values already loaded stay.
+ *
+ * @example
+ * const { environments } = reloadConfig();
+ */
+export function reloadConfig(): MangoConfig {
+  configInstance = loadConfig();
   return configInstance;
 }
 

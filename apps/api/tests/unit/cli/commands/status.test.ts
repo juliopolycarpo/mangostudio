@@ -52,6 +52,26 @@ const RUNNING_DEPS = {
 };
 
 describe('runStatus', () => {
+  it('reports the running hub and the reason when the configuration cannot be loaded', async () => {
+    const { lines, log } = capture();
+
+    await runStatus(TEXT, {
+      readState: () => Promise.resolve(STATE),
+      removeState: noop,
+      controller: new FakeProcessController([42]),
+      probeHealth: healthy,
+      log,
+      now: () => 0,
+      configProblem: () => 'Cannot parse config file /x/config.toml',
+      installStatus: () => {
+        throw new Error('(status) expected no read of the configuration after it failed to load');
+      },
+    });
+
+    expect(lines[0]).toBe('MangoStudio is running.');
+    expect(lines.at(-1)).toBe('  Config:  Cannot parse config file /x/config.toml');
+  });
+
   it('reports not running when there is no state', async () => {
     const { lines, log } = capture();
 

@@ -6,6 +6,8 @@
 # 2. .env              — stored next to this config.toml
 # 3. config.toml       — ~/.mango/config.toml
 # 4. Built-in defaults — hardcoded in the application
+#
+# The hub does not start on a file it cannot parse.
 
 [server]
 host = "localhost"

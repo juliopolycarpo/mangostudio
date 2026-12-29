@@ -259,6 +259,22 @@ target is built and checked.
 
 ## Configuration
 
+### A file the hub cannot use
+
+The hub does not start on a `config.toml` it cannot read or parse, and the same goes for the `.env`
+beside it that it cannot read. The error names the file, the line and the reason. A missing file is
+fine.
+
+While the file cannot be loaded:
+
+- `serve`, `restart`, `upgrade`, `setup`, `backup`, `env`, `library`, `service install`, `start` and
+  `restart`, and `reset-password` with no hub running, refuse.
+- `doctor`, `status`, `logs`, `stop`, `killserver`, `open`, `version`, `help`, `service status`,
+  `stop` and `uninstall` still work.
+- `upgrade --rollback` installs the previous version and does not restart the hub.
+- A hub that is already running keeps the values it loaded. It does not write to the file, and it
+  refuses to restart itself or install the service from the machine page.
+
 ### Accounts
 
 An account can run commands on the hub's machine as the hub's OS user, so a hub does not take
