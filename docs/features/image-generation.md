@@ -87,7 +87,7 @@ Images are stored on the filesystem under the configured `images.dir` directory 
 
 **URL access:** Images are served via `GET /images/:filename`. The route needs a session or an API key, and an image in the gallery is served to its owner only.
 
-**Reclaiming space:** The files are not tied to their rows by a foreign key, so the API removes them itself. Deleting a chat or an account deletes the files its rows referenced, except any file another row still references. A file of a deleted account that cannot be removed is tried again at the next start.
+**Reclaiming space:** The files are not tied to their rows by a foreign key, so the API removes them itself. Deleting a chat or an account deletes the files its rows referenced, except any file another row still references. The names to remove are stored in the transaction that deletes the rows, so a hub that stops before the files are gone removes them when it starts. A file that cannot be removed stays on that list and is tried again at the next deletion or start.
 
 Nothing looks for files that no row names. Such a file can come from a turn that died between writing the image and recording it, but it can also belong to a newer database that you put aside to [go back a version](../operations/backup.md#database-copies-made-before-an-update). The API cannot tell the two apart, so it keeps both.
 

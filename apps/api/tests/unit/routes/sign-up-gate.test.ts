@@ -89,7 +89,7 @@ describe('sign-up after the last account was deleted', () => {
     loadConfigForTest({ auth: { ...BASE_TEST_AUTH }, ...config });
     return file.db
       .insertInto('account_deletions')
-      .values({ id: 'deletion', deletedAt: 1, leftoversJson: null })
+      .values({ id: 'deletion', deletedAt: 1 })
       .execute();
   };
   const server = { host: 'localhost', port: 3001, publicUrl: '', allowedOrigins: [] };

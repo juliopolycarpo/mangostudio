@@ -131,7 +131,7 @@ describe('profile seam', () => {
       // profile's rows into another's — the thing this check guards against.
       if (relativePath.startsWith('src/db/migrations/')) continue;
       // Deleting an account means every profile of it, so it must not name one.
-      if (relativePath === 'src/modules/accounts/application/account-leftovers.ts') continue;
+      if (relativePath === 'src/modules/accounts/application/account-files.ts') continue;
       const source = await Bun.file(join(API_ROOT, relativePath)).text();
       for (const { table, location, chain } of extractQueryChains(source, relativePath)) {
         if (!/\bprofileId\b/.test(chain)) {

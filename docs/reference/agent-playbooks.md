@@ -18,6 +18,7 @@ Open these first:
 - `apps/api/src/modules/api-keys/application/api-key-service.ts`
 - `apps/api/src/modules/api-keys/http/api-key-routes.ts`
 - `apps/api/src/modules/accounts/` (sessions, password reset, deletion)
+- `apps/api/src/modules/removals/` (files a chat or account deletion still has to remove)
 - `apps/api/src/cli/commands/reset-password.ts`
 - `apps/shared/src/auth/schemas.ts`
 - `apps/shared/src/api-keys/schemas.ts`

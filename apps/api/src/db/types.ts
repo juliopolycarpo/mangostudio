@@ -551,8 +551,14 @@ interface ExternalAccountLimitsCacheTable {
 interface AccountDeletionsTable {
   id: string;
   deletedAt: number;
-  /** JSON: what is still to remove, or null once it is gone. */
-  leftoversJson: string | null;
+}
+
+/** What a deletion still has to remove outside the database; see migration 079. */
+interface PendingRemovalsTable {
+  id: string;
+  createdAt: number;
+  /** JSON names by kind (`Leftovers`). The row goes once everything is removed. */
+  leftoversJson: string;
 }
 
 interface ActivityEventsTable {
@@ -665,6 +671,7 @@ export interface Database {
   external_account_limits_cache: ExternalAccountLimitsCacheTable;
   activity_events: ActivityEventsTable;
   account_deletions: AccountDeletionsTable;
+  pending_removals: PendingRemovalsTable;
   environment_toolchains: EnvironmentToolchainsTable;
 }
 

@@ -250,6 +250,14 @@ A hub that listens beyond loopback and has no account prints a warning when it s
 whoever opens it first gets the first account. Create yours before you expose the hub: start it
 once on `localhost`, sign up, then restart it with the public host.
 
+#### Deleting a chat or an account
+
+A deletion removes the rows first, then the files that only they named: attachments, generated
+images that nothing else references, and the copies kept for undoing changes. The hub stores those
+names together with the deletion, so a hub that stops in between removes the files when it starts. A
+file it cannot remove, such as one another program holds open, is tried again at the next deletion
+or start, and the log says `not_removed_yet`.
+
 #### Deleting an account
 
 Settings > Account deletes the account after asking for its password. The hub stops what the
