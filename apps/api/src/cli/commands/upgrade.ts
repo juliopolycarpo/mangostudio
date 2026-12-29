@@ -222,10 +222,16 @@ async function currentRollbackWarning(): Promise<string | undefined> {
   const { record } = detectInstallOrigin(currentInstallOriginProbe());
   const target = record && rollbackTarget(record, getVersion());
   if (!target) return undefined;
-  const { path } = getConfig().database;
+  const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
+  let path: string;
+  try {
+    path = getConfig().database.path;
+  } catch (error) {
+    return `WARNING: could not check whether version ${target} can open the database: ${reason(error)}`;
+  }
   const { rollbackDatabaseWarning } = await import('../../server/newer-database');
   return await rollbackDatabaseWarning(path, target).catch(
     (error: unknown) =>
-      `WARNING: could not read ${path} to check whether version ${target} can open it: ${error instanceof Error ? error.message : String(error)}`
+      `WARNING: could not read ${path} to check whether version ${target} can open it: ${reason(error)}`
   );
 }

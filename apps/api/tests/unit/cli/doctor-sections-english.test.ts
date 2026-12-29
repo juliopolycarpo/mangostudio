@@ -101,6 +101,7 @@ function updatesConfig(check: boolean): MangoConfig {
     database: { path: ':memory:' },
     updates: { check, channel: null },
     configFilePath: '',
+    configWarnings: [] as string[],
   } as MangoConfig;
 }
 

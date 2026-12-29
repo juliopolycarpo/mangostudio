@@ -259,6 +259,32 @@ target is built and checked.
 
 ## Configuration
 
+### A file the hub cannot use
+
+The hub does not start on a `config.toml` it cannot read or parse, and the same goes for the `.env`
+beside it that it cannot read. The error names the file, the line and the reason. A missing file is
+fine. A wrong type also stops the start for the keys that decide who gets in, where the hub listens
+and which database it opens: everything under `[security]`, `server.host`, `server.port`,
+`database.path`, `auth.secret`, `auth.url` and `terminal.enabled`. For any other key the hub uses the
+default and warns in the start output and in `mangostudio doctor`. Unknown keys are accepted.
+
+While the file cannot be loaded:
+
+- `serve`, `restart`, `upgrade`, `setup`, `backup`, `env`, `library`, `service install`, `start` and
+  `restart`, and `reset-password` with no hub running, refuse.
+- `doctor`, `status`, `logs`, `stop`, `killserver`, `open`, `version`, `help`, `service status`,
+  `stop` and `uninstall` still work.
+- `upgrade --rollback` installs the previous version and does not restart the hub.
+- A hub that is already running keeps the values it loaded. It does not write to the file, and it
+  refuses to restart itself or install the service from the machine page.
+
+### Paths
+
+`~` is the home folder of the user that runs the hub. The standalone binary resolves a relative
+path against the folder of `config.toml`; a source checkout resolves it against the repository root.
+Earlier versions resolved it against `/` in the binary and did not expand `~`. When only that old
+location holds the data, the hub keeps using it and says so at start.
+
 ### Accounts
 
 An account can run commands on the hub's machine as the hub's OS user, so a hub does not take

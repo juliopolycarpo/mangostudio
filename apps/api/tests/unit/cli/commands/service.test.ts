@@ -66,6 +66,28 @@ function baseDeps(overrides: Partial<Omit<ServiceDeps, 'manager'>> = {}): Partia
   };
 }
 
+describe('runService with a configuration that cannot be loaded', () => {
+  const broken = () => {
+    throw new CliError('Cannot parse config file /home/test/.mango/config.toml');
+  };
+
+  it.each(['start', 'restart'] as const)('refuses to %s the unit', async (action) => {
+    const d = baseDeps({ assertConfig: broken });
+
+    await expect(runService({ action, json: false }, d)).rejects.toThrow(/Cannot parse/);
+
+    expect(d.manager.calls).toEqual([]);
+  });
+
+  it('still stops the unit', async () => {
+    const d = baseDeps({ assertConfig: broken });
+
+    await runService({ action: 'stop', json: false }, d);
+
+    expect(d.manager.calls).toEqual(['stop']);
+  });
+});
+
 describe('runService install', () => {
   it('writes a unit that runs serve through the current pointer, without secrets', async () => {
     const d = baseDeps();

@@ -61,12 +61,13 @@ import { createProcessController, type ProcessController } from '../../../cli/pr
 import { probeRuntimeBinary, type RuntimeBinaryProbe } from '../../../cli/runtime-binary-probe';
 import { probeRuntimeSlots, type RuntimeSlotProbe } from '../../../cli/runtime-slot-probe';
 import {
+  findConfigProblem,
   getConfig,
   getHomeMangoDir,
   getRuntimeHomeMangoDir,
   getVersion,
   isDevelopmentVersion,
-  resetConfig,
+  reloadConfig,
 } from '../../../lib/config';
 import { bridgeEmitter } from '../../../lib/emit-bridge';
 import { createDiagnosticLogger } from '../../../lib/logger';
@@ -159,6 +160,7 @@ export class UpgradeUnavailableError extends Error {
 
 /** What a caller refused with `'in-progress'` should run instead, to see how the running upgrade ends. */
 const STATUS_COMMAND = 'mangostudio status';
+const DOCTOR_COMMAND = 'mangostudio doctor';
 
 export interface MachineRequestContext {
   readonly clientIp: string | undefined;
@@ -216,6 +218,8 @@ export interface MachineServiceDeps {
    * way (`getConfig()` never touches disk under `bun test`).
    */
   readonly reloadEffectiveInstallsEnabled: () => boolean;
+  /** Why the configuration on disk cannot be loaded, if it cannot. */
+  readonly configProblem: () => string | undefined;
   /** Spawn the detached successor that waits for this process before binding. */
   readonly spawnSuccessor: (state: ServerState) => void;
   /** Let go of the port and the state file, then exit. */
@@ -293,6 +297,7 @@ export function createMachineService(deps: Partial<MachineServiceDeps> = {}): Ma
     service,
     guard: d.evaluateGuard(clientIp),
     secretPersisted: d.secretPersisted(),
+    configLoads: d.configProblem() === undefined,
   });
 
   const actionsInput = async (
@@ -522,6 +527,10 @@ export function createMachineService(deps: Partial<MachineServiceDeps> = {}): Ma
     // switch that turns it on.
     const guard = d.evaluateGuard(context.clientIp);
     if (!guard.allowed) throw new MachineActionBlockedError(guard);
+    // Refused before the write: a file being edited by hand is left as it is.
+    if (d.configProblem() !== undefined) {
+      throw new MachineActionUnavailableError('config-unreadable', DOCTOR_COMMAND);
+    }
 
     // A symlinked config.toml (dotfiles) is read through the link's target
     // and written there too; the bounded reader refuses to follow links.
@@ -809,11 +818,8 @@ function resolveDeps(deps: Partial<MachineServiceDeps>): MachineServiceDeps {
     readConfigSource: deps.readConfigSource ?? readTomlSource,
     writeConfigFile: deps.writeConfigFile ?? ((path, contents) => writeFileAtomic(path, contents)),
     reloadEffectiveInstallsEnabled:
-      deps.reloadEffectiveInstallsEnabled ??
-      (() => {
-        resetConfig();
-        return getConfig().environments.installsEnabled;
-      }),
+      deps.reloadEffectiveInstallsEnabled ?? (() => reloadConfig().environments.installsEnabled),
+    configProblem: deps.configProblem ?? findConfigProblem,
     spawnSuccessor:
       deps.spawnSuccessor ??
       ((state) => {

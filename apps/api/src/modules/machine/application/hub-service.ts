@@ -21,6 +21,7 @@ import {
   getConfig,
   getConfigEnvFilePath,
   getVersion,
+  isContainerRuntime,
   type MangoConfig,
   RUNTIME_CONFIG_ENV_KEYS,
 } from '../../../lib/config';
@@ -321,7 +322,7 @@ export function currentInstallOriginProbe(
     execPath: base.execPath,
     version: getVersion(),
     standalone: base.standalone,
-    container: getConfig().environments.container,
+    container: isContainerRuntime(),
     home: base.home,
     localAppData: base.localAppData,
     readFile: (path) => {

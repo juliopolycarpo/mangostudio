@@ -7,7 +7,7 @@ import type { HubHealth } from '@mangostudio/shared/machine';
 import type { UpdateCheck } from '@mangostudio/shared/updates';
 
 import { formatBuildInfo, formatBuildSha } from '../../lib/build-info';
-import { getConfig } from '../../lib/config';
+import { findConfigProblem, getConfig } from '../../lib/config';
 import { isStateLive, readState, removeState, type ServerState } from '../../lib/server-state';
 import { currentInstallOriginProbe } from '../../modules/machine/application/hub-service';
 import { describeHubProcess } from '../../modules/machine/domain/hub-process';
@@ -35,6 +35,8 @@ export interface StatusDeps {
   installStatus: () => InstallStatus;
   /** Whatever the release checker last wrote to disk; never a network call. */
   readCachedUpdate: () => UpdateCheck | null;
+  /** Why the configuration on disk cannot be loaded, if it cannot. */
+  configProblem: () => string | undefined;
 }
 
 const DEFAULT_ARGS: StatusArgs = { json: false };
@@ -87,6 +89,12 @@ function printRunning(state: ServerState, health: HubHealth, d: Required<StatusD
   d.log(`  Health:  ${health}`);
   d.log(`  Version: ${state.version} (${formatBuildSha(state.buildInfo)})`);
   d.log(`  Build:   ${formatBuildInfo(state.buildInfo)}`);
+  const problem = d.configProblem();
+  // The rows below come from the configuration, and `status` still answers without it.
+  if (problem !== undefined) {
+    d.log(`  Config:  ${problem}`);
+    return;
+  }
 
   const install = d.installStatus();
   d.log(
@@ -113,5 +121,6 @@ function resolveDeps(deps: Partial<StatusDeps>): Required<StatusDeps> {
       deps.installStatus ??
       (() => resolveInstallStatus(currentInstallOriginProbe(), getConfig().updates.channel)),
     readCachedUpdate: deps.readCachedUpdate ?? (() => updateChecker.readCached()),
+    configProblem: deps.configProblem ?? findConfigProblem,
   };
 }

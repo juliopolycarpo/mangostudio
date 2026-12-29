@@ -167,18 +167,16 @@ describe('TOML parser errors', () => {
     }
   );
 
-  it('keeps a malformed config warning useful without logging its private value', () => {
-    writeFileSync(configPath, INVALID_DOCUMENT);
-    resetConfig();
-    loadConfig(configPath);
-    const warning = warnings.find((args) => String(args[0]).includes('Failed to parse'));
-    expect(warning).toBeDefined();
-    if (!warning) throw new Error('Expected a malformed config warning.');
-    expect(warning[0]).toContain(configPath);
-    expect(warning[1]).toBeInstanceOf(TomlParseError);
-    expect((warning[1] as Error).message).toBe(FIXED_MESSAGE);
-    expect((warning[1] as Error).stack).not.toContain(SECRET);
-  });
+  it.each(MALFORMED_DOCUMENTS)(
+    'refuses to load a config with $label, naming the file and not its private value',
+    ({ content }) => {
+      writeFileSync(configPath, content);
+      resetConfig();
+
+      expect(() => loadConfig(configPath)).toThrow(`Cannot parse config file ${configPath}, `);
+      expect(() => loadConfig(configPath)).not.toThrow(SECRET);
+    }
+  );
 
   it('keeps a provider sync warning useful without logging its private value', async () => {
     writeFileSync(configPath, INVALID_DOCUMENT);

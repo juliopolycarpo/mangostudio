@@ -122,12 +122,45 @@ export function withTomlFilePath<Result>(filePath: string, parse: () => Result):
  */
 export function parseTomlDocument(content: string): Record<string, unknown> {
   try {
-    const parsed = Bun.TOML.parse(content);
+    const parsed = nativeParse(content);
     return isTomlTable(parsed) ? parsed : {};
   } catch {
     // Deliberately drops the parser's error, cause included.
     throw new TomlParseError();
   }
+}
+
+/** The one call into the parser, shared by the boundary and by the config.toml diagnostic. */
+const nativeParse = (content: string): unknown => Bun.TOML.parse(content);
+
+/** Bun's message for a document that does not parse, or undefined for one that does. */
+function parserReason(content: string): string | undefined {
+  try {
+    nativeParse(content);
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/**
+ * Why a document does not parse, with its line, for the operator of the hub's own config.toml.
+ * Unlike {@link TomlParseError} it carries the parser's words, so everything the parser quotes is
+ * cut out first: a quoted run can be a secret. Bun reports no position, so the line is the first
+ * one at which the file fails the same way.
+ *
+ * @example
+ * describeTomlError('a = 1\nb = True\n'); // 'line 2: Strings must be quoted: "..."'
+ */
+export function describeTomlError(content: string): string {
+  const reason = parserReason(content);
+  if (reason === undefined) return 'the document is not a TOML table';
+  const safe = reason.replace(/^TOML Parse error: /, '').replace(/(["'`]).{3,}\1/gs, '$1...$1');
+  const lines = content.split('\n');
+  const end = lines.findIndex(
+    (_, index) => parserReason(`${lines.slice(0, index + 1).join('\n')}\n`) === reason
+  );
+  return end === -1 ? safe : `line ${end + 1}: ${safe}`;
 }
 
 /**

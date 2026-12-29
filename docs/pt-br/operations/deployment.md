@@ -160,6 +160,32 @@ como cada alvo é construído e verificado.
 
 ## Configuração
 
+### Um arquivo que o hub não consegue usar
+
+O hub não inicia com um `config.toml` que não consegue ler ou interpretar, e o mesmo vale para um
+`.env` ao lado dele que não consegue ler. O erro informa o arquivo, a linha e o motivo. Um arquivo
+ausente não é problema. Um tipo errado também impede o início nas chaves que decidem quem entra,
+onde o hub escuta e qual banco ele abre: tudo em `[security]`, `server.host`, `server.port`,
+`database.path`, `auth.secret`, `auth.url` e `terminal.enabled`. Nas demais chaves o hub usa o
+padrão e avisa na saída de início e no `mangostudio doctor`. Chaves desconhecidas são aceitas.
+
+Enquanto o arquivo não puder ser carregado:
+
+- `serve`, `restart`, `upgrade`, `setup`, `backup`, `env`, `library`, `service install`, `start` e
+  `restart`, e `reset-password` sem um hub em execução, recusam.
+- `doctor`, `status`, `logs`, `stop`, `killserver`, `open`, `version`, `help`, `service status`,
+  `stop` e `uninstall` continuam funcionando.
+- `upgrade --rollback` instala a versão anterior e não reinicia o hub.
+- Um hub já em execução mantém os valores que carregou. Ele não grava no arquivo e se recusa a
+  reiniciar ou instalar o serviço pela página da máquina.
+
+### Caminhos
+
+`~` é a pasta pessoal do usuário que executa o hub. O binário standalone resolve um caminho relativo
+a partir da pasta do `config.toml`; um checkout do código resolve a partir da raiz do repositório.
+Versões anteriores resolviam a partir de `/` no binário e não expandiam `~`. Quando só o local
+antigo tem os dados, o hub continua usando esse local e avisa no início.
+
 ### Contas
 
 Uma conta pode rodar comandos na máquina do hub como o usuário de sistema do hub, então um hub

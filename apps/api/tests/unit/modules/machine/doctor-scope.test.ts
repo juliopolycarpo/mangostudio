@@ -18,6 +18,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { CliError } from '../../../../src/cli/errors';
 import type { McpServerSelect } from '../../../../src/db/types';
 import type { MangoConfig } from '../../../../src/lib/config';
 import { collectDoctorChecks } from '../../../../src/modules/machine/application/doctor-service';
@@ -65,6 +66,11 @@ function makeConfig(): MangoConfig {
     skills: { dir: join(dir, 'skills') },
     configFilePath: join(dir, 'config.toml'),
   });
+}
+
+/** A real `MangoConfig` is never built when the load fails. */
+function fakeUnloadableConfig(): never {
+  throw new CliError('Cannot parse config file /x/config.toml, line 2');
 }
 
 /** Records the rows each collector was handed, which is what reaches a reader. */
@@ -183,5 +189,24 @@ describe('collectDoctorChecks scoping', () => {
       disabledSkills,
       agentsSourceEnabled: !agentsSource?.detailKey?.includes('Disabled'),
     }).toEqual(expected);
+  });
+});
+
+describe('collectDoctorChecks without a configuration', () => {
+  it('fails the Config row and reads no database it would have to guess', async () => {
+    const { deps, mcpRows, connectorNames } = recordingDeps();
+
+    const rows = await collectDoctorChecks(undefined, {
+      ...deps,
+      loadConfig: fakeUnloadableConfig,
+    } as never);
+
+    const config = rows.find((row) => row.labelKey === 'core.label.config');
+    expect(config?.status).toBe('fail');
+    expect(config?.detail).toBe('Cannot parse config file /x/config.toml, line 2');
+    const database = rows.find((row) => row.labelKey === 'core.label.database');
+    expect(database?.detailKey).toBe('core.detail.databaseNotChecked');
+    expect(mcpRows).toEqual([]);
+    expect(connectorNames).toEqual([]);
   });
 });

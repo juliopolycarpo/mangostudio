@@ -590,6 +590,19 @@ describe('machineService.writeConfig', () => {
     });
   }
 
+  it('writes nothing while config.toml cannot be loaded', async () => {
+    const fake = new FakeConfigFile('[security]\nallowSignUp = True\n');
+    const service = makeConfigService(fake, {
+      configProblem: () => 'Cannot parse config file /home/j/.mango/config.toml',
+    });
+
+    const refusal = await service.writeConfig(BODY, LOCAL).catch((error: unknown) => error);
+
+    expect(refusal).toBeInstanceOf(MachineActionUnavailableError);
+    expect((refusal as MachineActionUnavailableError).reason).toBe('config-unreadable');
+    expect(fake.writes).toEqual([]);
+  });
+
   it('reads and writes through a symlinked config.toml, reporting the target', async () => {
     const fake = new FakeConfigFile();
     const service = makeConfigService(fake, {

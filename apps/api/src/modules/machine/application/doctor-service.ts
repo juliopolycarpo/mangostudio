@@ -37,6 +37,7 @@ import {
   keyedCheck,
 } from '../../../cli/doctor-checks';
 import { collectEnvironmentDoctorSection } from '../../../cli/environment-doctor-checks';
+import { CliError } from '../../../cli/errors';
 import { collectLibraryDoctorSection } from '../../../cli/library-doctor-checks';
 import { collectMcpDoctorChecks } from '../../../cli/mcp-doctor-checks';
 import { createProcessController, type ProcessController } from '../../../cli/process-control';
@@ -167,8 +168,47 @@ export async function collectDoctorChecks(
   deps: Partial<DoctorCollectDeps> = {}
 ): Promise<CheckResult[]> {
   const d = resolveDoctorCollectDeps(deps);
-  const config = d.loadConfig();
+  let config: MangoConfig;
+  try {
+    config = d.loadConfig();
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    return await collectResultsWithoutConfig(error.message, d);
+  }
   return await collectResults(config, options, d);
+}
+
+/**
+ * The rows that hold without a configuration. Everything else would describe the defaults, and
+ * above all a database the hub was never told to use.
+ */
+async function collectResultsWithoutConfig(
+  message: string,
+  d: Required<DoctorCollectDeps>
+): Promise<CheckResult[]> {
+  const instance = await inspectInstance(d);
+  const embedded = d.getEmbeddedFrontend();
+  const [runtimeBinary, runtimeSlots, runtimeCache, sshClient] = await Promise.all([
+    d.probeRuntimeBinary(),
+    d.probeRuntimeSlots(),
+    probeRuntimeCache(),
+    d.probeSshClient(),
+  ]);
+
+  return [
+    checkDir('core.label.homeDirectory', getHomeMangoDir(), d.fs),
+    checkDir('core.label.logsDirectory', getLogsDir(), d.fs),
+    checkDir('core.label.runDirectory', getRunDir(), d.fs),
+    keyedCheck('fail', 'core.label.config', 'core.detail.configUnreadable', { message }),
+    keyedCheck('warn', 'core.label.database', 'core.detail.databaseNotChecked'),
+    ...(embedded ? [checkEmbeddedFrontend(Object.keys(embedded).length)] : []),
+    checkInstance(instance.state, instance.alive),
+    checkRuntime(getVersion(), isStandaloneExecutable()),
+    checkRuntimeBinary(runtimeBinary, getVersion()),
+    ...runtimeSlots.map(checkRuntimeSlot),
+    checkRuntimeCache(runtimeCache),
+    checkSshClient(sshClient),
+  ];
 }
 
 async function collectResults(
@@ -496,7 +536,7 @@ function resolveSkillsConfigOrigin(config: MangoConfig): SkillsConfigOrigin {
       const skills = parsed.skills as Record<string, unknown> | undefined;
       if (skills && typeof skills.dir === 'string' && skills.dir.trim()) return 'toml';
     } catch {
-      // A malformed config.toml is reported by the Config row; treat as default here.
+      // The file changed after it was loaded; `config` already holds what it said then.
     }
   }
   return 'default';

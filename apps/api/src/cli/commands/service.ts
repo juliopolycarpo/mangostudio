@@ -55,6 +55,8 @@ export interface ServiceDeps {
   /** Where `config.toml` and this shell's environment would bind on their own. */
   configuredTarget: () => { host: string; port: number };
   assertServeConfig: () => void;
+  /** Throws when the configuration cannot be loaded: a started or restarted unit would not serve. */
+  assertConfig: () => void;
   ensureDirs: () => Promise<void>;
   executable: () => HubExecutable;
   /** The package manager's launcher that follows its upgrades, when this install has one. */
@@ -95,6 +97,7 @@ export async function runService(
     printStatus(status, args.json, d);
     return;
   }
+  if (action !== 'stop') d.assertConfig();
   await d.manager[action]();
   d.log(VERB_MESSAGES[action](unit));
 }
@@ -237,6 +240,7 @@ function resolveDeps(deps: Partial<ServiceDeps>): Required<ServiceDeps> {
       deps.configuredTarget ??
       (() => ({ host: getConfig().server.host, port: getConfig().server.port })),
     assertServeConfig: deps.assertServeConfig ?? assertServeConfig,
+    assertConfig: deps.assertConfig ?? (() => void getConfig()),
     ensureDirs: deps.ensureDirs ?? ensureRuntimeDirs,
     executable: deps.executable ?? (() => currentHubExecutable()),
     launcherPath: deps.launcherPath ?? currentLauncherPath,
