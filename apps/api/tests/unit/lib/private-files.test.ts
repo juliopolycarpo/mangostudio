@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -149,7 +150,8 @@ describe.skipIf(process.platform === 'win32')('closeToOtherAccounts', () => {
   it.skipIf(process.getuid?.() === 0)('leaves alone what another account owns', () => {
     const before = modeOf('/etc/passwd');
     closeToOtherAccounts('/etc/passwd', 'file');
-    closeToOtherAccounts('/etc', 'directory');
+    // On macOS /etc is a link, which the function refuses to open.
+    closeToOtherAccounts(realpathSync('/etc'), 'directory');
     expect(modeOf('/etc/passwd')).toBe(before);
   });
 });

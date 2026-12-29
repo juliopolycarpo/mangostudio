@@ -195,8 +195,12 @@ jobs:
     steps:
       # Only the dependency-free report validator comes from source; the
       # installed package and both doctor invocations still use published bytes.
+      # The checkout goes to a folder of its own: a released binary reads the
+      # bunfig.toml of the folder it starts in, and an older one can refuse a
+      # setting that only newer Bun versions know.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: source
           persist-credentials: false
 
       # The repo is Bun-native, but npm is the distribution channel under test
@@ -231,7 +235,7 @@ jobs:
           fi
           doctor_status=0
           HOME="$home" USERPROFILE="$home" "$bin" "${doctor_args[@]}" > "$RUNNER_TEMP/nightly-doctor-fresh.json" || doctor_status=$?
-          node scripts/ci/verify-distribution-doctor.mjs "$RUNNER_TEMP/nightly-doctor-fresh.json" "$doctor_status"
+          node source/scripts/ci/verify-distribution-doctor.mjs "$RUNNER_TEMP/nightly-doctor-fresh.json" "$doctor_status"
 
       - name: Upgrade from the pinned stable to the resolved version
         # Same as above: the registry install path is the lane's subject.
@@ -268,7 +272,7 @@ jobs:
           fi
           doctor_status=0
           HOME="$home" USERPROFILE="$home" "$bin" "${doctor_args[@]}" > "$RUNNER_TEMP/nightly-doctor-upgrade.json" || doctor_status=$?
-          node scripts/ci/verify-distribution-doctor.mjs "$RUNNER_TEMP/nightly-doctor-upgrade.json" "$doctor_status"
+          node source/scripts/ci/verify-distribution-doctor.mjs "$RUNNER_TEMP/nightly-doctor-upgrade.json" "$doctor_status"
 
       - name: Stage npm failure diagnostics
         if: failure()

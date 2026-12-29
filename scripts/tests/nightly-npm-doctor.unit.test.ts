@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { assessDoctorReport } from '../ci/verify-distribution-doctor.mjs';
@@ -91,6 +91,9 @@ echo "$version" > "$NPM_CONFIG_PREFIX/bin/version"
     launcher,
     `#!/usr/bin/env bash
 set -euo pipefail
+if [ -e bunfig.toml ]; then
+  echo "Unexpected bunfig.toml in the launch folder: $PWD" >&2; exit 91
+fi
 case "$1" in
   --version) cat "$(dirname "$0")/version" ;;
   doctor)
@@ -112,10 +115,15 @@ esac
     (step) => step.name?.startsWith('Fresh install') || step.name?.startsWith('Upgrade from')
   );
   expect(steps).toHaveLength(2);
+  // The job's workspace: only the checkout, in the folder its step names.
+  const checkout = join(dir, 'source', 'scripts', 'ci');
+  mkdirSync(checkout, { recursive: true });
+  const validator = 'verify-distribution-doctor.mjs';
+  copyFileSync(join(ROOT_DIR, 'scripts', 'ci', validator), join(checkout, validator));
   const receipt = join(dir, 'receipt');
   const result = Bun.spawnSync({
     cmd: ['bash', '-euo', 'pipefail', '-c', steps.map((step) => step.run).join('\n')],
-    cwd: ROOT_DIR,
+    cwd: dir,
     env: {
       ...process.env,
       PATH: `${tools}:${process.env.PATH}`,
