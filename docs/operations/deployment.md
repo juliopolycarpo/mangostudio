@@ -452,6 +452,12 @@ The runtime treats `audit.log` and the logs of installs the same way on every ma
 ### nginx
 
 ```nginx
+# Outside the server block, in the http context. A file in conf.d/ is already there.
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl;
     server_name your-domain.com;
@@ -465,15 +471,23 @@ server {
     gzip_vary on;
     gzip_types text/css text/javascript application/javascript application/json image/svg+xml;
 
+    # nginx refuses more than 1 MB by default. Attachments go up to 20 MB.
+    client_max_body_size 25m;
+
     location / {
         proxy_pass http://127.0.0.1:3001;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
+
+        # The app, its terminals and paired runtimes use WebSockets.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
 
-        # Required for SSE streaming
+        # Required for SSE streaming. The timeout also covers a quiet WebSocket.
         proxy_buffering off;
         proxy_cache off;
         proxy_read_timeout 3600s;

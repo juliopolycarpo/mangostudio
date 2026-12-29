@@ -374,6 +374,12 @@ O runtime trata `audit.log` e os logs de instalações do mesmo modo em cada má
 ### nginx
 
 ```nginx
+# Fora do bloco server, no contexto http. Um arquivo em conf.d/ já está nele.
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl;
     server_name your-domain.com;
@@ -387,15 +393,23 @@ server {
     gzip_vary on;
     gzip_types text/css text/javascript application/javascript application/json image/svg+xml;
 
+    # O nginx recusa mais que 1 MB por padrão. Anexos vão até 20 MB.
+    client_max_body_size 25m;
+
     location / {
         proxy_pass http://127.0.0.1:3001;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
+
+        # A aplicação, os terminais e os runtimes pareados usam WebSockets.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
 
-        # Necessário para streaming SSE
+        # Necessário para streaming SSE. O timeout também cobre um WebSocket parado.
         proxy_buffering off;
         proxy_cache off;
         proxy_read_timeout 3600s;
