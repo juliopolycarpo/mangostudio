@@ -9,6 +9,8 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Tabs } from '@/components/ui/Tabs';
 import { useToast } from '@/components/ui/Toast';
 import { githubMessages } from '@/features/github/github-i18n';
+import { gitMessages } from '@/features/workspace/git-i18n';
+import { operationRefusal } from '@/features/workspace/git-refusal-message';
 import { invalidateGitScopes } from '@/features/workspace/hooks/use-git-state';
 import { detachedCommitOf, KeepCommitsDialog } from '@/features/workspace/KeepCommitsDialog';
 import { useI18n } from '@/hooks/use-i18n';
@@ -241,6 +243,7 @@ function PrsPane({
   readonly onCreateFormOpened: () => void;
 }) {
   const { t } = useI18n(githubMessages);
+  const { t: gitText } = useI18n(gitMessages);
   const { toast } = useToast();
   const queryClient = useQueryClient();
   // Owned here rather than by the section above, so leaving the tab closes the
@@ -299,7 +302,11 @@ function PrsPane({
         setLosingCheckout({ number, commit });
         return;
       }
-      toast(githubWriteErrorMessage(error, 'checkout', t.github), 'error');
+      toast(
+        operationRefusal(error, gitText.git.operation.switchRefused) ??
+          githubWriteErrorMessage(error, 'checkout', t.github),
+        'error'
+      );
       // A checkout can fail after it switched branches: the local copy of the
       // branch has diverged, or only reading the pull request back failed.
       await invalidateGitScopes(queryClient, chatId, gitWriteScopes.checkoutRemote);

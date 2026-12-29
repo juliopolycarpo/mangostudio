@@ -45,7 +45,7 @@ import {
   type RunGitOptions,
 } from '../infrastructure/git-cli';
 import { withMutationLock, withRepoMutationLock } from './git-mutation-lock';
-import { readGitOperation } from './git-operation';
+import { type GitOperationState, readGitOperation } from './git-operation';
 import { planPush, type PushPlan } from './git-push-target';
 import { type GitInvalidationTarget, publishGitWriteInvalidation } from './git-realtime-service';
 import {
@@ -205,7 +205,7 @@ export async function refuseToLoseCommit(
  */
 async function refuseUnsafeSwitch(
   git: LockedRepo['git'],
-  operation: GitOperation | undefined,
+  { operation }: GitOperationState,
   abandonCommit: string | undefined
 ): Promise<void> {
   refuseSwitchDuringOperation(operation);
@@ -296,7 +296,7 @@ interface LockedRepo {
     options?: Pick<RunGitOptions, 'timeoutMs' | 'acceptedExitCodes'>
   ) => Promise<GitCommandResult>;
   readonly status: () => Promise<GitStatus>;
-  readonly operation: () => Promise<GitOperation | undefined>;
+  readonly operation: () => Promise<GitOperationState>;
   readonly state: () => Promise<Extract<GitRepoState, { state: 'repo' }>>;
   readonly branches: () => Promise<GitBranchesResponse>;
   readonly stashes: () => Promise<StashListResponse>;
@@ -592,7 +592,7 @@ export function commitChanges(
     signal,
     { label: 'Commit', publishes: 'commit', mapFailure: mapCommitFailure },
     async (repo) => {
-      const operation = await repo.operation();
+      const { operation } = await repo.operation();
       // A plain commit here would be the replayed commit under this person's name.
       if (operation?.replaying) {
         const { kind } = operation;
@@ -645,13 +645,13 @@ export function commitChanges(
  * cannot be stashed at all, and Git only says "could not write index".
  */
 async function refuseUnsafeStash(repo: LockedRepo, selection: GitRuntimeSelection): Promise<void> {
-  const operation = await repo.operation();
-  if (operation && (operation.replaying || !['rebase', 'am'].includes(operation.kind))) {
-    const { kind, replaying } = operation;
+  const { operation, uncommitted } = await repo.operation();
+  const kind = operation?.replaying ? operation.kind : uncommitted;
+  if (kind) {
     throw new GitWriteError(
-      replaying
+      operation?.replaying
         ? `Nothing was stashed: a ${kind} is replaying a commit, and would leave it out. Run "git ${kind} --continue" or "git ${kind} --abort" first.`
-        : `Nothing was stashed: the ${kind} in progress would be lost. Commit it or abort it first.`,
+        : `Nothing was stashed: the ${kind} in progress would be lost. Finish it or abort it first.`,
       409,
       ERROR_CODES.GIT_OPERATION_UNFINISHED,
       { operation: kind }
@@ -1021,7 +1021,7 @@ export function createBranch(
     async (repo) => {
       await repo.git(['check-ref-format', '--branch', name]);
       // With `at` HEAD stays where it is, which Git allows at any time.
-      if (!at) refuseSwitchDuringOperation(await repo.operation());
+      if (!at) refuseSwitchDuringOperation((await repo.operation()).operation);
       await repo.git(at ? ['branch', '--', name, at] : ['switch', '-c', name]);
       return await repo.state();
     }

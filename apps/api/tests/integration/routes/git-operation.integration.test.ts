@@ -15,6 +15,9 @@ import { jsonRequest } from '../../support/harness/json-request';
 import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
+/** `git refs migrate` came after reftable itself. */
+const hasReftable =
+  hasGit && Bun.spawnSync(['git', 'refs', 'migrate', '-h']).stdout.includes('--ref-format');
 const makeFixtureDir = useFixtureDirs('mango-git-operation-');
 let restoreAuth: (() => void) | null = null;
 
@@ -154,6 +157,23 @@ describe.skipIf(!hasGit)('the Git operation in progress', () => {
       },
       { kind: 'cherry-pick' },
     ],
+    [
+      'a rebase whose stopped commit was made by hand',
+      async (w) => {
+        await startRebase(w);
+        await resolve(w);
+        await runFixtureGit(w, ['commit', '-m', 'by hand']);
+      },
+      { kind: 'rebase' },
+    ],
+    [
+      'a rebase in a repository that colours all output',
+      async (w) => {
+        await runFixtureGit(w, ['config', 'color.ui', 'always']);
+        await startRebase(w);
+      },
+      { kind: 'rebase', replaying: true },
+    ],
   ])('reports %s', async (_case, start, expected) => {
     const workdir = await createDivergedRepo();
     await start(workdir);
@@ -220,6 +240,66 @@ describe.skipIf(!hasGit)('the Git operation in progress', () => {
       );
     }
   );
+
+  it('refuses to stash a merge that waits for its commit inside a rebase', async () => {
+    const workdir = await createDivergedRepo();
+    await stoppingGit(workdir, ['rebase', '-i', 'HEAD~1'], {
+      GIT_SEQUENCE_EDITOR: 'sed -i.bak s/^pick/edit/',
+    });
+    await stoppingGit(workdir, ['merge', 'topic']);
+    await resolve(workdir);
+    const { post, readStatus } = await createClient(workdir);
+    expect((await readStatus()).operation).toEqual({ kind: 'rebase' });
+
+    const refused = await post('/git/stash', {});
+
+    expect(refused.body).toMatchObject({
+      code: 'GIT_OPERATION_UNFINISHED',
+      details: { operation: 'merge' },
+    });
+    await runFixtureGit(workdir, ['rev-parse', '--verify', 'MERGE_HEAD']);
+  });
+
+  it('stashes between two commits of a cherry-pick, which Git goes on with', async () => {
+    const workdir = await createDivergedRepo();
+    await runFixtureGit(workdir, ['switch', '-c', 'other', 'main~1']);
+    await commitFile(workdir, 'b.txt', 'b\n', 'b');
+    await runFixtureGit(workdir, ['switch', 'main']);
+    await stoppingGit(workdir, ['cherry-pick', 'topic', 'other']);
+    await resolve(workdir);
+    await runFixtureGit(workdir, ['commit', '-m', 'by hand']);
+    await writeFile(join(workdir, 'a.txt'), 'unrelated\n');
+    const { post, readStatus } = await createClient(workdir);
+
+    expect((await post('/git/stash', {})).status).toBe(200);
+    expect((await readStatus()).operation).toEqual({ kind: 'cherry-pick' });
+  });
+
+  it.skipIf(!hasReftable).each<[string, (workdir: string) => Promise<unknown>, GitOperation]>([
+    ['a rebase', (w) => startRebase(w), { kind: 'rebase', replaying: true }],
+    ['a rebase --apply', (w) => startRebase(w, '--apply'), { kind: 'rebase', replaying: true }],
+    ['a cherry-pick', (w) => stoppingGit(w, ['cherry-pick', 'topic']), { kind: 'cherry-pick' }],
+    [
+      'a revert',
+      async (w) => {
+        await commitFile(w, 'a.txt', 'later\n', 'later');
+        await stoppingGit(w, ['revert', 'HEAD~1']);
+      },
+      { kind: 'revert' },
+    ],
+  ])('protects %s in a repository with reftable refs', async (_case, start, operation) => {
+    const workdir = await createDivergedRepo();
+    await runFixtureGit(workdir, ['refs', 'migrate', '--ref-format=reftable']);
+    await start(workdir);
+    await resolve(workdir);
+    const { post, readStatus } = await createClient(workdir);
+
+    expect((await readStatus()).operation).toEqual(operation);
+    expect((await post('/git/stash', {})).body).toMatchObject({
+      code: 'GIT_OPERATION_UNFINISHED',
+      details: { operation: operation.kind },
+    });
+  });
 
   it('stashes during a rebase stopped at edit', async () => {
     const workdir = await createDivergedRepo();
