@@ -5,7 +5,7 @@
  * one file, without looking for the source.
  */
 
-import type { LibraryInstance } from '@mangostudio/shared/library';
+import type { LibraryInstance, LibraryLocationDiagnostic } from '@mangostudio/shared/library';
 import { hashLibraryFile } from '@mangostudio/shared/library';
 import type { ReadLibraryInstance } from '@mangostudio/shared/library/machine';
 import { setBounded } from '@mangostudio/shared/utils/bounded-map';
@@ -18,17 +18,33 @@ export type ComparableHashes = ReadonlyMap<LibraryInstance, string>;
 const knownByContentHash = new Map<string, string | null>();
 const MAX_KNOWN_HASHES = 256;
 
+export interface ComparableScan {
+  readonly hashes: ComparableHashes;
+  /**
+   * Locations whose rule could not be read. The scan is incomplete there: taken as complete, the
+   * rule would pass for a version nobody accepted, and a "keep them different" choice be dropped.
+   */
+  readonly failed: readonly LibraryLocationDiagnostic[];
+}
+
 export async function readComparableHashes(
   entries: readonly ReadLibraryInstance[],
   readText: (instance: LibraryInstance) => Promise<string | undefined>
-): Promise<ComparableHashes> {
-  const comparable = new Map<LibraryInstance, string>();
+): Promise<ComparableScan> {
+  const hashes = new Map<LibraryInstance, string>();
+  const failed: LibraryLocationDiagnostic[] = [];
   await Promise.all(
     entries.map(async ({ instance }) => {
       if (instance.format !== 'mdc' || !instance.valid) return;
       let known = knownByContentHash.get(instance.contentHash);
       if (known === undefined) {
-        const rule = await readText(instance).catch(() => undefined);
+        let rule: string | undefined;
+        try {
+          rule = await readText(instance);
+        } catch {
+          failed.push({ locationId: instance.locationId, reason: 'unreadable' });
+          return;
+        }
         // A text that does not hash back to the file (cut off, a dropped BOM,
         // bytes that are not UTF-8, a newer version) proves nothing about it.
         if (rule === undefined || (await hashText(instance.path, rule)) !== instance.contentHash) {
@@ -38,10 +54,10 @@ export async function readComparableHashes(
         known = text === undefined ? null : await hashText(instance.path, text);
         setBounded(knownByContentHash, instance.contentHash, known, MAX_KNOWN_HASHES);
       }
-      if (known !== null) comparable.set(instance, known);
+      if (known !== null) hashes.set(instance, known);
     })
   );
-  return comparable;
+  return { hashes, failed };
 }
 
 async function hashText(path: string, text: string): Promise<string> {

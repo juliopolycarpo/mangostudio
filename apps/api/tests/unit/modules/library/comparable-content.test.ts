@@ -43,8 +43,8 @@ describe('readComparableHashes', () => {
     const first = await readComparableHashes([scanned], reader.read);
     const second = await readComparableHashes([scanned], reader.read);
 
-    expect(first.get(scanned.instance)).toBe(await hashOf('# Once'));
-    expect(second.get(scanned.instance)).toBe(await hashOf('# Once'));
+    expect(first.hashes.get(scanned.instance)).toBe(await hashOf('# Once'));
+    expect(second.hashes.get(scanned.instance)).toBe(await hashOf('# Once'));
     expect(reader.reads).toBe(1);
   });
 
@@ -56,10 +56,10 @@ describe('readComparableHashes', () => {
       new FakeRuleReader(ruleFor('Changed since')).read
     );
 
-    expect(comparable.size).toBe(0);
+    expect(comparable).toEqual({ hashes: new Map(), failed: [] });
   });
 
-  it('gives nothing, and does not fail the scan, when the file cannot be read', async () => {
+  it('reports the location when the file cannot be read', async () => {
     const scanned = entry(await hashOf(ruleFor('Unreadable')));
 
     const comparable = await readComparableHashes(
@@ -67,7 +67,10 @@ describe('readComparableHashes', () => {
       new FakeRuleReader(new Error('link down')).read
     );
 
-    expect(comparable.size).toBe(0);
+    expect(comparable).toEqual({
+      hashes: new Map(),
+      failed: [{ locationId: 'cursor-rules', reason: 'unreadable' }],
+    });
   });
 
   it('reads only rule files', async () => {

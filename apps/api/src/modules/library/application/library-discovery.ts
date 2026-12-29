@@ -91,20 +91,19 @@ export function discoverLibraryResourcesFromSettings(
         kinds: options.kinds,
         locationPathOverrides: options.locationPathOverrides,
       });
-      const locationDiagnostics = scanned.locationDiagnostics ?? [];
+      const comparable = await readComparableHashes(scanned.instances, ({ path }) =>
+        readFile(path, 'utf8')
+      );
+      const locationDiagnostics = [...(scanned.locationDiagnostics ?? []), ...comparable.failed];
       // A file where a directory was expected cannot hide a preferred copy.
       // Other failures leave precedence unresolved for Hub-local skill selection.
       const uncertainLocations = locationDiagnostics.filter(
         ({ reason }) => reason !== 'not-directory'
       );
       return {
-        resources: groupResources(
-          scanned.instances,
-          uncertainLocations,
-          await readComparableHashes(scanned.instances, ({ path }) => readFile(path, 'utf8'))
-        ),
+        resources: groupResources(scanned.instances, uncertainLocations, comparable.hashes),
         unreadableEntries: [...scanned.unreadableEntries],
-        locationDiagnostics: [...locationDiagnostics],
+        locationDiagnostics,
       };
     }
   );

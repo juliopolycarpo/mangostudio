@@ -225,6 +225,47 @@ describe('createEnvironmentLibraryService', () => {
     expect(result.resources).toEqual([]);
   });
 
+  it('reports a rule whose text could not be read, so the scan is not taken as complete', async () => {
+    const client = {
+      manifest: makeManifest('rule-link-lost'),
+      library: {
+        scan: () =>
+          Promise.resolve({
+            entries: [
+              {
+                ref: { kind: 'instruction', slug: 'global' },
+                instance: {
+                  locationId: 'cursor-rules',
+                  path: '/tmp/rule-link-lost/.cursor/rules/global.mdc',
+                  modifiedAtMs: 1,
+                  format: 'mdc',
+                  valid: true,
+                  contentHash: 'rule-link-lost',
+                  sizeBytes: 1,
+                },
+              },
+            ],
+            unreadableEntries: [],
+          }),
+        read: () => Promise.reject(new Error('link down')),
+      },
+    } as unknown as RuntimeClient;
+    const service = createEnvironmentLibraryService({
+      resolveClient: () => Promise.resolve(client),
+      resetLocationCache: () => undefined,
+    });
+
+    const scan = await service.discover(getDb(), {
+      userId: 'library-rule-link-user',
+      environmentId: 'rule-link-lost',
+    });
+
+    expect(scan.resources.map(({ key }) => key)).toEqual(['instruction:global']);
+    expect(scan.locationDiagnostics).toEqual([
+      { locationId: 'cursor-rules', reason: 'unreadable' },
+    ]);
+  });
+
   it('keeps scan results partitioned by environment id', async () => {
     const userId = 'library-env-cache-user';
     const scans: string[] = [];
