@@ -6,6 +6,8 @@ import Value from 'typebox/value';
 import { safeJsonParse } from '../lib/safe-parse';
 
 /** Only inventoried portable tables retain rows; future tables fail closed. */
+// `user_tool_settings` and `user_agent_settings` stay out: their free-form payloads can hold
+// credentials.
 const PORTABLE_TABLES = new Set([
   'user',
   'chats',
@@ -75,10 +77,6 @@ export function redactBackupDatabase(db: Database, checkpoints: boolean): void {
       "UPDATE mcp_servers SET envJson='{}', argsJson='[]', command=NULL, url=NULL, enabled=0"
     );
   if (tables.has('user_provider_settings')) redactProviderSettings(db);
-  for (const table of ['user_tool_settings', 'user_agent_settings']) {
-    // These are arbitrary tool/agent payloads, not a finite credential schema.
-    if (tables.has(table)) db.exec(`DELETE FROM "${table}"`);
-  }
   if (tables.has('chats'))
     db.exec('UPDATE chats SET lastProviderState=NULL, lastContextState=NULL');
   if (tables.has('messages')) db.exec('UPDATE messages SET providerState=NULL');
