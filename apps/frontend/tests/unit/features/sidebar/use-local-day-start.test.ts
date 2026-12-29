@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { useLocalDayStart } from '@/features/sidebar/hooks/use-local-day-start';
 import { startOfLocalDay } from '@/features/sidebar/lib/group-chats';
 
-import { renderHook } from '../../../support/harness/render';
+import { act, renderHook } from '../../../support/harness/render';
 import {
   advanceTimersByTimeAsync,
   restoreRealTimers,
@@ -39,6 +39,20 @@ describe('useLocalDayStart', () => {
     // sidebar exactly as stale as it was before.
     await advanceTimersByTimeAsync(24 * HOUR_MS);
     expect(new Date(result.current).getDate()).toBe(25);
+  });
+
+  it('re-reads the day when the page is shown again after sleeping past midnight', () => {
+    useFakeTimers();
+    jest.setSystemTime(NOON);
+    const { result } = renderHook(() => useLocalDayStart());
+
+    // The clock moves and the timer does not: what a suspended machine does.
+    jest.setSystemTime(NOON + 24 * HOUR_MS);
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    expect(new Date(result.current).getDate()).toBe(24);
   });
 
   it('does not re-render before midnight arrives', async () => {
