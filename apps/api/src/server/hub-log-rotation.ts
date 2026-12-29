@@ -8,7 +8,7 @@
  * the launcher rotates before each start instead (`renderScheduledTaskRunnerScript`).
  */
 
-import { closeSync, copyFileSync, openSync, statSync, truncateSync } from 'node:fs';
+import { closeSync, copyFileSync, fstatSync, ftruncateSync, openSync } from 'node:fs';
 import { readdir, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
@@ -24,14 +24,33 @@ export const KEPT_SERVER_LOGS = 5;
  * @example rotateLogFile('/home/j/.mango/logs/service.log');
  */
 export function rotateLogFile(path: string, maxBytes: number = HUB_LOG_MAX_BYTES): boolean {
-  const size = statSync(path, { throwIfNoEntry: false })?.size;
-  if (size === undefined || size <= maxBytes) return false;
-  // Before the copy: a file that cannot be emptied must not replace the previous one.
-  closeSync(openSync(path, 'r+'));
-  // Nothing awaits between the two calls, so the hub logs no line that only one of them sees.
-  copyFileSync(path, `${path}.1`);
-  truncateSync(path, 0);
+  if (readSize(path) <= maxBytes) return false;
+  // Opened before the copy: a file that cannot be emptied must not replace the previous one.
+  const log = openSync(path, 'r+');
+  try {
+    // Nothing awaits between the two calls, so the hub logs no line that only one of them sees.
+    copyFileSync(path, `${path}.1`);
+    ftruncateSync(log, 0);
+  } finally {
+    closeSync(log);
+  }
   return true;
+}
+
+/** The size of the file, or 0 when there is none. */
+function readSize(path: string): number {
+  let file: number;
+  try {
+    file = openSync(path, 'r');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+    throw error;
+  }
+  try {
+    return fstatSync(file).size;
+  } finally {
+    closeSync(file);
+  }
 }
 
 /**

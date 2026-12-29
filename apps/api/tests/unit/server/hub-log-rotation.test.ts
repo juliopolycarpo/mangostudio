@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 
 describe('rotateLogFile', () => {
-  it('moves a log over the limit aside and lets its writer go on from the start', () => {
+  it('moves a log over the limit aside and lets its writer go on from the start', async () => {
     const writer = openSync(log, 'a');
     try {
       writeSync(writer, 'older lines\n');
@@ -29,8 +29,8 @@ describe('rotateLogFile', () => {
       expect(rotateLogFile(log, 4)).toBe(true);
       writeSync(writer, 'newer\n');
 
-      expect(readFileSync(`${log}.1`, 'utf8')).toBe('older lines\n');
-      expect(readFileSync(log, 'utf8')).toBe('newer\n');
+      expect(await Bun.file(`${log}.1`).text()).toBe('older lines\n');
+      expect(await Bun.file(log).text()).toBe('newer\n');
     } finally {
       closeSync(writer);
     }
