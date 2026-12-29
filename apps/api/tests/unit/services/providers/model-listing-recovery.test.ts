@@ -4,6 +4,7 @@ import type { ProviderType } from '@mangostudio/shared/types';
 
 import { anthropicProvider } from '../../../../src/services/providers/anthropic';
 import { serializeAnthropicTurnState } from '../../../../src/services/providers/anthropic/loop-state';
+import { chatGptProvider } from '../../../../src/services/providers/chatgpt';
 import { parseContinuationEnvelope } from '../../../../src/services/providers/core/continuation-envelope';
 import { deepSeekProvider } from '../../../../src/services/providers/deepseek';
 import { geminiProvider } from '../../../../src/services/providers/gemini';
@@ -11,9 +12,12 @@ import { openAIProvider } from '../../../../src/services/providers/openai';
 import { openAICompatibleProvider } from '../../../../src/services/providers/openai-compatible';
 import { upsertSecretMetadata } from '../../../../src/services/secret-store/metadata';
 import { insertTestUser } from '../../../support/factories';
+import { testKeychain } from '../../../support/mocks/app-secret-store';
 
 /** Past the short retry interval, far inside the one-hour TTL of a good list. */
 const RETRY_DUE_MS = 60_000;
+/** Past the one-hour TTL of a good list. */
+const LIST_EXPIRED_MS = 3_660_000;
 
 const KEY_ENV_BY_PROVIDER: Partial<Record<ProviderType, string>> = {
   openai: 'OPENAI_API_KEY_LISTING_RECOVERY',
@@ -199,5 +203,79 @@ describe('a provider lists its models again soon after a failed listing', () => 
     advancePastRetry();
 
     expect(await list()).toEqual(['broken-model', 'healthy-model']);
+  });
+
+  it('keeps the DeepSeek list while the keychain is locked after it expires', async () => {
+    const user = await insertTestUser();
+    const id = `deepseek-keychain-${user.id}`;
+    await upsertSecretMetadata({
+      id,
+      name: 'in-keychain',
+      provider: 'deepseek',
+      configured: true,
+      source: 'bun-secrets',
+      updatedAt: 1,
+      enabledModels: [],
+      userId: user.id,
+    });
+    await testKeychain().setSecret(
+      { service: 'mangostudio', name: `deepseek-api-key:${id}` },
+      'sk-listing-keychain'
+    );
+    const catalog = { 'api.deepseek.com': ['listed-by-vendor'] };
+    globalThis.fetch = createFakeModelHosts(catalog).fetch;
+    const list = async () =>
+      (await deepSeekProvider.listModels(user.id)).map((model) => model.modelId);
+
+    expect(await list()).toEqual(['listed-by-vendor']);
+
+    testKeychain().locked = true;
+    clock += LIST_EXPIRED_MS;
+    setSystemTime(new Date(clock));
+
+    expect(await list()).toEqual(['listed-by-vendor']);
+
+    testKeychain().locked = false;
+    catalog['api.deepseek.com'] = ['listed-after-unlock'];
+    advancePastRetry();
+
+    expect(await list()).toEqual(['listed-after-unlock']);
+  });
+
+  it('keeps the ChatGPT list while the keychain is locked after it expires', async () => {
+    const user = await insertTestUser();
+    const id = `chatgpt-keychain-${user.id}`;
+    await upsertSecretMetadata({
+      id,
+      name: 'in-keychain',
+      provider: 'chatgpt',
+      configured: true,
+      source: 'bun-secrets',
+      updatedAt: 1,
+      enabledModels: [],
+      userId: user.id,
+    });
+    await testKeychain().setSecret(
+      { service: 'mangostudio', name: `chatgpt-api-key:${id}` },
+      JSON.stringify({
+        version: 1,
+        accessToken: 'access-listing',
+        refreshToken: 'refresh-listing',
+        expiresAt: clock + 24 * LIST_EXPIRED_MS,
+        accountId: 'account-listing',
+      })
+    );
+    globalThis.fetch = createFakeModelHosts({ 'chatgpt.com': ['listed-by-backend'] }).fetch;
+    const list = async () =>
+      (await chatGptProvider.listModels(user.id)).map((model) => model.modelId);
+
+    expect(await list()).toEqual(['listed-by-backend']);
+
+    testKeychain().locked = true;
+    clock += LIST_EXPIRED_MS;
+    setSystemTime(new Date(clock));
+
+    expect(await list()).toEqual(['listed-by-backend']);
+    expect(chatGptProvider.isModelListIncomplete?.(user.id)).toBe(true);
   });
 });
