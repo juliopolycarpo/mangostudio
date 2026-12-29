@@ -393,7 +393,13 @@ export async function captureBackup(
   // Consult the filesystem before simplifying these selectors: lexical '..'
   // removal across a symlink can change the output parent or hide a config
   // file actually inside a data root from the overlap/privacy guard.
-  const output = join(await realpath(dirname(options.output)), basename(options.output));
+  const outputFolder = await realpathIfPresent(dirname(options.output));
+  if (!outputFolder) {
+    throw new Error(
+      `Backup destination folder does not exist: ${resolve(dirname(options.output))}. Create it or choose another path.`
+    );
+  }
+  const output = join(outputFolder, basename(options.output));
   const occupied = await lstat(output).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
@@ -424,7 +430,12 @@ export async function captureBackup(
       `Backup destination overlaps a managed configuration or secret path: ${output}. Choose another path.`
     );
   }
-  const databasePath = await realpath(config.database.path);
+  const databasePath = await realpathIfPresent(config.database.path);
+  if (!databasePath) {
+    throw new Error(
+      `Nothing to back up: there is no database at ${config.database.path}. Start the Hub once to create it, or correct the database path it is configured with.`
+    );
+  }
   const configuredRoots = await Promise.all(
     backupRoots(config, true).map(async (root) => {
       // Collapsing '..' across an earlier symlink can select a different
