@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve } from 'node:path';
+import { isAbsolute } from 'node:path';
 
 import type { ExternalAgentAttachment } from '@mangostudio/shared/external-agents';
 import {
@@ -11,6 +11,7 @@ import type { ChatAttachmentSelect, Database } from '../../../db/types';
 import { getConfig } from '../../../lib/config';
 import { attachmentToBase64 } from '../../../services/providers/core/attachment-content';
 import type { ProviderRuntimeAttachment } from '../../../services/providers/types';
+import { resolveContainedPath } from '../../../utils/paths';
 import {
   assertChatAttachmentIdsAvailable,
   uniqueAttachmentIds,
@@ -69,7 +70,7 @@ function loadAttachmentBytes(
   rows: readonly ChatAttachmentSelect[]
 ): Promise<ProviderRuntimeAttachment[]> {
   const rowsById = new Map(rows.map((attachment) => [attachment.id, attachment]));
-  const uploadsRoot = resolve(getConfig().uploads.dir);
+  const uploadsRoot = getConfig().uploads.dir;
 
   return Promise.all(
     attachmentIds.map(async (attachmentId) => {
@@ -91,12 +92,8 @@ function resolveAttachmentPath(uploadsRoot: string, attachmentRelativePath: stri
     throw new ChatAttachmentFileUnavailableError();
   }
 
-  const absolutePath = resolve(uploadsRoot, attachmentRelativePath);
-  const pathFromRoot = relative(uploadsRoot, absolutePath);
-  if (!pathFromRoot || pathFromRoot.startsWith('..') || isAbsolute(pathFromRoot)) {
-    throw new ChatAttachmentFileUnavailableError();
-  }
-
+  const absolutePath = resolveContainedPath(uploadsRoot, attachmentRelativePath);
+  if (absolutePath === null) throw new ChatAttachmentFileUnavailableError();
   return absolutePath;
 }
 

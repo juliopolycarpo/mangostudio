@@ -1,5 +1,5 @@
 import { type Dirent, readdirSync, rmSync } from 'node:fs';
-import { basename, extname, relative, resolve } from 'node:path';
+import { basename, extname } from 'node:path';
 
 import {
   type AgentProfile,
@@ -15,6 +15,7 @@ import {
   statRegularFile,
   writeFileAtomic,
 } from '../../../lib/safe-file';
+import { resolveContainedPath } from '../../../utils/paths';
 import {
   agentContentRevision,
   AgentSettingsError,
@@ -157,21 +158,16 @@ export function previewAgentMarkdown(markdown: string, agentId: UserAgentId): Ag
 }
 
 function resolveAgentPath(agentId: UserAgentId): string {
-  const agentsDir = resolve(getAgentsDir());
-  const filePath = resolve(agentsDir, `${slugFromAgentId(agentId)}${MARKDOWN_EXTENSION}`);
-  assertPathInsideAgentsDir(filePath, agentsDir);
-  return filePath;
-}
-
-function assertPathInsideAgentsDir(filePath: string, agentsDir: string): void {
-  const relativePath = relative(agentsDir, filePath);
-  if (relativePath.startsWith('..') || relativePath === '' || relativePath.includes('..')) {
-    throw new AgentSettingsError(
-      'Agent path must stay inside the agents directory.',
-      422,
-      'VALIDATION'
-    );
-  }
+  const filePath = resolveContainedPath(
+    getAgentsDir(),
+    `${slugFromAgentId(agentId)}${MARKDOWN_EXTENSION}`
+  );
+  if (filePath !== null) return filePath;
+  throw new AgentSettingsError(
+    'Agent path must stay inside the agents directory.',
+    422,
+    'VALIDATION'
+  );
 }
 
 function assertMarkdownExtension(filePath: string): void {
