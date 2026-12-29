@@ -12,7 +12,7 @@ import type {
   RuntimeStatus,
   VersionManagerStatus,
 } from '@mangostudio/shared/environments';
-import { findingSeverity } from '@mangostudio/shared/environments';
+import { findingSeverity, isQuietFinding } from '@mangostudio/shared/environments';
 
 import {
   resolveWslExecutable,
@@ -46,10 +46,11 @@ function toolParams(id: string): { tool: string } {
  * language, and the params are the ones that template reads.
  */
 function findingRow(id: string, finding: RuntimeFinding): CheckResult {
-  return keyedCheck(findingSeverity(finding), 'env.label.tool', finding.code, {
+  const row = keyedCheck(findingSeverity(finding), 'env.label.tool', finding.code, {
     ...findingParams(finding),
     ...toolParams(id),
   });
+  return isQuietFinding(finding) ? { ...row, quiet: true } : row;
 }
 
 /** A row for an installation the probe found: version and where it is. */
@@ -106,10 +107,11 @@ function versionManagerRow(status: VersionManagerStatus): CheckResult {
     if (only && others.length === 0) return findingRow(status.id, only);
     // Several findings share one row; the row joins their English sentences,
     // as the CLI always has, and the page shows that text as it is.
-    return keyedCheck(worst, 'env.label.tool', 'env.detail.findingsJoined', {
+    const row = keyedCheck(worst, 'env.label.tool', 'env.detail.findingsJoined', {
       ...toolParams(status.id),
       findings: status.findings.map((finding) => renderFinding(finding)).join('; '),
     });
+    return status.findings.every(isQuietFinding) ? { ...row, quiet: true } : row;
   }
 
   // One sentence per count shape, since "1 version" and "2 versions" are

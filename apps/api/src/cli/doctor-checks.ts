@@ -81,6 +81,14 @@ export function keyedCheck(
   return { ...keys, status, label, detail };
 }
 
+/**
+ * How many rows ask to be looked at. A quiet one is detail, as on the Health page.
+ * // Usage: countDoctorWarnings(checks)
+ */
+export function countDoctorWarnings(checks: readonly CheckResult[]): number {
+  return checks.filter((check) => check.status === 'warn' && !check.quiet).length;
+}
+
 /** Directory exists+writable, or is creatable because its parent is writable. */
 export function checkDir(labelKey: MachineCheckKey, path: string, fs: FsProbe): CheckResult {
   const row = (status: CheckStatus, detailKey: MachineCheckKey) =>

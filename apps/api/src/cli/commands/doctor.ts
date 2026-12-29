@@ -13,7 +13,7 @@ import {
 import { releaseRuntimeConnections } from '../../services/runtime-client/runtime-connection-release';
 import type { DoctorArgs } from '../args';
 import { DEFAULT_DOCTOR_ARGS } from '../args';
-import type { CheckResult, CheckStatus } from '../doctor-checks';
+import { type CheckResult, countDoctorWarnings } from '../doctor-checks';
 import { writeLine } from '../output';
 
 export interface DoctorDeps extends DoctorCollectDeps {
@@ -60,7 +60,7 @@ export async function runDoctor(
 /** Prints the report and returns how many checks failed. */
 function render(results: CheckResult[], options: DoctorArgs, log: DoctorDeps['log']): number {
   const failures = results.filter((r) => r.status === 'fail').length;
-  const warnings = results.filter((r) => r.status === 'warn').length;
+  const warnings = countDoctorWarnings(results);
 
   if (options.json) {
     log(
@@ -82,14 +82,15 @@ function render(results: CheckResult[], options: DoctorArgs, log: DoctorDeps['lo
     // From the row's keys where it has them (the machine page does the same in
     // its own language), so a keyed check has one English wording.
     const { label, detail } = renderMachineCheckEnglish(result);
-    log(`${badge(result.status)} ${label.padEnd(18)} ${detail}`);
+    log(`${badge(result)} ${label.padEnd(18)} ${detail}`);
   }
 
   log(`\n${warnings} warning(s), ${failures} failure(s).`);
   return failures;
 }
 
-function badge(status: CheckStatus): string {
+function badge({ status, quiet }: CheckResult): string {
+  if (quiet && status === 'warn') return '[info]';
   if (status === 'ok') {
     return '[ok]  ';
   }

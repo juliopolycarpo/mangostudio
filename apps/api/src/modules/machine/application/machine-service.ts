@@ -50,6 +50,7 @@ import {
 } from '@mangostudio/shared/updates';
 
 import { restartExecutableOptions, spawnServeChild } from '../../../cli/detach';
+import { countDoctorWarnings } from '../../../cli/doctor-checks';
 import { canProbeHealth, probeHealth, probeHubHealth } from '../../../cli/health';
 import {
   latestHubLogFile,
@@ -369,7 +370,7 @@ export function createMachineService(deps: Partial<MachineServiceDeps> = {}): Ma
       const checks = fitDoctorChecks(await d.collectDoctor(sections, userId));
       return {
         checks,
-        warnings: checks.filter((check) => check.status === 'warn').length,
+        warnings: countDoctorWarnings(checks),
         failures: checks.filter((check) => check.status === 'fail').length,
       };
     },
