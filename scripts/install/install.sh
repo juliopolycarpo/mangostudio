@@ -616,7 +616,9 @@ lsof_install_executables() {
   have_command lsof || return 1
   # Exits 1 when nothing matches.
   listed="$(lsof -a -c mangostudio -d txt -Fn 2>/dev/null)" || true
-  printf '%s\n' "$listed" | sed -n 's/^n//p'
+  # In a C locale, which is what the hub's upgrade gives this script, lsof writes the bytes
+  # of an accented letter as \xc3\xa9.
+  printf '%b\n' "$listed" | sed -n 's/^n//p'
 }
 
 # Whether <dir> is under one of the executables in <running>. The hub starts its

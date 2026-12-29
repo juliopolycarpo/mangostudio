@@ -857,7 +857,8 @@ main --local "$2"`,
     test.skipIf(Bun.which('lsof') === null || IS_WINDOWS)(
       'lsof names a running hub, for the host without /proc',
       async () => {
-        const root = tempDir('mango-install-lsof-');
+        const root = join(tempDir('mango-install-lsof-'), 'José');
+        mkdirSync(root);
         const executable = join(root, 'mangostudio');
         copyFileSync(process.execPath, executable, constants.COPYFILE_FICLONE);
         const hub = Bun.spawn({
@@ -866,7 +867,7 @@ main --local "$2"`,
         });
         try {
           await hub.stdout.getReader().read();
-          const result = sourceAndCall('lsof_install_executables');
+          const result = sourceAndCall('export LC_ALL=C; lsof_install_executables');
           expect(result.exitCode, JSON.stringify(result)).toBe(0);
           expect(result.stdout.split('\n')).toContain(executable);
         } finally {
