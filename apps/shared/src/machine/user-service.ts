@@ -18,6 +18,12 @@ import { RuntimeServiceManagementError } from '../runtime-contract/service-error
 import type { UserServicePlatform, UserServiceStatus } from '../runtime-home';
 import { decodeClixml } from './powershell-output';
 
+/**
+ * How large a background hub's log may grow before what it holds moves to `<name>.1`, so one
+ * log never takes more than about twice this.
+ */
+export const HUB_LOG_MAX_BYTES = 10 * 1_048_576;
+
 const USER_SERVICE_NO_SYSTEMD_ERROR = 'systemd is not available';
 const USER_SERVICE_UNSUPPORTED_PLATFORM_ERROR = 'unsupported platform';
 /**
@@ -444,6 +450,9 @@ export function renderScheduledTaskRunnerScript(definition: UserServiceDefinitio
     ...(definition.workingDirectory
       ? [`Set-Location -LiteralPath ${psQuote(definition.workingDirectory)}`]
       : []),
+    // `Out-File` holds the log for as long as the program runs and lets no one else write
+    // it, so this is the one moment a task's log can be rotated.
+    ...(definition.logFile ? [rotateLogStatement(definition.logFile)] : []),
     // Windows PowerShell's own redirection writes UTF-16; `logs` and the page
     // read the file as UTF-8, so the pipeline sets the encoding explicitly.
     definition.logFile
@@ -461,6 +470,12 @@ export function renderScheduledTaskRunnerScript(definition: UserServiceDefinitio
     'if ($null -eq $LASTEXITCODE) { exit 1 }',
     'exit $LASTEXITCODE',
   ].join('\n');
+}
+
+/** Move a log that outgrew {@link HUB_LOG_MAX_BYTES} to `<path>.1`, replacing the one there. */
+function rotateLogStatement(logFile: string): string {
+  // The path once: every character of this script costs about 2.7 of the task's argument.
+  return `$log = ${psQuote(logFile)}; if ((Test-Path -LiteralPath $log) -and ((Get-Item -LiteralPath $log).Length -gt ${HUB_LOG_MAX_BYTES})) { Move-Item -Force -LiteralPath $log -Destination "$log.1" }`;
 }
 
 function renderScheduledTaskStatusScript(taskName: string): string {

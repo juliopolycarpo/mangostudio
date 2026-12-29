@@ -25,7 +25,7 @@ import { isDiskFull } from '../lib/disk-full';
 import { hubListenOptions } from '../lib/hub-connection-limits';
 import { issueHubControlToken } from '../lib/hub-control';
 import { HUB_LOG_FILE_ENV, HUB_SERVICE_UNIT_ENV } from '../lib/hub-launch-env';
-import { ensureRuntimeDirs, getPidFilePath } from '../lib/mango-paths';
+import { ensureRuntimeDirs, getLogsDir, getPidFilePath } from '../lib/mango-paths';
 import { closePrivateDataToOtherAccounts } from '../lib/private-files';
 import { readProcessStartToken } from '../lib/process-start-token';
 import { getSourceFrontendDir } from '../lib/runtime-paths';
@@ -65,6 +65,8 @@ import {
 import { getDevFrontendDir } from './dev-frontend-dir';
 import { EMBEDDED_FRONTEND_DIR, getEmbeddedFrontend } from './embedded-frontend';
 import { registerFrontend } from './frontend-static';
+import { startHousekeepingSweep } from './housekeeping-sweep';
+import { pruneServerLogs } from './hub-log-rotation';
 import { runMigrations } from './migrations';
 import type { PeriodicSweep } from './periodic-sweep';
 import { subscribeRuntimeScopeReaps } from './runtime-scope-reaps';
@@ -85,6 +87,7 @@ export interface StartOptions {
 let releaseCaptureLock: (() => Promise<void>) | undefined;
 
 let staleTurnReconcileSweep: PeriodicSweep | null = null;
+let housekeepingSweep: PeriodicSweep | null = null;
 let stopTerminalIdleReaper: (() => void) | null = null;
 let stopUpdateChecks: (() => void) | null = null;
 let stopRuntimeScopeReaps: (() => void) | null = null;
@@ -149,6 +152,9 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
   staleTurnReconcileSweep = startStaleTurnReconcileSweep(() =>
     reconcileStaleTurns({ reasonCode: 'unknown', isActive: isActiveTurn }, getDb())
   );
+  housekeepingSweep = startHousekeepingSweep(process.env.MANGO_LOG_FILE ?? '');
+  void housekeepingSweep.run();
+  void pruneServerLogs(getLogsDir(), process.env.MANGO_LOG_FILE ?? '');
   // What a chat or account deletion could not remove before the hub stopped.
   void finishPendingRemovals(getDb()).then(() => eraseDeletedText(getDb()));
   stopTerminalIdleReaper = terminalSessionService.startIdleReaper();
@@ -300,6 +306,9 @@ async function gracefulStop(): Promise<void> {
   const sweep = staleTurnReconcileSweep;
   staleTurnReconcileSweep = null;
   await attempt(() => sweep?.stop());
+  const housekeeping = housekeepingSweep;
+  housekeepingSweep = null;
+  await attempt(() => housekeeping?.stop());
   const idleReaperStop = stopTerminalIdleReaper;
   stopTerminalIdleReaper = null;
   await attempt(() => idleReaperStop?.());
