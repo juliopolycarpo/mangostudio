@@ -217,6 +217,18 @@ describe('actions-lint bootstrap', () => {
     expect(await installTool(fakeEntry(), 'linux-x64', cacheDir, io)).toBe(cached);
   });
 
+  test('a failed download names the tool, version, URL and the need for network', async () => {
+    const cacheDir = tempCacheDir();
+    const io = new FakeBootstrapIo();
+    io.downloadError = new Error('getaddrinfo EAI_AGAIN github.com');
+
+    await expect(installTool(fakeEntry(), 'linux-x64', cacheDir, io)).rejects.toThrow(
+      'Cannot download actionlint 1.0.0 from https://example.invalid/releases/v1.0.0/fake-tool-1.0.0.tar.gz: ' +
+        'getaddrinfo EAI_AGAIN github.com. `bun run check` needs network access once per checkout ' +
+        `to fetch its pinned workflow lint tools into ${cacheDir}.`
+    );
+  });
+
   test('rejects a checksum mismatch and installs nothing', async () => {
     const cacheDir = tempCacheDir();
     const entry = fakeEntry();

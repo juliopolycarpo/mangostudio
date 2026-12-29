@@ -129,7 +129,19 @@ export async function installTool(
   }
 
   const url = toolAssetUrl(entry, platform);
-  const bytes = await io.download(url);
+  let bytes: Uint8Array;
+  try {
+    bytes = await io.download(url);
+  } catch (caught) {
+    // fetch reports only the failed lookup, which says nothing about why check wants GitHub.
+    const reason = caught instanceof Error ? caught.message : String(caught);
+    throw new Error(
+      `Cannot download ${entry.name} ${entry.version} from ${url}: ${reason}. ` +
+        `\`bun run check\` needs network access once per checkout to fetch its pinned ` +
+        `workflow lint tools into ${cacheDir}.`,
+      { cause: caught }
+    );
+  }
 
   const actual = sha256OfBytes(bytes);
   if (actual !== asset.sha256) {
