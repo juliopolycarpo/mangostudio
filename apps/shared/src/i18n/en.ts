@@ -378,6 +378,7 @@ export const messages: CoreMessages = {
       changedByOthersNote:
         'You or another program also changed these files during this turn. Reverting removes those changes too. Copy anything you want to keep first.',
       cancel: 'Cancel',
+      close: 'Close',
       uncheckpointedShell:
         'This turn also ran shell commands. Any changes made by shell commands are not checkpointed and will not be reverted.',
       uncheckpointedMcp:
@@ -1338,6 +1339,10 @@ export const messages: CoreMessages = {
       answered: 'Permission answered',
       expired: 'Permission expired',
       cancelled: 'Permission cancelled',
+      questionTitle: 'The agent is asking a question',
+      questionAnswered: 'Question answered',
+      questionExpired: 'Question expired',
+      questionCancelled: 'Question cancelled',
       expiredHint: 'The turn ended before anyone answered, so this request is dead.',
       cancelledHint: 'The turn was cancelled before anyone answered.',
       autoReviewedHint: "Answered automatically, without you, under this chat's mode.",

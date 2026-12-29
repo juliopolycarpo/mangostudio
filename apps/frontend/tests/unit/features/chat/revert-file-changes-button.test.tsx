@@ -8,7 +8,7 @@ import { describe, expect, it } from 'bun:test';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type { RevertConflictDetails } from '@mangostudio/shared/file-checkpoints';
 import { en } from '@mangostudio/shared/i18n';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { RevertFileChangesButton } from '@/features/chat/components/RevertFileChangesButton';
@@ -85,15 +85,8 @@ describe('RevertFileChangesButton', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('names the files a tool may have changed and says when there is nothing to restore', async () => {
+  it('names the files a tool may have changed and offers no revert when nothing was recorded', async () => {
     const user = userEvent.setup();
-    scenario.respondWithJson('POST', REVERT_PATH, {
-      body: {
-        revertedFiles: 0,
-        uncheckpointedSources: ['file'],
-        unrecordedPaths: ['/home/me/project/a.txt'],
-      },
-    });
     render(
       <RevertFileChangesButton
         chatId="chat-1"
@@ -110,9 +103,6 @@ describe('RevertFileChangesButton', () => {
     expect(dialog).not.toHaveTextContent(labels.confirmBody);
     expect(dialog).toHaveTextContent(labels.unrecordedFileNote);
     expect(dialog).toHaveTextContent('/home/me/project/a.txt');
-
-    await user.click(screen.getByRole('button', { name: labels.confirmAction }));
-
-    expect(await screen.findByText(labels.revertedWithUnrecorded, { exact: false })).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: labels.confirmAction })).toBeNull();
   });
 });

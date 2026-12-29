@@ -7,6 +7,7 @@ export * from './notice';
 export * from './open-failures';
 export * from './permissions';
 export * from './presets';
+export * from './question-choice';
 export * from './terminal-status';
 export * from './usage';
 export * from './vendor-text';

@@ -68,6 +68,13 @@ describe('runner selector groups', () => {
     expect(within(list).queryByRole('option', { name: /Sub only/ })).toBeNull();
   });
 
+  // jsdom lays nothing out, so this pins the class that keeps the menu on a phone.
+  it('caps the menu to what is left of a narrow screen beside the trigger', () => {
+    renderSelector();
+
+    expect(screen.getByRole('listbox')).toHaveClass('max-w-[calc(100vw-4.25rem)]');
+  });
+
   it('says so when a machine reports no external agents at all', () => {
     renderSelector({ externalAgents: [] });
     expect(screen.getByText(/No external agents found/i)).toBeInTheDocument();
@@ -298,6 +305,22 @@ describe('external availability states', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Read the notice' }));
     expect(props.onForkWithRunner).toHaveBeenCalledWith({ kind: 'external', targetId: 'codex' });
+  });
+
+  it.each([
+    ['shows the quota of a usable runner', undefined, 1],
+    ['leaves the quota off a row whose notice is unread', 'disclosure-required', 0],
+  ] as const)('%s', (_name, unavailableReason, pills) => {
+    const descriptor = externalAgentDescriptor({
+      ...(unavailableReason && { unavailableReason, remedy: { kind: 'accept-disclosure' } }),
+    });
+    renderSelector({
+      externalAgents: [
+        { ...descriptor, capabilities: { ...descriptor.capabilities, accountUsage: true } },
+      ],
+    });
+
+    expect(screen.queryAllByTestId('external-account-limits')).toHaveLength(pills);
   });
 
   it('marks each row with the identity colour of the runner it picks', () => {

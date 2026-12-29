@@ -30,6 +30,7 @@ import {
 } from '@mangostudio/shared/realtime';
 import {
   type InvalidateOptions,
+  notifyManager,
   type QueryClient,
   queryOptions,
   useInfiniteQuery,
@@ -462,7 +463,9 @@ export function useGitRealtimeInvalidation(chatId: string): void {
 function useCachedRepoKey(chatId: string): string | undefined {
   const queryClient = useQueryClient();
   return useSyncExternalStore(
-    (notify) => queryClient.getQueryCache().subscribe(notify),
+    // Deferred as `useQuery` defers its own: the cache reports a change while
+    // whichever component caused it is still rendering.
+    (notify) => queryClient.getQueryCache().subscribe(notifyManager.batchCalls(notify)),
     () => {
       const state = queryClient.getQueryData<GitRepoState>(gitStateKeys.detail(chatId));
       const repoKey = state?.state === 'repo' ? state.repoKey : undefined;

@@ -13,7 +13,9 @@
 //!   whose option ids are the choice ids. Every other round is declined without reaching
 //!   the wire. The card is recorded as a [`PendingInteraction::Question`], so
 //!   the answer goes back as a [`sdk::QuestionResponse`] and never as a
-//!   permission grant.
+//!   permission grant. Each choice keeps the vendor's words as `rawLabel` and
+//!   carries [`QUESTION_CHOICE_LABEL_KEY`], which is how the host tells a
+//!   question from a permission request.
 //! - **Structured activity content becomes `detail` text.** The SDK's own
 //!   `detail` wins when the harness wrote one, because every harness already
 //!   renders its content there. Otherwise a plan is its steps, a diff is one
@@ -52,6 +54,10 @@ pub(crate) const NO_ANSWER_OPTION_ID: &str = "mangostudio:no-answer";
 
 /// The `code` for a vendor error whose own code did not survive bounding.
 const VENDOR_ERROR_CODE: &str = "external_agent_vendor";
+
+/// The `labelKey` on every choice of a question. The frontend reads the same text as
+/// `EXTERNAL_QUESTION_CHOICE_LABEL_KEY` in `apps/shared/src/external-agents/question-choice.ts`.
+const QUESTION_CHOICE_LABEL_KEY: &str = "mangostudio:question-choice";
 
 /// The approval option keys the frontend ships under
 /// `externalAgents.approval.option.*`. `deny` and `grantSession` are not used:
@@ -571,7 +577,7 @@ fn question_asked(request: &sdk::QuestionRequest) -> MappedEvent {
             truncated |= cut;
             wire::ApprovalOption {
                 id: choice.id.as_str().to_owned(),
-                label_key: None,
+                label_key: Some(QUESTION_CHOICE_LABEL_KEY.to_owned()),
                 raw_label: Some(raw_label),
                 is_destructive: false,
             }

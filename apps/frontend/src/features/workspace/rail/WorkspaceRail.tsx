@@ -82,15 +82,23 @@ export function WorkspaceRail({
     () => getAvailableWorkspacePanels({ chatId, workdir, todoCount: todos.length }, settings),
     [chatId, settings, todos.length, workdir]
   );
-  // The panel the person asked for, in this visit or an earlier one: the dock answers at
-  // once. While it is not on offer (todos not read yet) the first panel stands in.
-  const [activePanelId, setActivePanelId] = useState<WorkspacePanelId | null>(
-    () => readRailPanel(chatId) ?? availablePanels[0]?.id ?? null
+  // Only what the person asked for, in this visit or an earlier one. While there is
+  // no such choice, or it is not on offer (todos not read yet), the first panel on
+  // offer stands in, and follows the list as it changes.
+  const [chosenPanelId, setChosenPanelId] = useState<WorkspacePanelId | null>(() =>
+    readRailPanel(chatId)
   );
-  // The panel whose body is on screen. It follows `activePanelId` in a
-  // transition when a body is already showing, so a chunk still on its way
-  // leaves the previous panel up instead of a spinner.
-  const [shownPanelId, setShownPanelId] = useState<WorkspacePanelId | null>(activePanelId);
+  // The previous panel, while its body stays up for one still loading. It is
+  // released in a transition, so a chunk still on its way leaves that body on
+  // screen instead of a spinner.
+  const [heldPanelId, setHeldPanelId] = useState<WorkspacePanelId | null>(null);
+  const activePanel =
+    availablePanels.find((panel) => panel.id === chosenPanelId) ?? availablePanels[0];
+  // The dock answers a click at once; the body follows once its chunk is in,
+  // and the panel that was showing stays up until then (or the spinner, once
+  // that takes longer than SLOW_PANEL_SWITCH_MS).
+  const shownPanel = availablePanels.find((panel) => panel.id === heldPanelId) ?? activePanel;
+  const shownPanelId = shownPanel?.id ?? null;
   const [slowSwitch, setSlowSwitch] = useState(false);
   const [collapsed, setCollapsedState] = useState(() => readRailCollapsed(chatId));
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -144,14 +152,14 @@ export function WorkspaceRail({
         rejectRailPanelRequest(panelId);
         return;
       }
-      setActivePanelId(panelId);
+      setChosenPanelId(panelId);
       writeRailPanel(chatId, panelId);
       // Only a body that is already showing is worth holding up while the next
       // one loads. Opening a collapsed rail or the drawer shows the requested
       // panel at once; holding back would mount the previous one first, with
       // its queries, for the length of the chunk fetch.
-      if (bodyOnScreen) startTransition(() => setShownPanelId(panelId));
-      else setShownPanelId(panelId);
+      setHeldPanelId(bodyOnScreen ? shownPanelId : null);
+      if (bodyOnScreen) startTransition(() => setHeldPanelId(null));
       // Selecting a panel is a request to *see* it, so a collapsed rail opens.
       // Written through the same storage as the collapse button rather than
       // through `setCollapsed`, which is declared below this callback.
@@ -162,7 +170,7 @@ export function WorkspaceRail({
       // cleared `collapsed` picked a panel nothing on screen showed.
       if (!isDesktop) setMobileOpen(true);
     },
-    [availablePanels, bodyOnScreen, chatId, isDesktop]
+    [availablePanels, bodyOnScreen, chatId, isDesktop, shownPanelId]
   );
 
   // The rail has no keyboard shortcut for switching panels, so the command
@@ -171,7 +179,7 @@ export function WorkspaceRail({
   // `selectPanel` rather than applied and then undone by the fallback effect.
   useEffect(() => onRailPanelRequest(selectPanel), [selectPanel]);
 
-  const switching = shownPanelId !== activePanelId;
+  const switching = shownPanelId !== (activePanel?.id ?? null);
   useEffect(() => {
     if (!switching) return;
     const timer = setTimeout(() => setSlowSwitch(true), SLOW_PANEL_SWITCH_MS);
@@ -181,14 +189,8 @@ export function WorkspaceRail({
     };
   }, [switching]);
 
-  if (availablePanels.length === 0) return null;
+  if (!activePanel || !shownPanel) return null;
 
-  const activePanel =
-    availablePanels.find((panel) => panel.id === activePanelId) ?? availablePanels[0];
-  // The dock answers a click at once; the body follows once its chunk is in,
-  // and the panel that was showing stays up until then (or the spinner, once
-  // that takes longer than SLOW_PANEL_SWITCH_MS).
-  const shownPanel = availablePanels.find((panel) => panel.id === shownPanelId) ?? activePanel;
   const ActivePanelContent = shownPanel.component;
   // Set while a chosen panel's body is still on its way and the previous one is up.
   const loadingPanelId = shownPanel.id === activePanel.id ? null : activePanel.id;

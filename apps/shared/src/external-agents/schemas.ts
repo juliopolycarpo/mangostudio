@@ -389,7 +389,8 @@ export type ExternalActivityResult = Static<typeof ExternalActivityResultSchema>
  * The option set is passed through untouched: MangoStudio never adds, removes,
  * reorders or renames a choice. When the vendor supplied label text it lands in
  * `rawLabel` and is rendered as plain text; `labelKey` is only for options
- * MangoStudio itself recognizes by id.
+ * MangoStudio itself recognizes by id, and for the choices of a question
+ * (`EXTERNAL_QUESTION_CHOICE_LABEL_KEY`).
  */
 export const ExternalApprovalOptionSchema = Type.Object(
   {

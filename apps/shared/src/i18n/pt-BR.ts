@@ -372,6 +372,7 @@ export const messages = {
       changedByOthersNote:
         'Você ou outro programa também alterou estes arquivos durante este turno. A reversão remove essas alterações também. Copie antes o que quiser manter.',
       cancel: 'Cancelar',
+      close: 'Fechar',
       uncheckpointedShell:
         'Este turno também executou comandos de shell. Quaisquer alterações feitas por comandos de shell não têm checkpoint e não serão revertidas.',
       uncheckpointedMcp:
@@ -4966,6 +4967,10 @@ export const messages = {
       answered: 'Permissão respondida',
       expired: 'Permissão expirada',
       cancelled: 'Permissão cancelada',
+      questionTitle: 'O agente está fazendo uma pergunta',
+      questionAnswered: 'Pergunta respondida',
+      questionExpired: 'Pergunta expirada',
+      questionCancelled: 'Pergunta cancelada',
       expiredHint: 'O turno terminou antes de alguém responder, então este pedido morreu.',
       cancelledHint: 'O turno foi cancelado antes de alguém responder.',
       autoReviewedHint: 'Respondido automaticamente, sem você, conforme o modo deste chat.',
