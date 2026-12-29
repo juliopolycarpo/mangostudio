@@ -61,6 +61,8 @@ interface ToolCallBlockProps {
    * a reopened chat does not replay every historical failure as an open body.
    */
   isLiveTurn?: boolean;
+  /** Another card of the turn states this failure, so this one stays closed. */
+  failureShownByCard?: boolean;
 }
 
 export function ToolCallBlock({
@@ -73,6 +75,7 @@ export function ToolCallBlock({
   execution,
   isLatestFileChange = false,
   isLiveTurn = false,
+  failureShownByCard = false,
 }: ToolCallBlockProps) {
   const { t, locale } = useI18n();
   const { diffPreviewsEnabled, diffPreviewMode } = useChatDisplaySettings();
@@ -87,7 +90,9 @@ export function ToolCallBlock({
     (diffPreviewMode === 'expanded' ||
       (diffPreviewMode === 'collapse_older' && isLatestFileChange));
 
-  const [expanded, setExpanded] = useState((isError && isLiveTurn) || autoExpandPreview);
+  const [expanded, setExpanded] = useState(
+    (isError && isLiveTurn && !failureShownByCard) || autoExpandPreview
+  );
   const [showRaw, setShowRaw] = useState(false);
 
   // The model's remediation advice sits in a failed call's body, so a failure
@@ -99,7 +104,9 @@ export function ToolCallBlock({
   const [seenStatus, setSeenStatus] = useState(status);
   if (seenStatus !== status) {
     setSeenStatus(status);
-    if (isError && isActiveToolExecutionStatus(seenStatus)) setExpanded(true);
+    if (isError && !failureShownByCard && isActiveToolExecutionStatus(seenStatus)) {
+      setExpanded(true);
+    }
   }
 
   const preview = useMemo(
