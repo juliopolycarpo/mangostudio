@@ -193,6 +193,18 @@ files = ["apps/api/tests/**/*.{ts,tsx}"]
 files = ["scripts/**/*.{ts,mjs}"]
 rules = { "no-console" = "off" }
 
+# Browsers offer these only over HTTPS or on localhost, and the hub is also served
+# over plain HTTP on a LAN address.
+[[lint.overrides]]
+files = ["apps/frontend/src/**/*.{ts,tsx}"]
+[lint.overrides.rules]
+"no-restricted-properties" = [
+  "error",
+  { object = "crypto", property = "randomUUID", message = "Missing over plain HTTP on a LAN address. Use randomId (lib/random-id.ts)." },
+  { object = "crypto", property = "subtle", message = "Missing over plain HTTP on a LAN address." },
+  { object = "navigator", property = "clipboard", message = "Missing over plain HTTP on a LAN address. Use writeClipboardText (lib/clipboard.ts)." },
+]
+
 [[lint.overrides]]
 files = ["apps/frontend/**/*.{ts,tsx}"]
 rules = { "bun/react-no-local-render-helpers" = "error", "bun/react-no-namespace-hooks" = "error", "react/no-children-prop" = "warn", "react/no-unstable-nested-components" = ["error", { propNamePattern = "{render*,trigger,before,after}" }], "react/no-render-return-value" = "error", "react/void-dom-elements-no-children" = "error", "react-hooks/exhaustive-deps" = "error", "react-hooks/rules-of-hooks" = "error", "react/jsx-key" = "error", "react-hooks/component-hook-factories" = "error", "react/no-danger" = "warn", "react/no-danger-with-children" = "error", "react/jsx-no-script-url" = "warn", "react/no-array-index-key" = "warn", "react/jsx-no-comment-textnodes" = "error" }

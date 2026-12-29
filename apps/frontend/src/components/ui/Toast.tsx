@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/Button';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG, ICON_MD } from '@/lib/icon-sizes';
 import { useMotionPresets } from '@/lib/motion/use-motion-presets';
+import { randomId } from '@/lib/random-id';
 
 interface Toast {
   id: string;
@@ -84,7 +85,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const toast = useCallback(
     (message: string, type: Toast['type'] = 'info') => {
-      const id = crypto.randomUUID();
+      const id = randomId();
       setToasts((prev) => [...prev, { id, message, type }]);
       countdowns.current.set(id, {
         timer: undefined,

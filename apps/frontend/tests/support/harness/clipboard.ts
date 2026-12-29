@@ -19,13 +19,22 @@ let stubbed = false;
 
 /** Install a `writeText` double for the current test. */
 export function stubClipboard(writeText: (text: string) => Promise<void>): void {
+  replaceClipboard({ writeText });
+}
+
+/** A page served over plain HTTP from another machine, which has no clipboard API. */
+export function removeClipboard(): void {
+  replaceClipboard(undefined);
+}
+
+function replaceClipboard(value: Pick<Clipboard, 'writeText'> | undefined): void {
   if (!stubbed) {
     original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     stubbed = true;
   }
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
-    value: { writeText },
+    value,
   });
 }
 

@@ -27,6 +27,7 @@ import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { hasTouchPointer, isComposingKey } from '@/lib/keyboard';
+import { randomId } from '@/lib/random-id';
 import { resolveApiErrorMessage } from '@/lib/utils';
 import { steerExternalTurn } from '@/services/external-agent-service';
 
@@ -391,8 +392,7 @@ export function InputBar({
     setLastSteerError(null);
     try {
       const unanswered = unansweredSteers.current.get(chatId);
-      const steer =
-        unanswered?.text === text ? unanswered : { clientMessageId: crypto.randomUUID(), text };
+      const steer = unanswered?.text === text ? unanswered : { clientMessageId: randomId(), text };
       unansweredSteers.current.set(chatId, steer);
       const result = await steerExternalTurn(chatId, steer);
       // An answer, even "unknown", settles this id: the hub keeps it for good, so

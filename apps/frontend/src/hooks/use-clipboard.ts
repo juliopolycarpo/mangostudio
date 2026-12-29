@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { writeClipboardText } from '@/lib/clipboard';
+
 const DEFAULT_RESET_MS = 2000;
 
 interface UseClipboardOptions {
@@ -45,7 +47,7 @@ export function useClipboard(options: UseClipboardOptions = {}): UseClipboardRes
     async (text: string): Promise<boolean> => {
       clearResetTimer();
       try {
-        await navigator.clipboard.writeText(text);
+        await writeClipboardText(text);
         setCopied(true);
         setFailed(false);
         scheduleReset();

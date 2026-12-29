@@ -58,6 +58,7 @@ import {
 } from '@/features/generation/text-generation-stream-reducer';
 import { invalidateGitState } from '@/features/workspace/hooks/use-git-state';
 import { useI18n } from '@/hooks/use-i18n';
+import { randomId } from '@/lib/random-id';
 import { invalidateForSignal } from '@/lib/realtime/read-after-subscribe';
 import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
 import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
@@ -423,8 +424,8 @@ export function useTextGeneration({
         : model;
       const agentSelection = boundAgentSelection ?? getAgentSelection();
 
-      const optimisticUserMsgId = `optimistic-user-${crypto.randomUUID()}`;
-      const optimisticAiMsgId = `optimistic-ai-${crypto.randomUUID()}`;
+      const optimisticUserMsgId = `optimistic-user-${randomId()}`;
+      const optimisticAiMsgId = `optimistic-ai-${randomId()}`;
 
       const optimisticUserMsg: Message = {
         id: optimisticUserMsgId,
@@ -915,7 +916,7 @@ export function useTextGeneration({
     async (messageId: string, retryCallIds: string[]) => {
       await handleRespond(t.chat.recovery.resumeUserMessage, undefined, undefined, {
         messageId,
-        requestId: crypto.randomUUID(),
+        requestId: randomId(),
         retryCallIds,
       });
     },

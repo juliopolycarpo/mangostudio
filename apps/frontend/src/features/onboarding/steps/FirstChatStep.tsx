@@ -24,6 +24,7 @@ import { sendWithExternalConsent } from '@/features/external-agents/send-with-co
 import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
+import { randomId } from '@/lib/random-id';
 import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 import { submitOperation } from '@/services/operation-service';
 
@@ -164,10 +165,10 @@ export function FirstChatStep({
       // Persist identity and exact input before sending either request. A lost
       // settings acknowledgement stops here; reload reads the committed identity.
       let creation = state.createChatOperation ?? {
-        operationId: crypto.randomUUID(),
+        operationId: randomId(),
         title: prompt.slice(0, 60),
       };
-      let turn = state.turnOperation ?? { operationId: crypto.randomUUID(), prompt };
+      let turn = state.turnOperation ?? { operationId: randomId(), prompt };
       const prepared: { destination?: OnboardingState } = {};
       onWritingChange(true);
       try {
