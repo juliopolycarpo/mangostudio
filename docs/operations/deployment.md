@@ -278,6 +278,13 @@ While the file cannot be loaded:
 - A hub that is already running keeps the values it loaded. It does not write to the file, and it
   refuses to restart itself or install the service from the machine page.
 
+### Paths
+
+`~` is the home folder of the user that runs the hub. The standalone binary resolves a relative
+path against the folder of `config.toml`; a source checkout resolves it against the repository root.
+Earlier versions resolved it against `/` in the binary and did not expand `~`. When only that old
+location holds the data, the hub keeps using it and says so at start.
+
 ### Accounts
 
 An account can run commands on the hub's machine as the hub's OS user, so a hub does not take

@@ -11,7 +11,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 import { isTomlTable } from '@mangostudio/shared/library/machine';
 import { SNAPSHOT_DEFAULT_MAX_BYTES } from '@mangostudio/shared/runtime-contract';
@@ -20,6 +20,7 @@ import { TERMINAL_SCROLLBACK_MAX_BYTES } from '@mangostudio/shared/terminal';
 import type { UpdateChannel } from '@mangostudio/shared/updates';
 
 import { CliError } from '../cli/errors';
+import { isStandaloneExecutable } from './standalone-executable';
 import { describeTomlError, parseTomlDocument } from './toml';
 
 /** `terminal.scrollback_kib` is threaded to the runtime as bytes; it cannot ask for more than the ring buffer holds. */
@@ -28,19 +29,48 @@ const TERMINAL_SCROLLBACK_KIB_MAX = TERMINAL_SCROLLBACK_MAX_BYTES / 1024;
 /**
  * Absolute path to the monorepo root, derived from this file's location.
  * config.ts lives at apps/api/src/lib/ → 4 levels up is the repo root.
+ * In a compiled binary this is the filesystem root.
  */
 const MONOREPO_ROOT = join(import.meta.dir, '../../../..');
 
+export interface PathResolution {
+  /** The folder of config.toml, which the standalone binary resolves relative paths against. */
+  readonly configDir: string;
+  readonly standalone: boolean;
+  readonly sourceRoot?: string;
+  readonly homeDir?: string;
+  readonly exists?: (path: string) => boolean;
+}
+
+export interface ResolvedPath {
+  readonly path: string;
+  /** Where the value points now, set when `path` is still the old location. */
+  readonly replaces?: string;
+}
+
 /**
- * Resolves a user-supplied path to an absolute path.
- * Relative paths (starting with ./ or ../) are resolved against the
- * monorepo root so that config.toml values behave consistently
- * regardless of the process CWD when workspace scripts run.
- * Absolute paths are returned unchanged.
+ * Resolves a configured path. `~` is the home folder. A relative path is relative to the folder
+ * of config.toml in the standalone binary, and to the monorepo root from source, so that it does
+ * not depend on the CWD of the process.
+ *
+ * Earlier versions joined every such value to the monorepo root, which is `/` in the binary, and
+ * did not expand `~`. A hub whose data is still there keeps it, rather than starting on an empty
+ * database or folder.
+ *
+ * @example
+ * resolveUserPath('~/db.sqlite', { configDir: '/home/me/.mango', standalone: true });
  */
-function resolveUserPath(userPath: string): string {
-  if (isAbsolute(userPath)) return userPath;
-  return join(MONOREPO_ROOT, userPath);
+export function resolveUserPath(userPath: string, options: PathResolution): ResolvedPath {
+  const { sourceRoot = MONOREPO_ROOT, homeDir = homedir(), exists = existsSync } = options;
+  const expanded = userPath.replace(/^~(?=$|[/\\])/, () => homeDir);
+  const intended = isAbsolute(expanded)
+    ? expanded
+    : resolve(options.standalone ? options.configDir : sourceRoot, expanded);
+  const old = isAbsolute(userPath) ? userPath : join(sourceRoot, userPath);
+  if (intended !== old && !exists(intended) && exists(old)) {
+    return { path: old, replaces: intended };
+  }
+  return { path: intended };
 }
 
 export interface MangoConfig {
@@ -881,9 +911,24 @@ function applyEnvOverrides(cfg: MangoConfig, env: Record<string, string>): void 
   }
 }
 
-/** A configured directory resolved against the monorepo root, or `~/.mango/<name>` when empty. */
-function resolveDataDir(dir: string, name: string): string {
-  return dir ? resolveUserPath(dir) : join(getHomeMangoDir(), name);
+/** Resolves a configured path, warning when the data is still where an earlier version put it. */
+function resolveSetting(cfg: MangoConfig, setting: string, userPath: string): string {
+  const { path, replaces } = resolveUserPath(userPath, {
+    configDir: dirname(cfg.configFilePath),
+    standalone: isStandaloneExecutable(),
+  });
+  if (replaces !== undefined) {
+    cfg.configWarnings.push(
+      `${setting} "${userPath}" means ${replaces}, but the data is at ${path}, where an earlier ` +
+        `version put it, so ${path} is still used. Move it, or write its absolute path.`
+    );
+  }
+  return path;
+}
+
+/** A configured directory, or `~/.mango/<name>` when empty. */
+function resolveDataDir(cfg: MangoConfig, setting: string, dir: string, name: string): string {
+  return dir ? resolveSetting(cfg, setting, dir) : join(getHomeMangoDir(), name);
 }
 
 /** Computes derived values after all overrides are applied. */
@@ -901,23 +946,32 @@ function computeDerived(cfg: MangoConfig, tomlPath: string): void {
   }
   assertValidAuthUrl(cfg.auth.url);
 
-  // database.path: auto-detect when empty, resolve relative paths against monorepo root
+  // database.path: auto-detect when empty
   if (!cfg.database.path) {
     cfg.database.path = join(getHomeMangoDir(), 'database.sqlite');
   } else if (cfg.database.path !== ':memory:') {
-    cfg.database.path = resolveUserPath(cfg.database.path);
+    cfg.database.path = resolveSetting(cfg, 'database.path', cfg.database.path);
   }
 
-  cfg.uploads.dir = resolveDataDir(cfg.uploads.dir, 'uploads');
-  cfg.images.dir = resolveDataDir(cfg.images.dir, 'images');
-  cfg.toolImages.dir = resolveDataDir(cfg.toolImages.dir, 'tool-images');
-  cfg.agents.dir = resolveDataDir(cfg.agents.dir, 'agents');
-  cfg.skills.dir = resolveDataDir(cfg.skills.dir, 'skills');
-  cfg.library.backupDir = resolveDataDir(cfg.library.backupDir, 'library-backups');
-  cfg.checkpoints.dir = resolveDataDir(cfg.checkpoints.dir, 'checkpoints');
+  cfg.uploads.dir = resolveDataDir(cfg, 'uploads.dir', cfg.uploads.dir, 'uploads');
+  cfg.images.dir = resolveDataDir(cfg, 'images.dir', cfg.images.dir, 'images');
+  cfg.toolImages.dir = resolveDataDir(cfg, 'tool_images.dir', cfg.toolImages.dir, 'tool-images');
+  cfg.agents.dir = resolveDataDir(cfg, 'agents.dir', cfg.agents.dir, 'agents');
+  cfg.skills.dir = resolveDataDir(cfg, 'skills.dir', cfg.skills.dir, 'skills');
+  cfg.library.backupDir = resolveDataDir(
+    cfg,
+    'library.backup_dir',
+    cfg.library.backupDir,
+    'library-backups'
+  );
+  cfg.checkpoints.dir = resolveDataDir(cfg, 'checkpoints.dir', cfg.checkpoints.dir, 'checkpoints');
 
   if (cfg.secretStore.unsafeFileFallbackDir) {
-    cfg.secretStore.unsafeFileFallbackDir = resolveUserPath(cfg.secretStore.unsafeFileFallbackDir);
+    cfg.secretStore.unsafeFileFallbackDir = resolveSetting(
+      cfg,
+      'secret_store.unsafe_file_fallback_dir',
+      cfg.secretStore.unsafeFileFallbackDir
+    );
   }
 
   // The API process serves the frontend, so its own origin is the one every

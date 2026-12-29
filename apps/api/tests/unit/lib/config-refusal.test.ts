@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -14,6 +14,7 @@ import {
   isContainerRuntime,
   loadConfig,
   resetConfig,
+  resolveUserPath,
 } from '../../../src/lib/config';
 import { describeTomlError } from '../../../src/lib/toml';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
@@ -146,5 +147,53 @@ describe('a key of the wrong type', () => {
     writeFileSync(configPath, '[security]\nfromANewerVersion = "x"\n[newer]\nkey = 1\n');
 
     expect(loadConfig(configPath).configWarnings).toEqual([]);
+  });
+});
+
+describe('a configured path', () => {
+  const at = (standalone: boolean, existing: string[] = []) => ({
+    configDir: '/home/me/.mango',
+    homeDir: '/home/me',
+    sourceRoot: standalone ? '/' : '/checkout',
+    standalone,
+    exists: (path: string) => existing.includes(path),
+  });
+
+  it('expands ~', () => {
+    expect(resolveUserPath('~/db.sqlite', at(true))).toEqual({ path: '/home/me/db.sqlite' });
+    expect(resolveUserPath('~', at(false))).toEqual({ path: '/home/me' });
+  });
+
+  it('is relative to the config folder in the binary and to the checkout from source', () => {
+    expect(resolveUserPath('./data/db.sqlite', at(true))).toEqual({
+      path: '/home/me/.mango/data/db.sqlite',
+    });
+    expect(resolveUserPath('./data/db.sqlite', at(false))).toEqual({
+      path: '/checkout/data/db.sqlite',
+    });
+  });
+
+  it('keeps the old location while only it holds the data', () => {
+    expect(resolveUserPath('./data/db.sqlite', at(true, ['/data/db.sqlite']))).toEqual({
+      path: '/data/db.sqlite',
+      replaces: '/home/me/.mango/data/db.sqlite',
+    });
+    expect(
+      resolveUserPath(
+        './data/db.sqlite',
+        at(true, ['/data/db.sqlite', '/home/me/.mango/data/db.sqlite'])
+      )
+    ).toEqual({ path: '/home/me/.mango/data/db.sqlite' });
+  });
+
+  it('expands ~ in config.toml when the config is loaded', () => {
+    const name = `mango-tilde-${process.pid}.sqlite`;
+    writeFileSync(configPath, `[database]\npath = "~/${name}"\n`);
+
+    const { database } = loadConfig(configPath);
+
+    expect(database.path).toEndWith(name);
+    expect(database.path).not.toContain('~');
+    expect(existsSync(database.path)).toBe(false);
   });
 });
