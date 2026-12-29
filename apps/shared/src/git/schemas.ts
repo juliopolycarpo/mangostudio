@@ -69,6 +69,11 @@ const GitOperationSchema = Type.Object({
    * stash here. Absent at an `edit` or `break` stop.
    */
   replaying: Type.Optional(Type.Literal(true)),
+  /**
+   * A cherry-pick or revert of several commits whose stopped one is committed.
+   * Only `--continue` goes on with the rest; `--skip` has nothing to skip.
+   */
+  betweenCommits: Type.Optional(Type.Literal(true)),
 });
 
 export const GitStatusSchema = Type.Object({

@@ -37,6 +37,11 @@ describe('GitPanel with a Git operation in progress', () => {
       /"git rebase --continue".*"git rebase --abort"/,
     ],
     [{ kind: 'rebase' }, 'Rebase not finished', /"git rebase --continue".*"git rebase --abort"/],
+    [
+      { kind: 'cherry-pick', betweenCommits: true },
+      'Cherry-pick not finished',
+      /"git cherry-pick --continue".*"git cherry-pick --abort"/,
+    ],
     [{ kind: 'am', replaying: true }, 'Patches not fully applied', /"git am --continue"/],
   ])('names %j on a clean tree, with its commands', (operation, title, commands) => {
     hooks.data = withOperation(operation);
@@ -103,11 +108,11 @@ describe('GitPanel with a Git operation in progress', () => {
     await user.type(screen.getByRole('textbox', { name: 'Summary' }), 'Ship');
     await user.click(screen.getByRole('button', { name: 'Commit changes' }));
 
-    expect(await screen.findByText(/a rebase is applying a commit/)).toBeInTheDocument();
+    expect(await screen.findByText(/"git rebase" is applying a commit/)).toBeInTheDocument();
   });
 
   it.each([
-    ['GIT_OPERATION_UNFINISHED', { operation: 'rebase' }, /a rebase is applying a commit/],
+    ['GIT_OPERATION_UNFINISHED', { operation: 'rebase' }, /"git rebase" is applying a commit/],
     ['GIT_CONFLICTS_UNRESOLVED', undefined, /files are still in conflict/],
   ] as const)('says why a stash was refused with %s', async (code, details, reason) => {
     const user = userEvent.setup();
@@ -144,7 +149,9 @@ describe('GitPanel with a Git operation in progress', () => {
     await user.click(screen.getByRole('button', { name: 'Switch to topic' }));
 
     expect(
-      await screen.findByText(/cannot be switched during a rebase\. .*"git rebase --abort"/)
+      await screen.findByText(
+        /cannot be switched while "git rebase" is in progress\. .*"git rebase --abort"/
+      )
     ).toBeInTheDocument();
   });
 });

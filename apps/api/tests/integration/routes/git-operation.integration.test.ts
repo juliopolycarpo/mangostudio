@@ -155,7 +155,7 @@ describe.skipIf(!hasGit)('the Git operation in progress', () => {
         await resolve(w);
         await runFixtureGit(w, ['commit', '-m', 'by hand']);
       },
-      { kind: 'cherry-pick' },
+      { kind: 'cherry-pick', betweenCommits: true },
     ],
     [
       'a rebase whose stopped commit was made by hand',
@@ -272,7 +272,7 @@ describe.skipIf(!hasGit)('the Git operation in progress', () => {
     const { post, readStatus } = await createClient(workdir);
 
     expect((await post('/git/stash', {})).status).toBe(200);
-    expect((await readStatus()).operation).toEqual({ kind: 'cherry-pick' });
+    expect((await readStatus()).operation).toEqual({ kind: 'cherry-pick', betweenCommits: true });
   });
 
   it.skipIf(!hasReftable).each<[string, (workdir: string) => Promise<unknown>, GitOperation]>([

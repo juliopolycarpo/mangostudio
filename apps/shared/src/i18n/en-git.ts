@@ -65,8 +65,10 @@ export const messages: FeatureMessages<'git'> = {
         'Resolve and stage any conflicts, then run "git {operation} --continue" in a terminal. It keeps the author and message of the commit being applied, so there is no commit box here. "git {operation} --abort" gives it up.',
       paused:
         'Git stopped here so you can change things. Commit what you need, then run "git rebase --continue" in a terminal. "git rebase --abort" goes back to where it started.',
+      betweenCommits:
+        'This step is committed, and more commits are waiting. Run "git {operation} --continue" in a terminal to go on, or "git {operation} --abort" to give up the rest.',
       switchRefused:
-        'Branches cannot be switched during a {operation}. Run "git {operation} --continue" or "git {operation} --abort" in a terminal first.',
+        'Branches cannot be switched while "git {operation}" is in progress. Run "git {operation} --continue" or "git {operation} --abort" in a terminal first.',
     },
     detachedAt: 'Detached at {commit}',
     navigation: {
@@ -220,7 +222,7 @@ export const messages: FeatureMessages<'git'> = {
       amendHint: 'Replaces the latest local commit.',
       amendExit: 'Leave amend mode',
       replaying:
-        'Nothing was committed: a {operation} is applying a commit. Stage the resolved files, then run "git {operation} --continue" in a terminal.',
+        'Nothing was committed: "git {operation}" is applying a commit. Stage the resolved files, then run "git {operation} --continue" in a terminal.',
       amendTargetChanged:
         'Nothing was amended: the latest commit changed since you started. Start again to see it.',
       submit: 'Commit changes',
@@ -300,9 +302,9 @@ export const messages: FeatureMessages<'git'> = {
       nothingSavedTracked:
         'Nothing was stashed: tracked files have no changes. To stash new files, turn on "{option}".',
       operationUnfinished:
-        'Nothing was stashed: a {operation} is not finished, and a stash would drop it. Finish it first, or give it up with "git {operation} --abort" in a terminal.',
+        'Nothing was stashed: "git {operation}" is not finished, and a stash would drop it. Finish it first, or give it up with "git {operation} --abort" in a terminal.',
       operationReplaying:
-        'Nothing was stashed: a {operation} is applying a commit, and a stash would leave it out. Run "git {operation} --continue" or "git {operation} --abort" in a terminal first.',
+        'Nothing was stashed: "git {operation}" is applying a commit, and a stash would leave it out. Run "git {operation} --continue" or "git {operation} --abort" in a terminal first.',
       conflictsUnresolved:
         'Nothing was stashed: files are still in conflict. Resolve and stage them first.',
       popSuccess: 'Stash restored and removed.',

@@ -21,7 +21,9 @@ import {
   combinedCommandOutput,
   commandDetail,
   GIT_MUTATION_TIMEOUT_MS,
+  type GitInRepository,
   GitWriteError,
+  hasLocalBranch,
   mapWriteFailure,
   refuseToLoseCommit,
   requireRepoRoot,
@@ -92,17 +94,20 @@ export function addWorktree(
       // without Git having created or touched anything. No shell runs here to
       // expand `~`, and Git would create a folder of that name.
       const args = buildWorktreeAddArgs({ ...input, path: expandHome(input.path, paths) });
-      if (input.mode === 'new-branch') {
-        await runGit(['check-ref-format', '--branch', input.branch], {
-          cwd: root,
-          ...selection,
-        });
+      const git: GitInRepository = (command, options) =>
+        runGit(command, { ...options, cwd: root, ...selection });
+      const { branch } = input;
+      const isNewBranch = input.mode === 'new-branch';
+      if (isNewBranch) await git(['check-ref-format', '--branch', branch]);
+      const mayLeaveBranch = isNewBranch && !(await hasLocalBranch(git, branch));
+      try {
+        await git(args, { timeoutMs: GIT_MUTATION_TIMEOUT_MS });
+      } catch (error) {
+        // Git makes the branch before it looks at the folder, and leaves it. The next try would
+        // be told that the name is taken. A branch that a worktree did get, Git keeps.
+        if (mayLeaveBranch) await git(['branch', '-D', '--', branch]).catch(() => undefined);
+        throw error;
       }
-      await runGit(args, {
-        cwd: root,
-        timeoutMs: GIT_MUTATION_TIMEOUT_MS,
-        ...selection,
-      });
     }
   );
 }
