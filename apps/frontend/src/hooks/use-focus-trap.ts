@@ -13,6 +13,9 @@
  * disclosure are in the cycle for the same reason — a trap that excludes them
  * makes "read the terms" unreachable while the thing gating it is on screen.
  *
+ * On close, focus goes back to what opened the dialog only if nothing else has
+ * taken it in the meantime.
+ *
  * `Dialog` (`components/ui/Dialog.tsx`) is the modal frame built on this; the
  * hook stays separate because the gallery lightbox is a full-bleed overlay with
  * no panel to frame. What the hook carries itself is which dialog is on top when
@@ -53,6 +56,25 @@ const TABBABLE =
  * prompt raised while the workdir picker is open is the reachable case.
  */
 const engagedTraps: HTMLElement[] = [];
+
+/**
+ * Dialogs on screen whose trap has not engaged yet. One that replaces another
+ * takes focus (`autoFocus`) before the old one's cleanup runs.
+ */
+const arrivingTraps = new WeakSet<Element>();
+
+/**
+ * Whether the closing `dialog` still has a say in where focus goes: nothing else
+ * holds it, or only the dialog that is replacing this one.
+ */
+function holdsFocus(dialog: HTMLElement): boolean {
+  const active = document.activeElement;
+  if (!active || active === document.body || dialog.contains(active)) return true;
+  for (let around: Element | null = active; around; around = around.parentElement) {
+    if (arrivingTraps.has(around)) return true;
+  }
+  return false;
+}
 
 /** Notified whenever a trap engages — see `onFocusTrapEngaged`. */
 const engagedListeners = new Set<() => void>();
@@ -120,6 +142,7 @@ export function useFocusTrap(onEscape: () => void) {
     const active = document.activeElement as HTMLElement | null;
     autofocused.current =
       node && active && node !== active && node.contains(active) ? active : null;
+    if (node) arrivingTraps.add(node);
     setDialog(node);
   }, []);
 
@@ -138,6 +161,7 @@ export function useFocusTrap(onEscape: () => void) {
   // on top of — and would re-run the focus restore on every such render.
   useEffect(() => {
     if (!dialog) return;
+    arrivingTraps.delete(dialog);
     engagedTraps.push(dialog);
     // Restored on close, so dismissing the dialog puts the user back where they
     // were rather than at the top of the document.
@@ -155,7 +179,9 @@ export function useFocusTrap(onEscape: () => void) {
     return () => {
       const index = engagedTraps.lastIndexOf(dialog);
       if (index >= 0) engagedTraps.splice(index, 1);
-      if (previouslyFocused) restoreFocus(previouslyFocused);
+      // Focus that has already moved on, to the command palette or another dialog, stays
+      // there: this cleanup can run late, after an exit animation.
+      if (previouslyFocused && holdsFocus(dialog)) restoreFocus(previouslyFocused);
     };
   }, [dialog]);
 

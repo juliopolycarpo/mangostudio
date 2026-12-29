@@ -116,8 +116,9 @@ export function StashSheet({
       <Dialog
         title={labels.title}
         onClose={onClose}
+        closeDisabled={pending}
         headerAction={
-          <IconButton label={labels.close} onClick={onClose}>
+          <IconButton label={labels.close} onClick={onClose} disabled={pending}>
             <X size={ICON_MD} />
           </IconButton>
         }

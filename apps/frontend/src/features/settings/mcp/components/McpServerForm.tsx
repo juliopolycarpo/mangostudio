@@ -15,6 +15,7 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { EditConflictNotice } from '@/components/settings/EditConflictNotice';
 import { SettingsField } from '@/components/settings/SettingsField';
 import { SettingsSegmented } from '@/components/settings/SettingsSegmented';
+import { UnsavedChangesGuard } from '@/components/settings/UnsavedChangesGuard';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -74,6 +75,8 @@ export function McpServerForm({
   const isServerNewer =
     server !== undefined && base !== undefined && server.revision !== base.revision;
   const isEdited = base !== undefined && !sameValue(state, formStateFromServer(base));
+  /** A new server's form counts from empty. */
+  const hasUnsavedWork = base ? isEdited : !sameValue(state, createEmptyFormState());
 
   // Nothing typed is at stake, so the form follows what another tab saved.
   useEffect(() => {
@@ -142,7 +145,7 @@ export function McpServerForm({
       onClose={onClose}
       footer={
         <>
-          <Button type="button" variant="secondary" onClick={onClose}>
+          <Button type="button" variant="secondary" onClick={onClose} disabled={isSaving}>
             {s.cancelButton}
           </Button>
           <Button type="submit" variant="primary" loading={isSaving}>
@@ -151,6 +154,8 @@ export function McpServerForm({
         </>
       }
     >
+      {hasUnsavedWork && <UnsavedChangesGuard />}
+
       <Input
         id="mcp-server-name"
         label={s.nameLabel}

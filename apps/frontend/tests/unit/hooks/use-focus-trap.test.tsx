@@ -292,3 +292,27 @@ describe('Escape while an IME composes', () => {
     }
   );
 });
+
+describe('useFocusTrap closing after focus has moved on', () => {
+  function Late({ open }: { readonly open: boolean }) {
+    return (
+      <>
+        <button type="button">Opener</button>
+        {/* The command palette: not a trap, so it takes focus without engaging one. */}
+        <input aria-label="Palette" />
+        {open ? <TrappedDialog label="Closing" onEscape={() => undefined} /> : null}
+      </>
+    );
+  }
+
+  it('leaves focus where it is instead of pulling it back to the opener', () => {
+    const { rerender } = render(<Late open={false} />);
+    screen.getByRole('button', { name: 'Opener' }).focus();
+    rerender(<Late open />);
+    screen.getByLabelText('Palette').focus();
+
+    rerender(<Late open={false} />);
+
+    expect(document.activeElement).toBe(screen.getByLabelText('Palette'));
+  });
+});

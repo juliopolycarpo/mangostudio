@@ -219,11 +219,12 @@ export function WorkdirPickerDialog({
       title={s.title}
       description={s.description}
       headerAction={
-        <IconButton label={s.close} onClick={onClose}>
+        <IconButton label={s.close} onClick={onClose} disabled={isSelecting}>
           <X size={ICON_MD} />
         </IconButton>
       }
       onClose={onClose}
+      closeDisabled={isSelecting}
       footer={
         <>
           <div

@@ -75,10 +75,11 @@ export function ExternalSessionPicker({
     <Dialog
       title={labels.title}
       onClose={onClose}
+      closeDisabled={adoptingId !== undefined}
       description={formatMessage(labels.subtitle, { environment: environmentName })}
       size="lg"
       footer={
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="secondary" onClick={onClose} disabled={adoptingId !== undefined}>
           {t.externalAgents.disclosure.close}
         </Button>
       }

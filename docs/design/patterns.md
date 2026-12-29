@@ -140,6 +140,8 @@ card per row, and never a card inside a card.
   `loading` and its label turns into the progressive form ("Creating…"), Cancel is
   disabled and `closeDisabled` stops Escape and the backdrop. A page form's single submit
   is a full-width `lg` primary button.
+- **Unsaved work.** An editor that keeps text until Save renders `UnsavedChangesGuard`
+  while it has any, so leaving the page asks first.
 - **A submit failure** goes in the dialog's `notice` slot as a `danger` `Callout`, so it
   stays in view above the footer. A field-level problem goes on the field.
 - **Optional fields.** There is no single convention yet. A form with several optional

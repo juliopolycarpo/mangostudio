@@ -79,7 +79,10 @@ type DialogProps = DialogName & {
   readonly onClose: () => void;
   /**
    * Escape and the backdrop do nothing, as the disabled Cancel button does:
-   * a write is in flight, or a progress view has no way back yet.
+   * a write is in flight, or a progress view has no way back yet. A dialog that
+   * writes sets this until the write answers, and disables every control that
+   * closes it: closing hides the result of a write that still happens, and its
+   * late answer then acts on whatever was opened next.
    */
   readonly closeDisabled?: boolean;
   /**

@@ -8,7 +8,8 @@
  * — the quiet ones first, the primary last. There is no close button on the
  * title line: every step's footer already has a way out (Cancel, or Done once
  * the work is finished), and the title-line X is for a dialog with no Cancel.
- * Escape and a click on the backdrop close the wizard the same way.
+ * Escape and a click on the backdrop close the wizard the same way. While `busy`
+ * neither does, and the caller disables the buttons that would leave.
  *
  * // Usage:
  * <WizardFrame testId="…" title={title} steps={labels} stepIndex={i} … actions={<Button>…</Button>}>…</WizardFrame>
@@ -26,6 +27,8 @@ interface WizardFrameProps {
   readonly steps: readonly string[];
   readonly stepIndex: number;
   readonly onClose: () => void;
+  /** A write is in flight, and only this dialog will say what it did. */
+  readonly busy?: boolean;
   /** Reasons and errors, left of the actions. */
   readonly notes?: ReactNode;
   /** The footer buttons: Cancel (or Done) and Back first, the primary last. */
@@ -39,6 +42,7 @@ export function WizardFrame({
   steps,
   stepIndex,
   onClose,
+  busy,
   notes,
   actions,
   children,
@@ -51,6 +55,7 @@ export function WizardFrame({
       title={title}
       truncateTitle
       onClose={onClose}
+      closeDisabled={busy}
       // One segment per step: finished in the control line, the current one
       // in the accent, the rest in the hairline — the same bar the machine
       // onboarding draws, with the step's name under it.

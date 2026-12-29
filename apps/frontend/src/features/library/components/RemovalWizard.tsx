@@ -103,6 +103,9 @@ export function RemovalWizard({
     !wizard.isStale &&
     !wizard.needsLastCopyReview;
 
+  // The apply and each undo answer here and nowhere else, so the dialog stays for them.
+  const isWriting = wizard.isApplying || wizard.backupUndo.isPending;
+
   return (
     <WizardFrame
       testId="removal-wizard"
@@ -110,6 +113,7 @@ export function RemovalWizard({
       steps={STEP_ORDER.map((step) => stepLabel(l, step))}
       stepIndex={stepIndex}
       onClose={onClose}
+      busy={isWriting}
       notes={
         <>
           {wizard.step === 'confirm' && pendingAcks.length > 0 && (
@@ -137,17 +141,23 @@ export function RemovalWizard({
           {/* Every step until the result offers Cancel, so the footer is always
               the way out; Back joins it once there is a step to go back to. */}
           {wizard.step !== 'result' && (
-            <Button variant="secondary" onClick={onClose}>
+            <Button variant="secondary" onClick={onClose} disabled={isWriting}>
               {l.wizard.cancel}
             </Button>
           )}
           {wizard.step !== 'result' && stepIndex > 0 && (
-            <Button variant="secondary" onClick={() => wizard.setStep(STEP_ORDER[stepIndex - 1])}>
+            <Button
+              variant="secondary"
+              onClick={() => wizard.setStep(STEP_ORDER[stepIndex - 1])}
+              disabled={isWriting}
+            >
               {l.wizard.back}
             </Button>
           )}
           {wizard.step === 'result' ? (
-            <Button onClick={onClose}>{l.result.done}</Button>
+            <Button onClick={onClose} disabled={isWriting}>
+              {l.result.done}
+            </Button>
           ) : wizard.step === 'confirm' ? (
             <Button
               variant="danger"

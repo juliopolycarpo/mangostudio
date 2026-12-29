@@ -7,7 +7,8 @@ import { describe, expect, it } from 'bun:test';
 import userEvent from '@testing-library/user-event';
 
 import { AgentSettingsPage } from '../../../src/features/settings/agents/components/AgentSettingsPage';
-import { render, screen, waitFor } from '../../support/harness/render';
+import { screen, waitFor } from '../../support/harness/render';
+import { renderWithRouter } from '../../support/harness/render-with-router';
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const ALL_TOOLS = 'All tools, including ones added later';
@@ -62,7 +63,7 @@ describe('agent tool allowlist', () => {
       body: defaultAgent(toolNames),
     });
     const user = userEvent.setup();
-    render(<AgentSettingsPage />);
+    await renderWithRouter(<AgentSettingsPage />);
     await user.click(await screen.findByRole('radio', { name: /default/i }));
     await screen.findByRole('checkbox', { name: /read_file/ });
 

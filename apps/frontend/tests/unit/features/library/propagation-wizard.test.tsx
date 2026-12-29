@@ -18,9 +18,17 @@ import { onlineManager } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 
 import { PropagationWizard } from '../../../../src/features/library/components/PropagationWizard';
-import { act, flushAsyncRender, screen, waitFor, within } from '../../../support/harness/render';
+import {
+  act,
+  fireEvent,
+  flushAsyncRender,
+  screen,
+  waitFor,
+  within,
+} from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { holdRequest } from '../../../support/mocks/hold-request';
 import { createFakeUndoEndpoint } from './fake-undo-endpoint';
 import { destination, location, preview, previewEntry, sourceGroup } from './fixtures';
 
@@ -231,6 +239,45 @@ async function applyToResult(user: ReturnType<typeof userEvent.setup>): Promise<
 }
 
 describe('PropagationWizard result', () => {
+  it('stays while the apply, and then an undo, has not answered', async () => {
+    respondWithPreview(preview()).respondWithJson('POST', '/api/library/propagate/apply', {
+      body: twoMachineApply,
+    });
+    const held = holdRequest(scenario, 'POST', '/api/library/propagate/apply');
+    const undoEndpoint = createFakeUndoEndpoint().install();
+    const onClose = jest.fn();
+    const user = userEvent.setup();
+    await renderWithRouter(
+      <PropagationWizard
+        resourceKeys={['skill:gh']}
+        locationIds={['agents-skills']}
+        onClose={onClose}
+      />
+    );
+    await user.click(await screen.findByTestId('destination-row'));
+    await user.click(screen.getByTestId('continue-button'));
+    await user.click(screen.getByTestId('apply-button'));
+
+    for (const name of [en.library.wizard.cancel, en.library.wizard.back]) {
+      expect(screen.getByRole('button', { name }), `"${name}" during the apply`).toBeDisabled();
+    }
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose, 'closed during the apply').not.toHaveBeenCalled();
+
+    act(held.release);
+    const [local] = await screen.findAllByTestId('backup-handle');
+    await user.click(within(local).getByTestId('undo-button'));
+    await waitFor(() => expect(undoEndpoint.openMachines()).toEqual(['local']));
+
+    const done = screen.getByRole('button', { name: en.library.result.done });
+    expect(done, '"Done" during the undo').toBeDisabled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose, 'closed during the undo').not.toHaveBeenCalled();
+
+    undoEndpoint.succeed('local', 'backup-a');
+    await waitFor(() => expect(done).toBeEnabled());
+  });
+
   it('keeps the backups in reach when the preview after the apply fails', async () => {
     respondWithPreview(preview()).respondWithJson('POST', '/api/library/propagate/apply', {
       body: twoMachineApply,

@@ -13,13 +13,19 @@ import {
   createRoute,
   createRouter,
   Outlet,
+  type RouterHistory,
   RouterProvider,
 } from '@tanstack/react-router';
 import type React from 'react';
 
 import { act, render } from './render';
 
-export async function renderWithRouter(ui: React.ReactElement, initialPath = '/') {
+export async function renderWithRouter(
+  ui: React.ReactElement,
+  initialPath = '/',
+  /** The browser's own history, for a test about reload, close or the back button. */
+  history: RouterHistory = createMemoryHistory({ initialEntries: [initialPath] })
+) {
   const rootRoute = createRootRoute({ component: Outlet });
   const splatRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -34,7 +40,7 @@ export async function renderWithRouter(ui: React.ReactElement, initialPath = '/'
 
   const router = createRouter({
     routeTree: rootRoute.addChildren([indexRoute, splatRoute]),
-    history: createMemoryHistory({ initialEntries: [initialPath] }),
+    history,
   });
 
   // The test router is deliberately not the app's registered route tree, so its
