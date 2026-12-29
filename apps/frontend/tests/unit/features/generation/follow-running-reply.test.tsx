@@ -18,6 +18,7 @@ import { chatTodoKeys } from '@/features/chat/hooks/use-chat-todos';
 import { getComposerDraft, setComposerDraft } from '@/features/chat/lib/composer-draft-store';
 import { findInterruptedTurn } from '@/features/chat/lib/interrupted-turn';
 import { forgetRefusedSend } from '@/features/chat/lib/refused-sends';
+import { useDeleteChatMutation } from '@/features/chat/queries';
 import { ApiError } from '@/lib/utils';
 
 import { act, renderHook, screen, waitFor } from '../../../support/harness/render';
@@ -107,6 +108,7 @@ function renderPage() {
       messages: useChatPageMessages({ chatId: CHAT_ID }).messages,
       hasTurns: useChatHasTurns(CHAT_ID),
       queryClient: useQueryClient(),
+      deletion: useDeleteChatMutation(),
     };
   }).result;
 }
@@ -157,6 +159,31 @@ describe('a page that did not start the reply', () => {
     await signalChats();
 
     await expectPage(page, 'answering: msg-001 | msg-002 | msg-003 | first words');
+  });
+
+  it('reads nothing of a chat it is deleting, although the hub announces the delete first', async () => {
+    serve(2);
+    const page = renderPage();
+    await expectPage(page, 'idle: msg-001 | msg-002');
+    const readsBefore = api.requests.length;
+    const answer = Promise.withResolvers<Response>();
+    const served = globalThis.fetch;
+    const fetching = spyOn(globalThis, 'fetch').mockImplementation(((input, init) =>
+      new Request(input, init).method === 'DELETE'
+        ? answer.promise
+        : served(input, init)) as typeof fetch);
+
+    act(() => page.current.deletion.mutate(CHAT_ID));
+    await waitFor(() => expect(page.current.deletion.isPending).toBe(true));
+    await signalChats();
+    expect(api.requests.length, 'expected no read of a chat being deleted').toBe(readsBefore);
+
+    answer.resolve(Response.json({ code: 'INTERNAL_ERROR', error: 'boom' }, { status: 500 }));
+    await waitFor(() => expect(page.current.deletion.isError).toBe(true));
+    startTurnElsewhere();
+    await signalChats();
+    await expectPage(page, 'answering: msg-001 | msg-002 | msg-003 | first words');
+    fetching.mockRestore();
   });
 
   it('reads what it missed once the socket is back, and not when nothing can be missing', async () => {

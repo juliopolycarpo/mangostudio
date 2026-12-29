@@ -36,7 +36,7 @@ import { chatTodoKeys, setChatTodos } from '@/features/chat/hooks/use-chat-todos
 import type { useChats } from '@/features/chat/hooks/use-chats';
 import { moveNewChatDraft, returnToComposer } from '@/features/chat/lib/composer-draft-store';
 import { forgetRefusedSend, keepRefusedSend } from '@/features/chat/lib/refused-sends';
-import { chatKeys, messageKeys, useRunningReplyId } from '@/features/chat/queries';
+import { chatKeys, deletedChatIds, messageKeys, useRunningReplyId } from '@/features/chat/queries';
 import { generateChatTitleSuggestion } from '@/features/chat/services/chat-title';
 import { compactChat, summarizeToNewChat } from '@/features/chat/services/context-compaction';
 import type { MessagesCache } from '@/features/chat/transcript-pages';
@@ -298,20 +298,21 @@ export function useTextGeneration({
   // how a page follows a turn it does not stream: one it lost the stream of, or one
   // another tab or device started. A chat streamed here is left alone, because its
   // rows are newer than the hub's and the end of the stream decides what to read.
+  // A chat deleted here has nothing left to read.
   // Chats that are not open are only marked stale, and read when they are opened.
   // The todos and the Revert buttons change with the turns too, and a revert publishes.
   useRealtimeInvalidation(CHATS_TOPIC, 'transcripts', async (signal) => {
-    const streamedChatIds = stream.streamedChatIds();
+    const skippedChatIds = [...stream.streamedChatIds(), ...deletedChatIds(queryClient)];
     await Promise.all(
       [
         { all: messageKeys.lists(), ofChat: messageKeys.list },
         { all: chatFileCheckpointKeys.all, ofChat: chatFileCheckpointKeys.detail },
         { all: chatTodoKeys.all, ofChat: chatTodoKeys.detail },
       ].map(({ all, ofChat }) => {
-        const streamedHashes = new Set(streamedChatIds.map((chatId) => hashKey(ofChat(chatId))));
+        const skippedHashes = new Set(skippedChatIds.map((chatId) => hashKey(ofChat(chatId))));
         return invalidateForSignal(queryClient, signal, {
           queryKey: all,
-          predicate: (query) => !streamedHashes.has(query.queryHash),
+          predicate: (query) => !skippedHashes.has(query.queryHash),
         });
       })
     );

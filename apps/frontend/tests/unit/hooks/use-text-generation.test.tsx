@@ -52,6 +52,7 @@ void mock.module('../../../src/features/chat/queries', () => ({
   messageKeys: { lists: () => ['messages'], list: (id: string) => ['messages', id] },
   // Following a reply another page started has its own suite, on the real queries.
   useRunningReplyId: () => null,
+  deletedChatIds: () => [],
   chatKeys: { lists: () => ['chats', 'list'] },
 }));
 

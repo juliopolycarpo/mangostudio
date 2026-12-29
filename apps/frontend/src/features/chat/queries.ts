@@ -328,9 +328,25 @@ export function useUpdateChatMutation() {
   });
 }
 
+const deleteChatMutationKey = ['delete-chat'] as const;
+
+/**
+ * Chats this page asked the hub to delete, answered or not. The hub announces a
+ * delete before it answers the request, while the chat may still be the open
+ * one, and reading any part of it then is a 404.
+ */
+export function deletedChatIds(queryClient: QueryClient): string[] {
+  return queryClient
+    .getMutationCache()
+    .findAll({ mutationKey: deleteChatMutationKey })
+    .filter(({ state }) => state.status !== 'error')
+    .map(({ state }) => state.variables as string);
+}
+
 export function useDeleteChatMutation() {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: deleteChatMutationKey,
     mutationFn: (id: string) => unwrapApi(client.api.chats({ id }).delete()),
     onSuccess: (_, chatId) => {
       queryClient.removeQueries({ queryKey: chatKeys.detail(chatId), exact: true });
