@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 mod read_cache;
 
+use super::environment::overlay;
 use crate::probing::detection::{
     fnm::{fnm_default_alias_bin_dir, fnm_root_candidates},
     lts_policy::normalize_node_version,
@@ -230,13 +231,12 @@ pub fn build(
         .flatten()
         .map(|value| value.dir.as_str())
         .collect();
-    for (key, value) in resolved
+    let managers = resolved
         .iter()
         .flatten()
         .filter_map(|value| value.manager.as_ref())
-    {
-        env.insert((*key).into(), value.clone());
-    }
+        .map(|(key, value)| ((*key).to_string(), value.clone()));
+    overlay(&mut env, managers, host.is_windows());
     if dirs.is_empty() {
         return env;
     }
@@ -626,6 +626,26 @@ mod tests {
         assert_eq!(env["FNM_DIR"], "C:\\fnm");
         assert_eq!(env["PATH"], format!("{dir};/base"));
         assert!(!env.contains_key("NVM_DIR"));
+    }
+
+    #[test]
+    fn a_windows_manager_variable_replaces_the_hosts_spelling() {
+        let mut host = host("win32");
+        // Detection reads the exact name, so it takes the default root and sets it.
+        host.env
+            .insert("Bun_Install".into(), "C:\\elsewhere".into());
+        let root = join_path("win32", &[&host.home_dir, ".bun"]);
+        let mut fs = FakeFs::default();
+        fs.files.insert(
+            join_path("win32", &[&root, "bin", "bun.exe"]),
+            String::new(),
+        );
+        let env = build(&host, Some(&auto()), &fs);
+        let spelled: Vec<_> = env
+            .keys()
+            .filter(|key| key.eq_ignore_ascii_case("BUN_INSTALL"))
+            .collect();
+        assert_eq!(spelled, ["BUN_INSTALL"], "expected one BUN_INSTALL");
     }
 
     #[test]

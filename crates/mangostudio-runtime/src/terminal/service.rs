@@ -936,10 +936,17 @@ fn prepare(params: OpenParams, host: PathEnv) -> Result<Prepared, RemoteError> {
         &toolchain::NativeToolchainFs,
     );
     let mut env = environment::shell(&env, &params.env_policy);
-    env.insert("TERM".into(), "xterm-256color".into());
-    env.insert("COLORTERM".into(), "truecolor".into());
-    env.insert("MANGOSTUDIO_TERMINAL".into(), "1".into());
-    env.extend(params.env.unwrap_or_default());
+    let markers = [
+        ("TERM", "xterm-256color"),
+        ("COLORTERM", "truecolor"),
+        ("MANGOSTUDIO_TERMINAL", "1"),
+    ]
+    .map(|(key, value)| (key.to_owned(), value.to_owned()));
+    environment::overlay(
+        &mut env,
+        markers.into_iter().chain(params.env.unwrap_or_default()),
+        host.is_windows(),
+    );
     if let Some(ctype) = missing_utf8_ctype(&env, &host.platform, Path::exists) {
         env.insert("LC_CTYPE".into(), ctype.into());
     }

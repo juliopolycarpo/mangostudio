@@ -995,6 +995,32 @@ fn the_session_env_layers_terminal_markers_and_caller_env_and_drops_secrets() {
     );
 }
 
+/// Windows names a variable regardless of case, and the launcher refuses two spellings of one.
+#[test]
+fn a_windows_terminal_env_replaces_the_hosts_spelling_with_the_callers() {
+    let (_scratch, host) = host_with_shells("terminal-env-case", "win32", &["bash"]);
+    let mut params = open_params();
+    params.env = Some(std::collections::BTreeMap::from([(
+        "Path".into(),
+        "C:\\caller".into(),
+    )]));
+    let env = prepare(params, host)
+        .unwrap()
+        .request
+        .env
+        .expect("a terminal replaces the environment");
+    let paths: Vec<_> = env
+        .iter()
+        .filter(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+        .map(|(key, value)| (key.to_str(), value.to_str()))
+        .collect();
+    assert_eq!(
+        paths,
+        [(Some("Path"), Some("C:\\caller"))],
+        "expected the caller's PATH alone"
+    );
+}
+
 /// Without a locale, bash comments out and submits the line at the first `ã`.
 #[test]
 fn a_terminal_without_a_locale_reads_utf8_when_the_machine_has_such_a_locale() {
