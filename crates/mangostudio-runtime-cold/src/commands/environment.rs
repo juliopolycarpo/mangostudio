@@ -188,9 +188,60 @@ pub fn allowlisted_entry<'a>(
     })
 }
 
+/// Sets `entries` in a child environment, a later one winning.
+///
+/// With `fold_case`, for a Windows child, an entry also replaces every other
+/// spelling of its name (`Path` and `PATH`): Windows reads them as one
+/// variable, and the runtime refuses to start a child that is given both.
+///
+/// # Example
+///
+/// ```
+/// use std::collections::BTreeMap;
+/// use mangostudio_runtime_cold::commands::environment::overlay;
+/// let mut env = BTreeMap::from([("PATH".to_string(), "C:\\host".to_string())]);
+/// overlay(&mut env, [("Path".to_string(), "C:\\mine".to_string())], true);
+/// assert_eq!(env, BTreeMap::from([("Path".to_string(), "C:\\mine".to_string())]));
+/// ```
+pub fn overlay(
+    env: &mut BTreeMap<String, String>,
+    entries: impl IntoIterator<Item = (String, String)>,
+    fold_case: bool,
+) {
+    for (key, value) in entries {
+        if fold_case {
+            env.retain(|name, _| !name.eq_ignore_ascii_case(&key));
+        }
+        env.insert(key, value);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_replaces_other_spellings_only_when_asked_to_fold_case() {
+        let host = BTreeMap::from([("PATH".to_string(), "host".to_string())]);
+        let rows = [
+            ("Path".to_string(), "row".to_string()),
+            ("path".to_string(), "secret".to_string()),
+        ];
+        let mut folded = host.clone();
+        overlay(&mut folded, rows.clone(), true);
+        assert_eq!(
+            folded,
+            BTreeMap::from([("path".to_string(), "secret".to_string())]),
+            "expected one spelling, the last one set"
+        );
+        let mut exact = host;
+        overlay(&mut exact, rows, false);
+        assert_eq!(
+            exact.len(),
+            3,
+            "expected every spelling kept | received {exact:?}"
+        );
+    }
 
     #[test]
     fn shell_removes_credentials_and_applies_exact_overrides() {

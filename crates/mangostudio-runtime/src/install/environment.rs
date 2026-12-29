@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::commands::environment::{NETWORK, allowlisted_entry};
+use crate::commands::environment::{NETWORK, allowlisted_entry, overlay};
 
 /// Host keys an installer legitimately needs on every platform, besides [`NETWORK`].
 const INSTALL_ENV_KEYS: [&str; 14] = [
@@ -101,14 +101,10 @@ pub(crate) fn install_environment(
             env.insert(name.clone(), value.clone());
         }
     }
-    for key in RECIPE_ENV_KEYS {
-        if let Some(value) = recipe.get(key) {
-            if windows {
-                env.retain(|name, _| !name.eq_ignore_ascii_case(key));
-            }
-            env.insert(key.to_owned(), value.clone());
-        }
-    }
+    let constants = RECIPE_ENV_KEYS
+        .iter()
+        .filter_map(|&key| Some((key.to_owned(), recipe.get(key)?.clone())));
+    overlay(&mut env, constants, windows);
     env
 }
 

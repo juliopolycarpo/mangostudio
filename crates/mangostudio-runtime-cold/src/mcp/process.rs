@@ -839,6 +839,7 @@ mod windows_tests {
             &mangostudio_runtime_core::config::ProcessEnv,
             &BTreeMap::new(),
             &BTreeMap::new(),
+            cfg!(windows),
         );
         env.insert("ARGV_OUT".into(), output.to_string_lossy().into_owned());
         let program = resolve_windows_program(
