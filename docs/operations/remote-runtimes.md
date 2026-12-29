@@ -282,6 +282,13 @@ root. The shim points at one immutable version executable; it needs no file
 symlink privilege, elevation, or Developer Mode. `doctor` reports a malformed,
 stale, or misresolved shim with its target so it can be repaired.
 
+The shim is replaced while the runtime it started still runs, and `cmd.exe` goes
+on reading a replaced batch file at the old offset, so the shim is padded and
+ends the batch on the line that starts the runtime. A runtime from before that
+form reads only the one-line shim, which is still written when such a runtime is
+activated. Installing one by hand over the newer shim fails with `invalid current
+shim`; delete `mangostudio-runtime.cmd` and run its `install` again.
+
 From then on the environment card can upgrade it in place like any other peer:
 new bytes land in a new version directory beside the running one, the shim
 changes, and the runtime exits `75` for its supervisor to restart. The version it
