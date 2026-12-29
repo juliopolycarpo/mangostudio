@@ -26,6 +26,7 @@
 
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -108,6 +109,38 @@ impl std::error::Error for LockError {
     }
 }
 
+/// The lock files this process holds, for both lock protocols.
+///
+/// A lock that names this process's pid and is not listed here was left by an earlier process
+/// that had the pid: a runtime with no init above it, as in a container, is pid 1 on every start.
+static HELD_LOCKS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// The held lock files. Nothing this process holds is released while the guard is alive.
+pub(crate) fn held_locks() -> MutexGuard<'static, Vec<PathBuf>> {
+    HELD_LOCKS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs `unlink` and forgets the held lock in one step, so no waiter in this process sees the
+/// file without its record.
+///
+/// Usage: `release_held_lock(&path, || drop(std::fs::remove_file(&path)))`.
+pub(crate) fn release_held_lock(lock_path: &Path, unlink: impl FnOnce()) {
+    let mut held = held_locks();
+    unlink();
+    if let Some(index) = held.iter().position(|path| path == lock_path) {
+        held.swap_remove(index);
+    }
+}
+
+/// Whether the same-host process a lock names no longer holds it.
+pub(crate) fn holder_is_gone(pid: u32, lock_path: &Path, held: &[PathBuf]) -> bool {
+    if pid == std::process::id() {
+        !held.iter().any(|path| path == lock_path)
+    } else {
+        !platform::is_process_alive(pid)
+    }
+}
+
 /// Runs `run` while holding the lock at `lock_path`, serialising every
 /// writer — Rust or TypeScript — that takes the same path.
 ///
@@ -151,6 +184,7 @@ pub fn with_slot_lock<T>(
     loop {
         match create_lock_file(lock_path) {
             Ok(file) => {
+                held_locks().push(lock_path.to_path_buf());
                 let mut guard = LockGuard {
                     path: lock_path,
                     file: Some(file),
@@ -333,7 +367,9 @@ impl Drop for LockGuard<'_> {
         // unlinking. Windows otherwise rejects the unlink while the owner
         // handle remains live.
         drop(self.file.take());
-        let _ = std::fs::remove_file(self.path);
+        release_held_lock(self.path, || {
+            let _ = std::fs::remove_file(self.path);
+        });
     }
 }
 
@@ -449,16 +485,22 @@ fn reclaim_if_abandoned(path: &Path, policy: &LockPolicy) -> bool {
 /// [`reclaim_if_abandoned`] with a pause point between the decision and the
 /// unlink, so a test can run another waiter exactly there.
 fn reclaim_after(path: &Path, policy: &LockPolicy, before_unlink: impl FnOnce()) -> bool {
-    if !is_abandoned(path, policy) {
+    if !is_abandoned(path, policy, &held_locks()) {
         return false;
     }
     let Some(_guard) = ReclaimGuard::try_acquire(path) else {
         return false;
     };
-    if !is_abandoned(path, policy) {
+    if !is_abandoned(path, policy, &held_locks()) {
         return false;
     }
     before_unlink();
+    // Asked again with releases held off: a lock this process drops and takes anew between
+    // the answer and the unlink would otherwise be the one removed.
+    let held = held_locks();
+    if !is_abandoned(path, policy, &held) {
+        return false;
+    }
     // `true` here is what tells `with_slot_lock` to retry `create_lock_file`
     // immediately, with no deadline check and no sleep in between — correct
     // only when the path really is clear. `NotFound` means another waiter's
@@ -477,7 +519,7 @@ fn reclaim_after(path: &Path, policy: &LockPolicy, before_unlink: impl FnOnce())
 
 /// Whether the lock at `path` has an owner that is provably gone; see
 /// [`reclaim_if_abandoned`]. A lock that cannot be read is not.
-fn is_abandoned(path: &Path, policy: &LockPolicy) -> bool {
+fn is_abandoned(path: &Path, policy: &LockPolicy, held: &[PathBuf]) -> bool {
     let Ok(raw) = std::fs::read(path) else {
         return false;
     };
@@ -506,7 +548,7 @@ fn is_abandoned(path: &Path, policy: &LockPolicy) -> bool {
             .zip(platform::hostname().ok())
             .is_some_and(|(recorded, here)| recorded.eq_ignore_ascii_case(&here));
     if owned_here {
-        !platform::is_process_alive(owner.pid.expect("checked by owned_here"))
+        holder_is_gone(owner.pid.expect("checked by owned_here"), path, held)
     } else {
         age > policy.stale_after
     }
@@ -516,11 +558,6 @@ fn is_abandoned(path: &Path, policy: &LockPolicy) -> bool {
 /// cross-platform process probes with runtime.json's lock protocol.
 pub(crate) fn current_hostname() -> io::Result<String> {
     platform::hostname()
-}
-
-/// Whether a same-host lock holder still exists.
-pub(crate) fn is_process_alive(pid: u32) -> bool {
-    platform::is_process_alive(pid)
 }
 
 #[cfg(test)]
@@ -828,12 +865,37 @@ mod tests {
     }
 
     #[test]
-    fn waits_for_a_lock_held_by_this_alive_process_instead_of_stealing_it() {
+    fn a_second_caller_in_this_process_waits_for_the_lock_it_already_holds() {
         let dir = scratch_dir("live-wait");
         let lock = dir.join("runtime.lock");
-        // Held by *this* process's own pid: `is_process_alive` reports true,
-        // so reclaim must refuse it no matter how long the wait runs.
-        create_lock_file(&lock).unwrap();
+        let policy = LockPolicy {
+            poll_interval: Duration::from_millis(5),
+            timeout: Duration::from_millis(60),
+            stale_after: Duration::from_secs(60),
+        };
+
+        let second = with_slot_lock(&lock, &policy, || {
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| with_slot_lock(&lock, &policy, || ()))
+                    .join()
+                    .expect("the second caller does not panic")
+            })
+        })
+        .expect("uncontended lock");
+
+        assert!(
+            matches!(second, Err(LockError::TimedOut { .. })),
+            "(runtime.lock): expected the second caller to time out | received: {second:?}"
+        );
+    }
+
+    /// Regression: a lock left by a killed process whose pid this one now has, pid 1 in a
+    /// container without an init, looked alive for ever.
+    #[test]
+    fn a_lock_naming_this_pid_that_this_process_does_not_hold_is_reclaimed() {
+        let dir = scratch_dir("own-pid-leftover");
+        let lock = dir.join("runtime.lock");
         std::fs::write(
             &lock,
             serde_json::to_vec(&LockOwner {
@@ -843,16 +905,18 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-
         let policy = LockPolicy {
             poll_interval: Duration::from_millis(5),
-            timeout: Duration::from_millis(60),
+            timeout: Duration::from_millis(500),
             stale_after: Duration::from_secs(60),
         };
-        let error = with_slot_lock(&lock, &policy, || unreachable!("must never acquire"))
-            .expect_err("the lock is live for the whole timeout");
-        assert!(matches!(error, LockError::TimedOut { .. }));
-        std::fs::remove_file(&lock).ok();
+
+        let taken = with_slot_lock(&lock, &policy, || 99);
+
+        assert!(
+            matches!(taken, Ok(99)),
+            "(runtime.lock): expected the leftover lock reclaimed | received: {taken:?}"
+        );
     }
 
     #[cfg(unix)]

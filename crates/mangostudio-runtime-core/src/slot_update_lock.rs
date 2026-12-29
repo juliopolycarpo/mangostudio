@@ -17,7 +17,9 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::runtime_home::lock::{current_hostname, is_process_alive, is_windows_access_denied};
+use crate::runtime_home::lock::{
+    current_hostname, held_locks, holder_is_gone, is_windows_access_denied, release_held_lock,
+};
 
 const LOCK_NAME: &str = "runtime-update.lock";
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
@@ -44,8 +46,9 @@ pub struct SlotUpdateLock {
 
 impl SlotUpdateLock {
     /// Claims `<slot>/runtime-update.lock`; refuses a live holder and reclaims
-    /// a dead same-host holder. Foreign holders require explicit cleanup,
-    /// because an age check cannot fence a paused process on another host.
+    /// a dead same-host holder, including an earlier process that had this pid.
+    /// Foreign holders require explicit cleanup, because an age check cannot
+    /// fence a paused process on another host.
     pub fn acquire(slot_dir: &Path, token: String) -> io::Result<Self> {
         Self::acquire_pausing(slot_dir, token, &mut || thread::sleep(DELETE_PENDING_PAUSE))
     }
@@ -90,6 +93,12 @@ impl SlotUpdateLock {
                 }
                 Err(error) => return Err(error),
             };
+            held_locks().push(path.clone());
+            let abandon = || {
+                release_held_lock(&path, || {
+                    let _ = fs::remove_file(&path);
+                });
+            };
             let written = (|| -> io::Result<()> {
                 let owner = Owner {
                     token: token.clone(),
@@ -102,14 +111,14 @@ impl SlotUpdateLock {
             })();
             if let Err(error) = written {
                 drop(file);
-                let _ = fs::remove_file(&path);
+                abandon();
                 return Err(error);
             }
             let heartbeat_file = match file.try_clone() {
                 Ok(file) => file,
                 Err(error) => {
                     drop(file);
-                    let _ = fs::remove_file(&path);
+                    abandon();
                     return Err(error);
                 }
             };
@@ -121,7 +130,7 @@ impl SlotUpdateLock {
             let heartbeat = match heartbeat {
                 Ok(heartbeat) => heartbeat,
                 Err(error) => {
-                    let _ = fs::remove_file(&path);
+                    abandon();
                     return Err(error);
                 }
             };
@@ -151,11 +160,14 @@ impl Drop for SlotUpdateLock {
         if let Some(heartbeat) = self.heartbeat.take() {
             let _ = heartbeat.join();
         }
-        if let Ok(raw) = fs::read(&self.path)
-            && serde_json::from_slice::<Owner>(&raw).is_ok_and(|owner| owner.token == self.token)
-        {
-            let _ = fs::remove_file(&self.path);
-        }
+        release_held_lock(&self.path, || {
+            if let Ok(raw) = fs::read(&self.path)
+                && serde_json::from_slice::<Owner>(&raw)
+                    .is_ok_and(|owner| owner.token == self.token)
+            {
+                let _ = fs::remove_file(&self.path);
+            }
+        });
     }
 }
 
@@ -219,13 +231,15 @@ fn reclaim_abandoned(path: &Path, reclaim_path: &Path) -> bool {
         };
         reclaim.write_all(&serde_json::to_vec(&marker).map_err(io::Error::other)?)?;
         reclaim.sync_all()?;
+        // Read, judged and unlinked with releases held off; see `held_locks`.
+        let held = held_locks();
         let raw = fs::read(path)?;
         let owner = serde_json::from_slice::<Owner>(&raw).ok();
         let same_host = owner.as_ref().is_some_and(|owner| {
             current_hostname().is_ok_and(|host| owner.host.eq_ignore_ascii_case(&host))
         });
         let abandoned =
-            same_host && !is_process_alive(owner.expect("same_host requires owner").pid);
+            same_host && holder_is_gone(owner.expect("same_host requires owner").pid, path, &held);
         if abandoned {
             fs::remove_file(path)?;
         }
@@ -291,6 +305,34 @@ mod tests {
         fs::write(&path, serde_json::to_vec(&dead).unwrap()).unwrap();
         drop(claim);
         assert!(path.exists(), "a replaced token must not be removed");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Regression: in a container without an init every start of the runtime is pid 1, so the
+    /// lock a killed update left looked alive and refused every later update.
+    #[test]
+    fn a_lock_naming_this_pid_that_this_process_does_not_hold_is_reclaimed() {
+        let dir = slot("own-pid");
+        let left = Owner {
+            token: "install-1".into(),
+            pid: std::process::id(),
+            host: current_hostname().unwrap(),
+        };
+        fs::write(dir.join(LOCK_NAME), serde_json::to_vec(&left).unwrap()).unwrap();
+
+        let claim = SlotUpdateLock::acquire(&dir, "install-1".into());
+
+        assert!(
+            claim.is_ok(),
+            "(runtime-update.lock): expected the leftover lock claimed | received: {:?}",
+            claim.err()
+        );
+        // The claim just made is held, so the same process is refused a second one.
+        let second = SlotUpdateLock::acquire(&dir, "install-1".into())
+            .err()
+            .map(|error| error.kind());
+        assert_eq!(second, Some(io::ErrorKind::WouldBlock));
+        drop(claim);
         fs::remove_dir_all(dir).unwrap();
     }
 
