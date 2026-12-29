@@ -49,7 +49,8 @@
     "apps/api": {
       "entry": [
         "tests/**/*.{test,integration}.ts",
-        "tests/support/fixtures/mcp/{deaf,echo}-stdio-server.ts"
+        "tests/support/fixtures/mcp/{deaf,echo}-stdio-server.ts",
+        "tests/support/fixtures/write-past-file-limit.ts"
       ],
       "project": ["src/**/*.{ts,mjs}!", "tests/**/*.ts"],
       "bun": {
