@@ -1,8 +1,10 @@
 import { createTimestampChatTitle, type UpdateChatBody } from '@mangostudio/shared/chat';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
+  deletedChatIds,
   useChatDetailQuery,
   useChatSearch,
   useChatsQuery,
@@ -16,6 +18,7 @@ import { chatPagingOf } from '../chat-list-pages';
 import { readOpenChat, storeOpenChat } from '../lib/open-chat-store';
 
 export function useChats() {
+  const queryClient = useQueryClient();
   // A reload starts on the chat this tab had open. One deleted since falls
   // through to the newest, as one deleted elsewhere does below.
   const [currentChatId, setCurrentChatId] = useState(readOpenChat);
@@ -115,11 +118,12 @@ export function useChats() {
       await requestDelete(chatId);
       setCurrentChatId((selected) => {
         if (selected !== chatId) return selected;
-        const remainingChats = chats.filter((c) => c.id !== chatId);
-        return remainingChats.length > 0 ? remainingChats[0].id : null;
+        // `chats` is from before the request: another delete may have ended since.
+        const deleted = [chatId, ...deletedChatIds(queryClient)];
+        return chats.find((c) => !deleted.includes(c.id))?.id ?? null;
       });
     },
-    [requestDelete, chats]
+    [requestDelete, chats, queryClient]
   );
 
   const selectChat = useCallback((chatId: string) => {
