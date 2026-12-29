@@ -352,6 +352,7 @@ export function ToolParameterField({
             value={descriptorValue === '' ? '' : Number(descriptorValue)}
             min={descriptor.min}
             max={descriptor.max}
+            clamp
             onCommit={onChange}
             disabled={disabled}
           />

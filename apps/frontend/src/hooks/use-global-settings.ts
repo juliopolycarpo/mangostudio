@@ -79,6 +79,32 @@ function withRuleFileUpdates(
   };
 }
 
+/** Lowest first: the normalizer sorts the thresholds into these fields. */
+const CONTEXT_THRESHOLDS = ['warningThreshold', 'dangerThreshold', 'hardStopThreshold'] as const;
+
+/**
+ * Merges an edit and moves the other thresholds only as far as the edited one
+ * needs. Left out of order, the normalizer's sort would hand the typed number to
+ * a neighbouring field.
+ */
+function applyContextSettings(
+  current: ContextSettings,
+  updates: Partial<ContextSettings>
+): ContextSettings {
+  const next = { ...current, ...updates };
+  CONTEXT_THRESHOLDS.forEach((edited, position) => {
+    const value = updates[edited];
+    if (value === undefined) return;
+    for (const lower of CONTEXT_THRESHOLDS.slice(0, position)) {
+      next[lower] = Math.min(next[lower], value);
+    }
+    for (const higher of CONTEXT_THRESHOLDS.slice(position + 1)) {
+      next[higher] = Math.max(next[higher], value);
+    }
+  });
+  return next;
+}
+
 /**
  * App settings auto-save. Every setter writes the cache immediately and lets a
  * trailing debounce carry the whole object to the server, so a burst of edits
@@ -480,7 +506,7 @@ export function useGlobalSettings() {
     (updates: Partial<ContextSettings>) => {
       saveSettings((current) => ({
         ...current,
-        contextSettings: { ...current.contextSettings, ...updates },
+        contextSettings: applyContextSettings(current.contextSettings, updates),
       }));
     },
     [saveSettings]

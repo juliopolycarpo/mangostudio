@@ -142,7 +142,12 @@ function NumberField({ label, value, min, max, step, onChange, disabled }: Numbe
       }}
       onBlur={(event) => {
         setDraft(null);
-        const next = clamp(event.target.valueAsNumber, min, max);
+        if (draft === null) return;
+        const typed = event.target.valueAsNumber;
+        // In range, the keystroke already committed it. A second commit would
+        // undo whatever the owner of `value` did with the first.
+        if (typed >= min && typed <= max) return;
+        const next = clamp(typed, min, max);
         if (next !== value) onChange(next);
       }}
       disabled={disabled}

@@ -13,6 +13,7 @@
  * it, because only the machine running the vendor can.
  */
 
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
@@ -23,6 +24,7 @@ import { useI18n } from '@/hooks/use-i18n';
 import { resolveApiErrorMessage } from '@/lib/utils';
 import { trustExternalWorkspace } from '@/services/external-agent-service';
 
+import { WORKSPACE_TRUST_KEY } from './useExternalWorkspaceTrust';
 import {
   type ExternalWorkspaceTrustRequest,
   onExternalWorkspaceTrustPrompt,
@@ -40,6 +42,7 @@ const TARGETS_RUNNING_FOLDER_HOOKS: ReadonlySet<string> = new Set(['antigravity'
 export function ExternalWorkspaceTrustGate() {
   const { t } = useI18n();
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [request, setRequest] = useState<ExternalWorkspaceTrustRequest | null>(null);
   const [isSaving, setSaving] = useState(false);
   const labels = t.externalAgents.workspaceTrust;
@@ -65,7 +68,11 @@ export function ExternalWorkspaceTrustGate() {
       targetId: request.targetId,
       environmentId: request.environmentId,
     })
-      .then(() => settleExternalWorkspaceTrust(true))
+      .then(() => {
+        // Settings lists the grants and may hold the list from before this one.
+        void queryClient.invalidateQueries({ queryKey: WORKSPACE_TRUST_KEY });
+        settleExternalWorkspaceTrust(true);
+      })
       .catch((error: unknown) => toast(resolveApiErrorMessage(error, labels.saveFailed), 'error'))
       .finally(() => setSaving(false));
   };

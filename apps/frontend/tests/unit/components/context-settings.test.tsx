@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from 'bun:test';
 
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 
 import { ContextSettings } from '../../../src/components/settings/ContextSettings';
 import { DEFAULT_CONTEXT_SETTINGS } from '../../../src/hooks/use-global-settings';
@@ -55,6 +55,27 @@ describe('ContextSettings', () => {
     expect(screen.getByRole('spinbutton', { name: 'Critical threshold' })).toHaveValue(97);
     expect(screen.queryByText(/hard stop/i)).toBeNull();
     expect(screen.getByText(/The chat is not stopped/)).toBeInTheDocument();
+  });
+
+  // The owner may answer a commit with another number; leaving the field must not send it again.
+  it('commits a typed threshold once', () => {
+    const props = renderSettings();
+    const field = screen.getByRole('spinbutton', { name: 'Critical threshold' });
+
+    fireEvent.change(field, { target: { value: '80' } });
+    fireEvent.blur(field);
+
+    expect(props.setHardStopThreshold).toHaveBeenCalledTimes(1);
+  });
+
+  it('commits a number outside the range on leaving the field', () => {
+    const props = renderSettings();
+    const field = screen.getByRole('spinbutton', { name: 'Critical threshold' });
+
+    fireEvent.change(field, { target: { value: '12' } });
+    fireEvent.blur(field);
+
+    expect(props.setHardStopThreshold).toHaveBeenCalledWith(0.5);
   });
 
   it('updates compaction behavior through the provided setter', async () => {

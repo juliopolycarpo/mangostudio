@@ -24,6 +24,7 @@ import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type {
   ExternalAgentDescriptor,
   ExternalAgentTargetId,
+  ExternalAgentUnavailableReason,
   ExternalNativeSession,
 } from '@mangostudio/shared/external-agents';
 import { EXTERNAL_AGENT_TARGET_IDS } from '@mangostudio/shared/external-agents/values';
@@ -42,6 +43,8 @@ import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { ApiError } from '@/lib/utils';
 import { listExternalNativeSessions } from '@/services/external-agent-service';
+
+import { externalUnavailableText } from './external-unavailable-text';
 
 export interface ExternalSessionPickerProps {
   readonly environmentId: string;
@@ -104,6 +107,9 @@ export function ExternalSessionPicker({
               environmentId={environmentId}
               targetId={targetId}
               canList={descriptor.capabilities.sessionListing}
+              missingReason={
+                descriptor.installed ? undefined : (descriptor.unavailableReason ?? 'not-installed')
+              }
               filter={filter}
               reloadToken={reloadToken}
               adoptingId={adoptingId}
@@ -126,6 +132,7 @@ function TargetGroup({
   environmentId,
   targetId,
   canList,
+  missingReason,
   filter,
   reloadToken,
   adoptingId,
@@ -140,6 +147,8 @@ function TargetGroup({
    * genuinely has nothing to show and is never asked.
    */
   canList: boolean;
+  /** Why the agent is not there to ask, when it is not installed. */
+  missingReason: ExternalAgentUnavailableReason | undefined;
   /** The one folder to list, or `undefined` for the whole machine. */
   filter: string | undefined;
   reloadToken: number;
@@ -178,7 +187,11 @@ function TargetGroup({
 
       {!canList ? (
         <p className="text-xs text-fg-muted">
-          {targetId === 'claude' ? labels.unsupportedClaude : labels.unsupported}
+          {missingReason
+            ? externalUnavailableText(missingReason, t)
+            : targetId === 'claude'
+              ? labels.unsupportedClaude
+              : labels.unsupported}
         </p>
       ) : listing.isPending ? (
         <div className="flex items-center gap-2 text-xs text-fg-muted">

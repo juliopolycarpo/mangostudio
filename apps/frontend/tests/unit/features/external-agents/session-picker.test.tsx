@@ -14,6 +14,7 @@ import type {
   ExternalNativeSession,
 } from '@mangostudio/shared/external-agents';
 import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
+import { en } from '@mangostudio/shared/i18n';
 
 import { ApiError } from '../../../../src/lib/utils';
 import { externalAgentDescriptor } from '../../../support/fixtures/external-agent-descriptor';
@@ -105,6 +106,19 @@ describe('external session picker', () => {
     // Cursor one, because the vendor has no title to be missing.
     await waitFor(() => expect(screen.getAllByText('/work/repo')).toHaveLength(2));
     expect(screen.queryByText(/untitled session/i)).not.toBeInTheDocument();
+  });
+
+  it('says an agent is not installed rather than that it publishes no list', async () => {
+    renderPicker({
+      agents: [
+        externalAgentDescriptor({ targetId: 'codex', installed: false, authState: 'unknown' }),
+      ],
+    });
+
+    expect(
+      await screen.findByText(en.externalAgents.unavailable['not-installed'])
+    ).toBeInTheDocument();
+    expect(screen.queryByText(en.externalAgents.sessions.unsupported)).not.toBeInTheDocument();
   });
 
   it('falls back to the preview when Codex reports no thread name', async () => {

@@ -220,7 +220,20 @@ describe('ToolParameterField number editing', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  for (const value of ['', '1', '601', '1e999']) {
+  for (const [draft, saved] of [
+    ['0', 5],
+    ['1', 5],
+    ['601', 600],
+  ] as const) {
+    it(`saves the nearest limit, ${saved}, for ${draft}`, () => {
+      const { input, onChange } = renderNumber();
+      fireEvent.change(input, { target: { value: draft } });
+      fireEvent.blur(input);
+      expect(onChange.mock.calls).toEqual([[saved]]);
+    });
+  }
+
+  for (const value of ['', '1e999']) {
     it(`restores the effective value without saving invalid draft ${JSON.stringify(value)}`, () => {
       const { input, onChange } = renderNumber();
       fireEvent.change(input, { target: { value } });

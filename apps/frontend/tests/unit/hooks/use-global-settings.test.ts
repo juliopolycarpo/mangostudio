@@ -296,6 +296,41 @@ describe('useGlobalSettings', () => {
     );
   });
 
+  it.each([
+    ['Critical below both', [85, 92, 97], 'setContextHardStopThreshold', 80, [80, 80, 80]],
+    ['Critical at the minimum', [85, 92, 97], 'setContextHardStopThreshold', 50, [50, 50, 50]],
+    ['Warning above both', [60, 60, 60], 'setContextWarningThreshold', 70, [70, 70, 70]],
+    ['Danger below Warning', [60, 70, 80], 'setContextDangerThreshold', 55, [55, 55, 80]],
+    ['an edit already in order', [60, 70, 80], 'setContextDangerThreshold', 75, [60, 75, 80]],
+  ] as const)(
+    'keeps the edited context threshold and pushes the others: %s',
+    async (_case, [warning, danger, critical], setter, typed, expected) => {
+      mockGet.mockResolvedValue(
+        mockQueryResult({
+          ...DEFAULT_APP_SETTINGS,
+          contextSettings: {
+            ...DEFAULT_APP_SETTINGS.contextSettings,
+            warningThreshold: warning / 100,
+            dangerThreshold: danger / 100,
+            hardStopThreshold: critical / 100,
+          },
+        })
+      );
+      const { result } = renderHook(() => useGlobalSettings());
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      act(() => result.current[setter](typed / 100));
+
+      await waitFor(() => {
+        const { warningThreshold, dangerThreshold, hardStopThreshold } =
+          result.current.contextSettings;
+        expect([warningThreshold, dangerThreshold, hardStopThreshold]).toEqual(
+          expected.map((percent) => percent / 100)
+        );
+      });
+    }
+  );
+
   it('persists prompt updates through the app settings mutation', async () => {
     const { result } = renderHook(() => useGlobalSettings());
 

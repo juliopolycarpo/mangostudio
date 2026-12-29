@@ -98,7 +98,7 @@ describe('ToolSettingsRow', () => {
     expect(body).toEqual({ parameters: { timeout: 100 } });
   });
 
-  it('does not flush an unfinished numeric draft on unmount', async () => {
+  it('does not flush an emptied numeric field on unmount', async () => {
     const { unmount } = render(
       <ToolSettingsRow
         descriptor={{
@@ -118,7 +118,7 @@ describe('ToolSettingsRow', () => {
       />
     );
     useFakeTimers();
-    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '1' } });
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '' } });
     unmount();
     await act(async () => {
       await advanceTimersByTimeAsync(400);
