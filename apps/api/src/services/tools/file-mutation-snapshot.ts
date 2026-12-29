@@ -13,6 +13,7 @@ import type { FileCheckpointRowSource } from '../../db/types';
 import { getConfig } from '../../lib/config';
 import { createKeyedLock } from '../../lib/keyed-lock';
 import { createDiagnosticLogger } from '../../lib/logger';
+import { enforceChatRetention } from '../../modules/file-checkpoints/application/enforce-chat-retention';
 import {
   messageStagedUsage,
   stagedCaptureLimit,
@@ -27,7 +28,6 @@ import {
   storeCheckpointBlobStream,
 } from '../../modules/file-checkpoints/infrastructure/checkpoint-blob-store';
 import {
-  enforceChatRetention,
   findCheckpointRow,
   insertCheckpointRow,
   updateCheckpointAfterHash,

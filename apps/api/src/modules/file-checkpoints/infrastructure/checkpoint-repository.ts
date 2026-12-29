@@ -8,11 +8,7 @@ import type {
 } from '../../../db/types';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { pathWithAbove, separatorOf } from '../domain/nested-paths';
-import { checkpointBlobSize, deleteCheckpointBlobIfUnreferenced } from './checkpoint-blob-store';
-import { deleteMessageUncheckpointedSources } from './uncheckpointed-source-repository';
-
-const MAX_CHECKPOINT_MESSAGES_PER_CHAT = 50;
-const MAX_CHECKPOINT_BYTES_PER_CHAT = 256 * 1024 * 1024;
+import { deleteCheckpointBlobIfUnreferenced } from './checkpoint-blob-store';
 
 const logger = createDiagnosticLogger('checkpoint-repository');
 
@@ -185,73 +181,4 @@ export async function releaseCheckpointBlobs(
     }
   }
   return left;
-}
-
-/**
- * Drops a chat's oldest checkpointed messages until it is within the message
- * and byte limits. It checks the size of every blob the chat has, so call it
- * once after a batch of rows, not after each one.
- *
- * A message `isBeingWritten` accepts is never dropped, even when it alone passes
- * a limit: its later mutations would open new rows, and a revert would then
- * restore only those files. The first write of a later turn can drop it.
- */
-export async function enforceChatRetention(
-  db: Kysely<Database>,
-  chatId: string,
-  isBeingWritten: (messageId: string) => boolean
-): Promise<void> {
-  // Every message, reverted or not: reverted rows still pin blobs on disk, so
-  // leaving them out would make the byte budget unreclaimable.
-  const messages = await db
-    .selectFrom('file_checkpoints')
-    .select('messageId')
-    .where('chatId', '=', chatId)
-    .groupBy('messageId')
-    .orderBy((eb) => eb.fn.min('createdAt'))
-    .orderBy((eb) => eb.fn.min('id'))
-    .execute();
-  const excess = Math.max(0, messages.length - MAX_CHECKPOINT_MESSAGES_PER_CHAT);
-  const evictable = messages.filter(({ messageId }) => !isBeingWritten(messageId));
-
-  for (const { messageId } of evictable.slice(0, excess)) {
-    await deleteMessageCheckpoints(db, chatId, messageId);
-  }
-  for (const { messageId } of evictable.slice(excess)) {
-    if ((await sumChatBlobBytes(db, chatId)) <= MAX_CHECKPOINT_BYTES_PER_CHAT) break;
-    await deleteMessageCheckpoints(db, chatId, messageId);
-  }
-}
-
-async function sumChatBlobBytes(db: Kysely<Database>, chatId: string): Promise<number> {
-  const keys = await listChatCheckpointBlobKeys(db, chatId);
-  let totalBytes = 0;
-  for (const blobKey of keys) totalBytes += checkpointBlobSize(blobKey);
-  return totalBytes;
-}
-
-async function deleteMessageCheckpoints(
-  db: Kysely<Database>,
-  chatId: string,
-  messageId: string
-): Promise<void> {
-  // Every row for the message, not just the revertable ones: the delete below is
-  // unfiltered, so any blob left out here would be orphaned on disk forever.
-  const rows = await db
-    .selectFrom('file_checkpoints')
-    .select('blobKey')
-    .where('chatId', '=', chatId)
-    .where('messageId', '=', messageId)
-    .where('blobKey', 'is not', null)
-    .execute();
-  const blobKeys = [...new Set(rows.map((r) => r.blobKey).filter((k): k is string => !!k))];
-  await db
-    .deleteFrom('file_checkpoints')
-    .where('chatId', '=', chatId)
-    .where('messageId', '=', messageId)
-    .execute();
-  // The uncheckpointed sources exist to qualify this manifest. Once it is gone
-  // there is no revert left for them to qualify, so they go with it.
-  await deleteMessageUncheckpointedSources(db, chatId, messageId);
-  await releaseCheckpointBlobs(db, blobKeys);
 }
