@@ -65,6 +65,34 @@ describe('discoverLibraryResources', () => {
     expect(resources.map(({ key }) => key)).toEqual(['skill:gh', 'subagent:gh']);
   });
 
+  it('counts a rule under the generated header as the version of its source', async () => {
+    const text = '# Rules';
+    const source = join(root, 'AGENTS.md');
+    const rules = join(root, 'rules');
+    mkdirSync(rules);
+    writeFileSync(source, text);
+    writeFileSync(
+      join(rules, 'global.mdc'),
+      `---\ndescription: "Rules"\nalwaysApply: true\n---\n\n${text}`
+    );
+
+    const { resources } = await discoverLibraryResources(getDb(), 'library-user', {
+      cache: new LibraryCache(),
+      // Cursor's rules location resolves on Linux alone, so the answer is the
+      // same on every host that runs this.
+      pathEnv: { ...fixturePathEnv(), platform: 'linux' },
+      settings: withLibraryLocations(DEFAULT_APP_SETTINGS, DEFAULT_PROFILE_ID, {
+        home: { 'mango-instructions': true, 'cursor-rules': true },
+        workspace: {},
+      }),
+      locationPathOverrides: { 'mango-instructions': source, 'cursor-rules': rules },
+    });
+
+    const instruction = resources.find(({ key }) => key === 'instruction:global');
+    expect(instruction?.instances).toHaveLength(2);
+    expect(instruction?.divergence).toBe('uniform');
+  });
+
   it('always enables MangoStudio native locations even when a malformed map disables them', () => {
     const enabled = enabledLibraryLocations(
       { home: { 'mango-skills': false, 'mango-agents': false }, workspace: {} },
