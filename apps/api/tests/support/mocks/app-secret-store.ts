@@ -1,10 +1,17 @@
 import { replaceOsKeychainForTest } from '../../../src/services/secret-store/store';
 import { InMemorySecretStore } from './mock-secret-store';
 
-/** A keychain that keeps what it holds but can refuse to store or to remove. */
+/** A keychain that keeps what it holds but can refuse to read, store or remove. */
 export class RefusableSecretStore extends InMemorySecretStore {
+  /** Every read fails, as on a locked keychain. */
+  locked = false;
   refusesWrites = false;
   refusesRemovals = false;
+
+  override getSecret(...args: Parameters<InMemorySecretStore['getSecret']>) {
+    if (this.locked) return Promise.reject(new Error('the keychain is locked'));
+    return super.getSecret(...args);
+  }
 
   override setSecret(...args: Parameters<InMemorySecretStore['setSecret']>): Promise<void> {
     if (this.refusesWrites) return Promise.reject(new Error('the keychain is read-only'));

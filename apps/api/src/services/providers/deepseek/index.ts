@@ -1,5 +1,3 @@
-import type { SecretMetadataRow } from '@mangostudio/shared/types';
-
 import { selectConnectorRowsForModel } from '../core/connector-model-rows';
 import { listModelsFromSources, withModelCache } from '../core/model-cache';
 import { createProviderLifecycle } from '../core/provider-lifecycle';
@@ -54,23 +52,17 @@ export async function resolveClientConfig(
 }
 
 const listModelsWithCache = withModelCache(
-  async (userId: string): Promise<ModelInfo[]> => {
-    await secretService.syncConfigFileConnectors(userId);
-    const rows = await secretService.listMeta('deepseek', userId);
-
-    return listModelsFromSources(
-      rows.filter((row) => row.configured).map((row) => ({ ...row, connectorIds: [row.id] })),
-      listConnectorModels,
-      getDeepSeekFallbackModels
-    );
-  },
+  async (userId: string): Promise<ModelInfo[]> =>
+    listModelsFromSources(
+      await secretService.listUsableConnectors(userId),
+      fetchDeepSeekModels,
+      ({ name }, err) => {
+        console.warn(`[deepseek] Failed to list models of connector "${name}":`, err);
+        return getDeepSeekFallbackModels();
+      }
+    ),
   { ttl: 3_600_000, fallback: [] }
 );
-
-async function listConnectorModels(row: SecretMetadataRow): Promise<ModelInfo[]> {
-  const apiKey = await secretService.resolveSecretValue(row);
-  return apiKey ? fetchDeepSeekModels({ apiKey, baseUrl: row.baseUrl }) : [];
-}
 
 interface PreparedDeepSeekRuntime {
   readonly apiKey: string;
