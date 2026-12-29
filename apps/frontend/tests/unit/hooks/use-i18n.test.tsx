@@ -184,6 +184,21 @@ describe('I18nProvider', () => {
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('en');
   });
 
+  it('follows the language another tab chose', async () => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
+    const { store, ptLoader } = storeWithFakePtLoader();
+    renderProbe(store);
+
+    localStorage.setItem(LOCALE_STORAGE_KEY, 'pt-BR');
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: LOCALE_STORAGE_KEY }));
+    });
+    ptLoader.resolveNext(ptBR);
+    await settle();
+
+    expect(shown()).toEqual({ text: ptBR.auth.loginButton, locale: 'pt-BR' });
+  });
+
   it('applies only the latest switch when an earlier one resolves after it', async () => {
     localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
     const { store, ptLoader } = storeWithFakePtLoader();
