@@ -382,7 +382,7 @@ describe('ChatGPT connector lifecycle E2E', () => {
     );
     expect(getChatGptOAuthStatus(harness.user.id, first.sessionId).status).toBe('pending');
 
-    now = first.expiresAt + 1;
+    now += 300_001;
     expect(getChatGptOAuthStatus(harness.user.id, first.sessionId, { now: () => now }).status).toBe(
       'expired'
     );

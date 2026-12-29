@@ -232,8 +232,6 @@ export type StartChatGptOAuthBody = Static<typeof StartChatGptOAuthBodySchema>;
 export const StartChatGptOAuthResponseSchema = Type.Object({
   sessionId: Type.String(),
   authorizeUrl: Type.String(),
-  /** Unix epoch ms when the OAuth session (and its loopback server) expires. */
-  expiresAt: Type.Number(),
 });
 
 export type StartChatGptOAuthResponse = Static<typeof StartChatGptOAuthResponseSchema>;

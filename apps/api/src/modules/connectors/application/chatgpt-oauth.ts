@@ -143,7 +143,6 @@ export async function startChatGptOAuth(
   const { verifier, challenge } = await createPkcePair();
   const state = createOAuthState();
   const sessionId = randomUUID();
-  const expiresAt = now() + SESSION_TTL_MS;
 
   const session: ChatGptOAuthSession = {
     id: sessionId,
@@ -151,7 +150,7 @@ export async function startChatGptOAuth(
     connectorName,
     targetConnectorId,
     status: 'pending',
-    expiresAt,
+    expiresAt: now() + SESSION_TTL_MS,
     loopback: startChatGptLoopbackServer({
       expectedState: state,
       ttlMs: SESSION_TTL_MS,
@@ -193,7 +192,6 @@ export async function startChatGptOAuth(
       challenge,
       redirectUri: chatGptRedirectUri(session.loopback.port),
     }),
-    expiresAt,
   };
 }
 
