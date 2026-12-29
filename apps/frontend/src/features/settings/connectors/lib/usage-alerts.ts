@@ -45,7 +45,9 @@ export function detectUsageAlerts(
   threshold: UsageAlertThreshold
 ): { events: UsageAlertEvent[]; next: UsageAlertState } {
   const events: UsageAlertEvent[] = [];
-  const next = new Map<string, WindowObservation>();
+  // A refresh can come without a connector's usage: what was last seen still stands,
+  // or the alert would fire again when it returns.
+  const next = new Map<string, WindowObservation>(previous);
 
   for (const connector of connectors) {
     if (!connector.usage) continue;

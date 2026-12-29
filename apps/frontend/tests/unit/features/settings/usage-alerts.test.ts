@@ -59,6 +59,21 @@ describe('detectUsageAlerts', () => {
     expect(second.events).toEqual([]);
   });
 
+  it('does not repeat an alert when the usage is missing once in between', () => {
+    const exhausted = [chatgptConnector('c1', { primary: 100 })];
+    const first = detectUsageAlerts(EMPTY_USAGE_ALERT_STATE, exhausted, 90);
+    const missing = detectUsageAlerts(
+      first.next,
+      [{ ...chatgptConnector('c1', {}), usage: undefined }],
+      90
+    );
+
+    expect(detectUsageAlerts(missing.next, exhausted, 90).events).toEqual([]);
+    // The reset is still seen across the gap.
+    const reset = detectUsageAlerts(missing.next, [chatgptConnector('c1', { primary: 5 })], 90);
+    expect(reset.events.map((event) => event.kind)).toEqual(['reset']);
+  });
+
   it('re-arms after the window dips below the threshold', () => {
     let state = detectUsageAlerts(
       EMPTY_USAGE_ALERT_STATE,
