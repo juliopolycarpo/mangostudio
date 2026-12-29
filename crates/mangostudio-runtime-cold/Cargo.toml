@@ -44,6 +44,8 @@ rmcp = { version = "=3.16.0", default-features = false, features = [
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Reads one setting of Codex's `config.toml` to know where it keeps its credentials.
+toml = { version = "1.1", default-features = false, features = ["std", "parse", "serde"] }
 sha2.workspace = true
 sse-stream = "0.2"
 tokio = { version = "1.53.3", default-features = false, features = [

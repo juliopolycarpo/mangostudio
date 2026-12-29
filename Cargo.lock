@@ -1484,6 +1484,7 @@ dependencies = [
  "sse-stream",
  "tokio",
  "tokio-util",
+ "toml",
  "webpki-roots",
 ]
 

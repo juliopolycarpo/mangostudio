@@ -51,6 +51,17 @@ pub enum AgentAuthDefinition {
         /// definite signed-out verdict.
         unknown_when_missing: bool,
     },
+    /// A credential file the CLI writes only while a setting in its own TOML config
+    /// is absent or `"file"`. With any other value the credentials are in the OS
+    /// keyring, so a missing file is no verdict.
+    FileUnlessStoredElsewhere {
+        /// The credential file's name, under the CLI's config home.
+        file_name: &'static str,
+        /// The config file's name, under the CLI's config home.
+        config_name: &'static str,
+        /// The top-level setting that names the store.
+        store_key: &'static str,
+    },
     /// A key inside the CLI's own JSON config.
     ConfigKey {
         /// The config file's name, under the CLI's config home.
@@ -218,9 +229,11 @@ pub const CODEX_AGENT_CLI_DEFINITION: ExternalAgentCliDefinition = ExternalAgent
         keep_unparsed_version: true,
         ..RuntimeDefinition::new(RuntimeId::Codex, &["codex"], parse_codex_version)
     },
-    auth: AgentAuthDefinition::File {
+    // The setting takes `file` (the default), `keyring` or `auto`.
+    auth: AgentAuthDefinition::FileUnlessStoredElsewhere {
         file_name: "auth.json",
-        unknown_when_missing: false,
+        config_name: "config.toml",
+        store_key: "cli_auth_credentials_store",
     },
 };
 
@@ -478,25 +491,5 @@ mod tests {
             ),
             "expected NotProbed: the credentials live in the OS keyring"
         );
-    }
-
-    #[test]
-    fn claude_auth_is_unknown_when_missing_but_codex_is_not() {
-        let AgentAuthDefinition::File {
-            unknown_when_missing: claude_unknown,
-            ..
-        } = CLAUDE_AGENT_CLI_DEFINITION.auth
-        else {
-            panic!("claude uses a file auth definition")
-        };
-        let AgentAuthDefinition::File {
-            unknown_when_missing: codex_unknown,
-            ..
-        } = CODEX_AGENT_CLI_DEFINITION.auth
-        else {
-            panic!("codex uses a file auth definition")
-        };
-        assert!(claude_unknown);
-        assert!(!codex_unknown);
     }
 }
