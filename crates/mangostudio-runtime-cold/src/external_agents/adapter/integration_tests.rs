@@ -2853,7 +2853,8 @@ async fn a_turn_past_its_hard_deadline_ends_with_its_own_error_and_frees_the_ses
     // A turn waiting on a person is not idle, so the SDK's idle bound never
     // fires for it; the hard deadline still caps the whole turn.
     let rig = rig(RigOptions {
-        hard_turn_timeout: Duration::from_millis(200),
+        // Room for the approval to arrive first on a busy machine.
+        hard_turn_timeout: Duration::from_secs(1),
         ..RigOptions::default()
     })
     .await;

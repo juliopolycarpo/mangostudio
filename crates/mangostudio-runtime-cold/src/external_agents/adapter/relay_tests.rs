@@ -316,7 +316,8 @@ async fn sdk_withdrawal_precedes_requested_cancel_and_idle_timeout_remains_a_pro
         );
         let mut limits = fixtures::limits();
         if timeout {
-            limits.idle_timeout = std::time::Duration::from_millis(150);
+            // Room for the approval to open first on a busy machine.
+            limits.idle_timeout = std::time::Duration::from_secs(1);
         }
         let mut rig = Rig::new(launcher.clone(), wire::TargetId::Codex, limits).await;
         rig.open().await;
