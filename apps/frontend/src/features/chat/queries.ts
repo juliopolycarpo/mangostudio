@@ -250,8 +250,9 @@ export function useChatOverviewQuery() {
 }
 
 /** What deleting the chat removes beyond its messages. Read anew each time the question is asked. */
-export function useChatDeletionPreviewQuery(chatId: string) {
+export function useChatDeletionPreviewQuery(chatId: string, enabled: boolean) {
   return useQuery({
+    enabled,
     queryKey: chatKeys.deletionPreview(chatId),
     queryFn: () => unwrapApi(client.api.chats({ id: chatId })['deletion-preview'].get()),
     staleTime: 0,

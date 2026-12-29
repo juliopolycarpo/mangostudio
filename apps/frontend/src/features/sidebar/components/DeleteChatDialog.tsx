@@ -27,7 +27,8 @@ export function DeleteChatDialog({
 }: DeleteChatDialogProps) {
   const { t } = useI18n();
   const plural = usePlural();
-  const imageCount = useChatDeletionPreviewQuery(chatId).data?.imageCount;
+  // Off once the delete is sent: the hub announces it, and a re-read would 404.
+  const imageCount = useChatDeletionPreviewQuery(chatId, !isPending).data?.imageCount;
 
   let images: string | null = t.chat.deleteImagesAny;
   if (imageCount === 0) images = null;

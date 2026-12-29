@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import type { Chat } from '@mangostudio/shared/chat';
 import { en } from '@mangostudio/shared/i18n';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { type QueryClient, useQueryClient } from '@tanstack/react-query';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 
@@ -51,7 +52,10 @@ const CHATS = [
   }),
 ];
 
-function renderSidebar(overrides: Partial<React.ComponentProps<typeof Sidebar>> = {}) {
+function renderSidebar(
+  overrides: Partial<React.ComponentProps<typeof Sidebar>> = {},
+  beside?: React.ReactNode
+) {
   const props = {
     currentPage: 'chat' as const,
     onNavigate: jest.fn(),
@@ -66,7 +70,12 @@ function renderSidebar(overrides: Partial<React.ComponentProps<typeof Sidebar>> 
     onNewChat: jest.fn(),
     ...overrides,
   };
-  const result = render(<Sidebar {...props} />);
+  const result = render(
+    <>
+      <Sidebar {...props} />
+      {beside}
+    </>
+  );
   return { ...result, props };
 }
 
@@ -534,6 +543,31 @@ describe('deleting a chat', () => {
     ).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete chat' }));
     await waitFor(() => expect(props.onDeleteChat).toHaveBeenCalledWith('c3'));
+  });
+
+  // The hub announces the delete, which re-reads every chat query still active.
+  it('asks nothing more about a chat once its delete was sent', async () => {
+    fetchScenario.respondWithJson('GET', PREVIEW_PATH, { body: { imageCount: 1 } });
+    let client: QueryClient | undefined;
+    function ClientProbe() {
+      client = useQueryClient();
+      return null;
+    }
+    const deletion = Promise.withResolvers<void>();
+    renderSidebar({ onDeleteChat: () => deletion.promise }, <ClientProbe />);
+    const dialog = openDeleteFor('Ancient refactor');
+    await within(dialog).findByText(/1 image made in it/);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete chat' }));
+    await act(async () => {
+      await client?.invalidateQueries({ queryKey: ['chats'] });
+    });
+
+    expect(fetchScenario.fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      deletion.resolve();
+      await deletion.promise;
+    });
   });
 
   it('puts the dialog outside the sliding panel, whose transform would capture it', () => {
