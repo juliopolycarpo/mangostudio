@@ -28,7 +28,7 @@ export async function createMessageUseCase(
 ): Promise<void> {
   await assertChatOwnership(input.chatId, input.userId, db);
 
-  const storedAt = await insertMessage(
+  await insertMessage(
     {
       id: input.id,
       chatId: input.chatId,
@@ -43,11 +43,13 @@ export async function createMessageUseCase(
       styleParams: input.styleParams,
       interactionMode: input.interactionMode,
     },
-    db
+    db,
+    // The caller states when it was written, which can be long ago for an imported chat.
+    { keepTimestamp: true }
   );
 
   // No feed row: a message written straight through this route is not a turn
   // anything ran, so there is nothing to describe. The chat list is still owed
   // its signal, and the helper that moves the timestamp sends it.
-  await updateChatAfterTurn(input.chatId, input.userId, storedAt, db);
+  await updateChatAfterTurn(input.chatId, input.userId, input.timestamp, db);
 }

@@ -15,6 +15,7 @@ import {
   persistTextTurnStart,
   persistUserMessage,
 } from '../../../../src/modules/generation/infrastructure/conversation-persistence';
+import { createMessageUseCase } from '../../../../src/modules/messages/application/create-message';
 import {
   insertMessage,
   listByChatId,
@@ -156,6 +157,28 @@ describe('message order after the clock is set back', () => {
     );
 
     expect(stored).toBe(BEFORE_CORRECTION);
+  });
+
+  it('keeps the time a caller of the messages API gives, in whatever order they arrive', async () => {
+    const { userId, chatId } = await chatWithOlderMessage();
+
+    await createMessageUseCase(
+      {
+        id: generateId(),
+        chatId,
+        userId,
+        role: 'user',
+        text: 'imported',
+        timestamp: AFTER_CORRECTION,
+        interactionMode: 'chat',
+      },
+      getDb()
+    );
+
+    expect(await newestPage(chatId)).toEqual([
+      ['imported', AFTER_CORRECTION],
+      ['before', BEFORE_CORRECTION],
+    ]);
   });
 
   it('reads the newest timestamp of the chat with one index seek', async () => {

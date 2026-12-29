@@ -194,7 +194,7 @@ function sliceRowsAfterCompactionBoundary<T extends { parts: string | null }>(ro
  *
  * `keepTimestamp` stores `data.timestamp` as given, for a row that belongs at that place:
  * a compaction summary sits after what it covers, not after what was sent while it was
- * written.
+ * written, and a message created through the API at the time its caller gave.
  *
  * @example const askedAt = await insertMessage(question, trx);
  */
