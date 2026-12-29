@@ -43,9 +43,12 @@ void mock.module('../../../src/features/chat/services/chat-title', () => ({
   generateChatTitleSuggestion: mockGenerateChatTitle,
 }));
 
+const mockCompactChat = jest.fn();
+const mockSummarizeToNewChat = jest.fn();
+
 void mock.module('../../../src/features/chat/services/context-compaction', () => ({
-  compactChat: jest.fn(),
-  summarizeToNewChat: jest.fn(),
+  compactChat: mockCompactChat,
+  summarizeToNewChat: mockSummarizeToNewChat,
 }));
 
 void mock.module('../../../src/features/chat/queries', () => ({
@@ -2839,5 +2842,109 @@ describe('useTextGeneration — turns of two chats', () => {
     expect(page.result.current.fallbackNotice).toEqual(notice);
     await page.finish(1);
     await page.finish(0);
+  });
+});
+
+describe('useTextGeneration — compaction and summaries stay with their chat', () => {
+  beforeEach(() => {
+    mockCompactChat.mockReset();
+    mockSummarizeToNewChat.mockReset();
+  });
+
+  /** A page whose compactions and summaries stay open until the test ends them. */
+  function openSummaryPage() {
+    const compaction = createDeferred<{ chatId: string }>();
+    const summaries = new Map<string, ReturnType<typeof createDeferred<{ chatId: string }>>>();
+    mockCompactChat.mockImplementation(() => compaction.promise);
+    mockSummarizeToNewChat.mockImplementation((chatId: string) => {
+      const summary = createDeferred<{ chatId: string }>();
+      summaries.set(chatId, summary);
+      return summary.promise;
+    });
+    const setCurrentChatId = jest.fn();
+    const props = makeProps();
+    const view = renderHook(
+      ({ openChatId }: { openChatId: string }) =>
+        useTextGeneration({
+          ...props,
+          chats: {
+            ...props.chats,
+            currentChatId: openChatId,
+            currentChat: {
+              id: openChatId,
+              title: `${openChatId} title`,
+            } as TextGenerationProps['chats']['currentChat'],
+            setCurrentChatId,
+          },
+          currentChatId: openChatId,
+        }),
+      { initialProps: { openChatId: 'chat-1' } }
+    );
+    return { ...view, compaction, summaries, setCurrentChatId };
+  }
+
+  it('holds sends in the compacted chat only', async () => {
+    const page = openSummaryPage();
+    let done: Promise<void> | undefined;
+    act(() => {
+      done = page.result.current.handleCompactCurrentChat();
+    });
+    expect(page.result.current.isContextActionPending, 'compacting chat-1').toBe(true);
+
+    page.rerender({ openChatId: 'chat-2' });
+    expect(page.result.current.isContextActionPending, 'chat-2 held by chat-1').toBe(false);
+
+    page.rerender({ openChatId: 'chat-1' });
+    expect(page.result.current.isContextActionPending, 'chat-1 let go early').toBe(true);
+    await act(async () => {
+      page.compaction.resolve({ chatId: 'chat-1' });
+      await done;
+    });
+    expect(page.result.current.isContextActionPending).toBe(false);
+  });
+
+  it('opens the summarized chat when the user is still in the summarized one', async () => {
+    const page = openSummaryPage();
+    let done: Promise<string | undefined> | undefined;
+    act(() => {
+      done = page.result.current.handleStartSummarizedChat();
+    });
+
+    let leftTitle: string | undefined = 'unset';
+    await act(async () => {
+      page.summaries.get('chat-1')?.resolve({ chatId: 'summary-1' });
+      leftTitle = await done;
+    });
+
+    expect(page.setCurrentChatId.mock.calls).toEqual([['summary-1']]);
+    expect(leftTitle).toBeUndefined();
+  });
+
+  it('summarizes two chats at once, and leaves the user where they went', async () => {
+    const page = openSummaryPage();
+    let first: Promise<string | undefined> | undefined;
+    let second: Promise<string | undefined> | undefined;
+    act(() => {
+      first = page.result.current.handleStartSummarizedChat();
+    });
+    page.rerender({ openChatId: 'chat-2' });
+    act(() => {
+      second = page.result.current.handleStartSummarizedChat();
+    });
+
+    let leftTitle: string | undefined;
+    await act(async () => {
+      page.summaries.get('chat-1')?.resolve({ chatId: 'summary-1' });
+      leftTitle = await first;
+    });
+
+    expect(page.setCurrentChatId, 'the app left chat-2').not.toHaveBeenCalled();
+    expect(leftTitle).toBe('chat-1 title');
+    expect(page.result.current.isContextActionPending, 'chat-2 let go by chat-1').toBe(true);
+    await act(async () => {
+      page.summaries.get('chat-2')?.resolve({ chatId: 'summary-2' });
+      await second;
+    });
+    expect(page.setCurrentChatId.mock.calls).toEqual([['summary-2']]);
   });
 });

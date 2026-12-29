@@ -298,6 +298,7 @@ export const messages: CoreMessages = {
       compactPending: 'Compacting…',
       compactedSuccess: 'Chat compacted',
       summarizedChatSuccess: 'Summarized chat started',
+      summarizedChatReady: 'Summarized chat started from “{title}”',
       compactFailed: 'Failed to compact chat',
       summarizedChatFailed: 'Failed to start summarized chat',
     },

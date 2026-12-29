@@ -49,7 +49,7 @@ interface ChatPageProps {
   contextSettings: ContextSettings;
   isContextActionPending: boolean;
   onCompactCurrentChat: () => Promise<void>;
-  onStartSummarizedChat: () => Promise<void>;
+  onStartSummarizedChat: () => Promise<string | undefined>;
   imageToolIntent: boolean;
   onImageToolIntentChange: (active: boolean) => void;
   activeModel?: string | null;
