@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useI18n } from '@/hooks/use-i18n';
 import { useTheme } from '@/hooks/use-theme';
+import { writeClipboardText } from '@/lib/clipboard';
 import type { CodeThemeId } from '@/lib/code-themes';
 import { retryStoppedHighlights } from '@/lib/highlight-retry';
 import {
@@ -391,10 +392,10 @@ async function writeCodeToClipboard(
   codeCopiedLabel: string
 ) {
   try {
-    await navigator.clipboard.writeText(text);
+    await writeClipboardText(text);
     markCopyButtonCopied(button, pendingResetTimers, copyCodeLabel, codeCopiedLabel);
   } catch {
-    // Clipboard API can be unavailable in non-secure browser contexts.
+    // The button keeps its copy icon when the browser refuses.
   }
 }
 

@@ -12,6 +12,8 @@
 import { ClipboardAddon, type IClipboardProvider } from '@xterm/addon-clipboard';
 import type { Terminal } from '@xterm/xterm';
 
+import { writeClipboardText } from '@/lib/clipboard';
+
 const CLIPBOARD_OSC = 52;
 
 const writeOnlyClipboard: IClipboardProvider = {
@@ -20,7 +22,7 @@ const writeOnlyClipboard: IClipboardProvider = {
   // sends. The add-on passes '' for a payload it cannot decode, which must not clear the clipboard.
   writeText: async (selection: string, text) => {
     const isForClipboard = selection === '' || selection.includes('c');
-    if (isForClipboard && text !== '') await navigator.clipboard.writeText(text);
+    if (isForClipboard && text !== '') await writeClipboardText(text);
   },
 };
 
