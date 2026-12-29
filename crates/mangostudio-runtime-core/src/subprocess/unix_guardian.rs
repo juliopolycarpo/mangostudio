@@ -1687,7 +1687,7 @@ unsafe fn dup_stdio(stdin: RawFd, stdout: RawFd, stderr: RawFd) -> Result<(), ()
 unsafe fn close_except(keep: &[RawFd], descriptor_limit: RawFd) {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
-        if unsafe { close_except_with_close_range(keep, descriptor_limit) } {
+        if unsafe { close_except_on_linux(keep, descriptor_limit, close_range_raw) } {
             return;
         }
     }
@@ -1774,8 +1774,61 @@ unsafe fn close_except_with_descriptor_census(keep: &[RawFd]) -> bool {
     }
 }
 
+/// Closes by ranges, or else by the descriptors `/proc` says are open.
+///
+/// `close_range` is missing before Linux 5.9 and refused by some sandboxes, and the limit can be
+/// over a billion: walking it then takes longer than the request has. A test passes a
+/// `close_range` that fails.
+///
+/// Usage: `unsafe { close_except_on_linux(keep, limit, close_range_raw) }`
 #[cfg(any(target_os = "linux", target_os = "android"))]
-unsafe fn close_except_with_close_range(keep: &[RawFd], descriptor_limit: RawFd) -> bool {
+unsafe fn close_except_on_linux(
+    keep: &[RawFd],
+    descriptor_limit: RawFd,
+    close_range: unsafe fn(RawFd, RawFd) -> bool,
+) -> bool {
+    (unsafe { close_except_with_close_range(keep, descriptor_limit, close_range) })
+        || unsafe { close_except_with_descriptor_listing(keep) }
+}
+
+/// Closes every descriptor `/proc/self/fd` lists. Runs between `fork` and `exec`: raw system
+/// calls and stack storage only. Returns `false` when the listing cannot be read to its end.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn close_except_with_descriptor_listing(keep: &[RawFd]) -> bool {
+    let directory = unsafe {
+        libc::open(
+            c"/proc/self/fd".as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if directory < 0 {
+        return false;
+    }
+    // Its names are numbers, like the process entries of `/proc`, so the same reader serves. The
+    // listing is ordered by descriptor number, so closing one does not move the ones to come.
+    let listed = unsafe {
+        scan_proc_entries(directory, |event| {
+            if let ProcScan::Process {
+                pid: descriptor, ..
+            } = event
+                && descriptor != directory
+                && !keep.contains(&descriptor)
+            {
+                libc::close(descriptor);
+            }
+            ControlFlow::<()>::Continue(())
+        })
+    };
+    unsafe { libc::close(directory) };
+    listed.is_some()
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn close_except_with_close_range(
+    keep: &[RawFd],
+    descriptor_limit: RawFd,
+    close_range: unsafe fn(RawFd, RawFd) -> bool,
+) -> bool {
     let mut cursor = 0;
     let mut sorted = [-1; 14];
     let mut count = 0;
@@ -1804,12 +1857,12 @@ unsafe fn close_except_with_close_range(keep: &[RawFd], descriptor_limit: RawFd)
         count += 1;
     }
     for descriptor in &sorted[..count] {
-        if cursor < *descriptor && !unsafe { close_range_raw(cursor, *descriptor - 1) } {
+        if cursor < *descriptor && !unsafe { close_range(cursor, *descriptor - 1) } {
             return false;
         }
         cursor = *descriptor + 1;
     }
-    cursor >= descriptor_limit || unsafe { close_range_raw(cursor, descriptor_limit - 1) }
+    cursor >= descriptor_limit || unsafe { close_range(cursor, descriptor_limit - 1) }
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -2554,6 +2607,61 @@ mod tests {
             (Some(0), 1, b'k'),
             "expected child exit 0 with the kept pipe still writable | received exit {:?} \
              (10-12: stray read end, stray write end or stdin stayed open; 20: kept pipe closed)",
+            status.code()
+        );
+    }
+
+    /// Regression: without `close_range` every descriptor up to the limit was closed one by one,
+    /// which takes seconds per launch when the limit is large. The descriptor above the limit
+    /// passed here is one only the `/proc/self/fd` listing can find.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn without_close_range_the_open_descriptors_are_closed_from_the_listing() {
+        use std::os::fd::{AsRawFd, RawFd};
+
+        unsafe fn refused(_: RawFd, _: RawFd) -> bool {
+            false
+        }
+        const ABOVE_THE_LIMIT: RawFd = 200;
+
+        let (kept_read, kept_write) = super::pipe_cloexec().expect("kept pipe opens");
+        let (stray_read, _stray_write) = super::pipe_cloexec().expect("stray pipe opens");
+        let kept = kept_write.as_raw_fd();
+        let stray = stray_read.as_raw_fd();
+
+        // SAFETY: the child calls only async-signal-safe functions before `_exit`.
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0, "expected fork to succeed | received {pid}");
+        if pid == 0 {
+            let high = unsafe { libc::fcntl(stray, libc::F_DUPFD, ABOVE_THE_LIMIT) };
+            if high < ABOVE_THE_LIMIT {
+                unsafe { libc::_exit(9) };
+            }
+            if !unsafe { super::close_except_on_linux(&[kept], ABOVE_THE_LIMIT, refused) } {
+                unsafe { libc::_exit(8) };
+            }
+            for (status, closed) in [(10, stray), (11, high), (12, 0)] {
+                if unsafe { libc::fcntl(closed, libc::F_GETFD) } >= 0 {
+                    unsafe { libc::_exit(status) };
+                }
+            }
+            if unsafe { libc::write(kept, b"k".as_ptr().cast(), 1) } != 1 {
+                unsafe { libc::_exit(20) };
+            }
+            unsafe { libc::_exit(0) };
+        }
+        drop(kept_write);
+
+        let status = super::wait_for_guardian(pid).expect("child is reaped");
+        let mut byte = [0_u8; 1];
+        // SAFETY: `byte` is valid storage for the one byte requested.
+        let read = unsafe { libc::read(kept_read.as_raw_fd(), byte.as_mut_ptr().cast(), 1) };
+        assert_eq!(
+            (status.code(), read, byte[0]),
+            (Some(0), 1, b'k'),
+            "expected child exit 0 with the kept pipe still writable | received exit {:?} \
+             (8: listing not read; 9: no high descriptor; 10-12: stray, high or stdin stayed \
+             open; 20: kept pipe closed)",
             status.code()
         );
     }
