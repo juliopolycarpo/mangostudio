@@ -32,7 +32,7 @@ export async function readComparableHashes(
   readText: (instance: LibraryInstance) => Promise<string | undefined>
 ): Promise<ComparableScan> {
   const hashes = new Map<LibraryInstance, string>();
-  const failed: LibraryLocationDiagnostic[] = [];
+  const failedLocationIds = new Set<LibraryInstance['locationId']>();
   await Promise.all(
     entries.map(async ({ instance }) => {
       if (instance.format !== 'mdc' || !instance.valid) return;
@@ -42,7 +42,7 @@ export async function readComparableHashes(
         try {
           rule = await readText(instance);
         } catch {
-          failed.push({ locationId: instance.locationId, reason: 'unreadable' });
+          failedLocationIds.add(instance.locationId);
           return;
         }
         // A text that does not hash back to the file (cut off, a dropped BOM,
@@ -57,7 +57,10 @@ export async function readComparableHashes(
       if (known !== null) hashes.set(instance, known);
     })
   );
-  return { hashes, failed };
+  return {
+    hashes,
+    failed: Array.from(failedLocationIds, (locationId) => ({ locationId, reason: 'unreadable' })),
+  };
 }
 
 async function hashText(path: string, text: string): Promise<string> {

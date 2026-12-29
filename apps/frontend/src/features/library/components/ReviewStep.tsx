@@ -285,9 +285,12 @@ function ReviewRow({
         </div>
       )}
 
-      {write.operation === 'noop' && current && (
+      {/* It holds the winner's version, under another file hash when it is a converted copy. */}
+      {write.operation === 'noop' && winner && (
         <p className="text-fg-muted text-xs">
-          {formatMessage(l.destination.currentContent, { hash: `${hashPrefix(current)}…` })}
+          {formatMessage(l.destination.currentContent, {
+            hash: `${hashPrefix(winner.contentHash)}…`,
+          })}
         </p>
       )}
     </li>

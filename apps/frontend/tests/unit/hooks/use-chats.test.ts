@@ -65,6 +65,8 @@ const mockChatSearch = jest.fn((_text: string): ChatSearchResult => NO_SEARCH_RE
 
 /** What the delete mutation says of its latest call. */
 let deletion: { variables?: string; isError?: boolean } = {};
+/** Every chat a delete was sent for. */
+let deletedIds: string[] = [];
 
 void mock.module('../../../src/features/chat/queries', () => ({
   useChatsQuery: () => mockChatsQueryResult(),
@@ -74,6 +76,7 @@ void mock.module('../../../src/features/chat/queries', () => ({
   useCreateChatMutation: () => ({ mutateAsync: mockCreateChat }),
   useUpdateChatMutation: () => ({ mutateAsync: mockUpdateChat }),
   useDeleteChatMutation: () => ({ mutateAsync: mockDeleteChat, ...deletion }),
+  deletedChatIds: () => deletedIds,
 }));
 
 // Static imports are evaluated before any statement above runs, so the hook
@@ -303,6 +306,26 @@ describe('useChats', () => {
   });
 
   describe('deleteChat', () => {
+    it('does not move to a chat that is being deleted too', async () => {
+      const chatC = createMockChat({ id: 'chat-c', title: 'C' });
+      mockChatsQueryResult.mockReturnValue({
+        data: [CHAT_A, CHAT_B, chatC],
+        isLoading: false,
+        error: null,
+        refetch: mockLoadChats,
+      });
+      const { result } = renderHook(() => useChats());
+      act(() => result.current.selectChat(CHAT_A.id));
+      deletedIds = [CHAT_B.id];
+
+      await act(async () => {
+        await result.current.deleteChat(CHAT_A.id);
+      });
+
+      expect(result.current.currentChatId).toBe('chat-c');
+      deletedIds = [];
+    });
+
     it('calls the delete mutation', async () => {
       mockChatsQueryResult.mockReturnValue({
         data: [CHAT_A, CHAT_B],

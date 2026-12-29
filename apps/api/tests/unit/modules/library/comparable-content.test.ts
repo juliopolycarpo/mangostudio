@@ -59,11 +59,12 @@ describe('readComparableHashes', () => {
     expect(comparable).toEqual({ hashes: new Map(), failed: [] });
   });
 
-  it('reports the location when the file cannot be read', async () => {
+  it('reports a location once, however many of its files cannot be read', async () => {
     const scanned = entry(await hashOf(ruleFor('Unreadable')));
+    const other = entry(await hashOf(ruleFor('Also unreadable')));
 
     const comparable = await readComparableHashes(
-      [scanned],
+      [scanned, other],
       new FakeRuleReader(new Error('link down')).read
     );
 
