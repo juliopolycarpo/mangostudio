@@ -152,6 +152,14 @@ enviar a primeira mensagem; isso é do fluxo no navegador, e ele diz isso abrind
 o fluxo em vez de alegar que estão prontos. Veja
 [`docs/pt-br/guides/first-run.md`](../guides/first-run.md).
 
+## Tamanho dos logs
+
+Um hub em segundo plano mantém o próprio log abaixo de 10 MiB, conferindo uma vez por minuto:
+o conteúdo do arquivo passa para `<nome>.1`, substituindo o anterior, então anexe os dois a um
+relato de bug. Só ficam os logs das cinco inicializações `-d` mais recentes. No Windows, o
+`service.log` de um serviço é rotacionado quando o serviço inicia, não enquanto roda, e um
+serviço instalado por uma versão anterior passa a ter isso depois de `mangostudio service install`.
+
 ## Exemplos
 
 ```bash

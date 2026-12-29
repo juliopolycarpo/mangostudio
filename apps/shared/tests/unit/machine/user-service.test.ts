@@ -259,6 +259,20 @@ describe('Scheduled Task scripts', () => {
     );
   });
 
+  it('rotates an overgrown log before Out-File takes it for the run', () => {
+    const runner = renderScheduledTaskRunnerScript({
+      ...DEFINITION,
+      logFile: 'C:\\Users\\me\\logs\\example.log',
+    });
+
+    const rotate = runner.indexOf(
+      '-gt 10485760)) { Move-Item -Force -LiteralPath $log -Destination "$log.1" }'
+    );
+    expect(runner).toContain("$log = 'C:\\Users\\me\\logs\\example.log'; if (");
+    expect(rotate).toBeGreaterThan(-1);
+    expect(rotate).toBeLessThan(runner.indexOf('Out-File'));
+  });
+
   it('exits with the wrapped program status so a crash is not read as a clean run', () => {
     const runner = renderScheduledTaskRunnerScript(DEFINITION);
 

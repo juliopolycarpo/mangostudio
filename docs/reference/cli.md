@@ -262,6 +262,13 @@ last run is still readable. The default is the last 100 lines; `-n` takes up to
 start when it is rotated or truncated. A foreground `serve` writes to its
 terminal, so there is nothing to tail.
 
+A background hub keeps its own log below 10 MiB, checking once a minute: what the
+file held moves to `<name>.1`, replacing the one there, so attach both to a bug
+report. Only the logs of the newest five `-d` starts are kept. On Windows a
+service's `service.log` is rotated when the service starts, not while it runs,
+and a service installed by an earlier version gets this after
+`mangostudio service install`.
+
 ### env install / env update
 
 The CLI mirror of the Environments page's install flow, for the person typing
