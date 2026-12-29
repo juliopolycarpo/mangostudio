@@ -15,7 +15,7 @@ import { refuseAgentTurn } from '../../../support/providers/refuse-agent-turn';
 const USER_ID = 'user-generate-image-usage';
 const MODEL_ID = 'fake-usage-image-model';
 
-/** Makes the first image and fails the second one. */
+/** Makes the first image and loses the connection, in Bun's words, on the second one. */
 class HalfFailingImageProvider implements AIProvider {
   readonly providerType = 'openai-compatible' as const;
   private calls = 0;
@@ -27,7 +27,11 @@ class HalfFailingImageProvider implements AIProvider {
   generateImage: AIProvider['generateImage'] = () =>
     ++this.calls === 1
       ? Promise.resolve({ imageUrl: '/images/one.png' })
-      : Promise.reject(new Error('out of quota'));
+      : Promise.reject(
+          new Error(
+            'ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()'
+          )
+        );
 }
 
 const installProvider = useProviderOverride();
@@ -52,6 +56,9 @@ describe('usage of the image tool', () => {
     const outcomes = await Array.fromAsync(generateImagesForToolPlan(plan, { userId: USER_ID }));
 
     expect(outcomes.map(({ type }) => type)).toEqual(['completed', 'failed']);
+    expect(outcomes[1]).toMatchObject({
+      error: 'The connection to the model provider was lost. Try again.',
+    });
     const { providers } = getProviderObservabilityMetrics(USER_ID);
     const usage = providers.find(({ provider }) => provider === 'openai-compatible')?.usage;
     expect(usage?.imageGenerations, 'images counted for the account').toBe(1);
