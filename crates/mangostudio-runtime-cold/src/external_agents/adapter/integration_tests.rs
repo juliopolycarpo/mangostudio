@@ -4134,6 +4134,15 @@ async fn listing_a_target_without_session_listing_is_refused_by_name() {
         "expected an argument refusal | received: {:?}",
         error.details
     );
+    assert_eq!(
+        error
+            .details
+            .as_ref()
+            .and_then(|details| details.get("listing")),
+        Some(&json!("unsupported")),
+        "expected the refusal the hub answers without a 500 | received: {:?}",
+        error.details
+    );
     assert_eq!(rig.log.opens(), 0, "expected no conversation opened");
 }
 

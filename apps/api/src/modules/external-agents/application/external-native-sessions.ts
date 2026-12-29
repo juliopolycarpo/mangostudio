@@ -45,6 +45,7 @@ import type {
 import { EXTERNAL_NATIVE_SESSION_PAGE_LIMIT } from '@mangostudio/shared/external-agents';
 import {
   EXTERNAL_AGENT_LISTING_DETAIL,
+  EXTERNAL_AGENT_LISTING_UNSUPPORTED,
   EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED,
 } from '@mangostudio/shared/runtime-contract';
 import type { Kysely } from 'kysely';
@@ -303,12 +304,23 @@ export function createExternalNativeSessionService(
           { timeoutMs: LIST_TIMEOUT_MS }
         );
       } catch (error) {
-        if (!isWorkspaceRequiredRefusal(error)) throw error;
-        return {
-          ok: false,
-          code: 'workspace-required',
-          message: 'This agent lists its sessions one folder at a time.',
-        };
+        const refusal = listingRefusalOf(error);
+        if (refusal === EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED) {
+          return {
+            ok: false,
+            code: 'workspace-required',
+            message: 'This agent lists its sessions one folder at a time.',
+          };
+        }
+        // The descriptor promised a listing that the installed CLI does not have.
+        if (refusal === EXTERNAL_AGENT_LISTING_UNSUPPORTED) {
+          return {
+            ok: false,
+            code: 'unsupported',
+            message: 'This agent does not publish a list of its own sessions.',
+          };
+        }
+        throw error;
       }
       return {
         ok: true,
@@ -495,17 +507,13 @@ export function createExternalNativeSessionService(
 }
 
 /**
- * Whether the runtime refused a listing because the target needs a folder to
- * list. The runtime client turns the refusal into a `ToolArgumentError` and
- * keeps the wire error, with its details, as the cause.
+ * Why the runtime refused a listing, when it said. The runtime client turns the refusal into a
+ * `ToolArgumentError` and keeps the wire error, with its details, as the cause.
  */
-function isWorkspaceRequiredRefusal(error: unknown): boolean {
-  return (
-    error instanceof ToolArgumentError &&
-    error.cause instanceof RemoteError &&
-    error.cause.details?.[EXTERNAL_AGENT_LISTING_DETAIL] ===
-      EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED
-  );
+function listingRefusalOf(error: unknown): unknown {
+  return error instanceof ToolArgumentError && error.cause instanceof RemoteError
+    ? error.cause.details?.[EXTERNAL_AGENT_LISTING_DETAIL]
+    : undefined;
 }
 
 /** Thrown inside the adoption transaction so the chat it created is rolled back. */

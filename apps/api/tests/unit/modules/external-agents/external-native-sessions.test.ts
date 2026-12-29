@@ -258,6 +258,25 @@ describe('external native session listing', () => {
     });
   });
 
+  it('passes on that the installed CLI cannot list, as a refusal and not a failure', async () => {
+    const { service } = serviceFor({
+      agents: [descriptor({ targetId: 'cursor' })],
+      runtime: {
+        listSessions: () => {
+          throw listingRefusal({ kind: 'tool_argument', listing: 'unsupported' });
+        },
+      },
+    });
+
+    await expect(
+      service.list({ userId, environmentId: 'local', targetId: 'cursor' })
+    ).resolves.toEqual({
+      ok: false,
+      code: 'unsupported',
+      message: 'This agent does not publish a list of its own sessions.',
+    });
+  });
+
   it('does not read any other argument refusal as a missing folder', async () => {
     const { service } = serviceFor({
       runtime: {

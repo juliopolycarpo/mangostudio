@@ -50,8 +50,8 @@ use super::wire::{
 };
 use crate::probing::detection::path_env::PathEnv;
 use mangostudio_runtime_contract::errors::{
-    EXTERNAL_AGENT_LISTING_DETAIL, EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED,
-    EXTERNAL_AGENT_SESSION_DETAIL,
+    EXTERNAL_AGENT_LISTING_DETAIL, EXTERNAL_AGENT_LISTING_UNSUPPORTED,
+    EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED, EXTERNAL_AGENT_SESSION_DETAIL,
 };
 use mangostudio_runtime_core::blocking::run_blocking;
 use mangostudio_runtime_core::consent::read::{ConsentRead, ConsentReader};
@@ -922,7 +922,8 @@ impl Supervisor {
                 }) => Err(tool_argument(format!(
                     "External-agent target {:?} cannot list sessions; expected a target with session listing.",
                     target.as_str()
-                ))),
+                ))
+                .with_detail(EXTERNAL_AGENT_LISTING_DETAIL, EXTERNAL_AGENT_LISTING_UNSUPPORTED)),
                 Err(error) => Err(error.into_remote()),
             }
         };
