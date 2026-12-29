@@ -91,7 +91,14 @@ function turnOutcome(
   isImageTurn: boolean
 ): TurnOutcome {
   if (parts.some((part) => part.type === 'error')) return 'failed';
-  if (parts.some((part) => part.type === 'turn_checkpoint' && part.status === 'interrupted')) {
+  // Resuming or dismissing an interrupted turn settles the notice, not how it ended.
+  if (
+    parts.some(
+      (part) =>
+        part.type === 'turn_checkpoint' &&
+        (part.status === 'interrupted' || part.status === 'resumed' || part.status === 'dismissed')
+    )
+  ) {
     return 'stopped';
   }
   const external = externalTerminalReason(parts);
