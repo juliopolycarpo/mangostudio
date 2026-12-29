@@ -707,7 +707,8 @@ export const RuntimeFindingCodeSchema = Type.Union([
  * `warn` escalates the owning status's `health`; `info` is detail a card can
  * still list but that never moves the badge. Absent means `warn` — every
  * finding predating this field escalated unconditionally, so an old caller
- * that never sets it keeps that behavior.
+ * that never sets it keeps that behavior. A reader makes one exception, the
+ * unmarked absence of an optional tool (`isQuietFinding`).
  */
 export const RuntimeFindingSeveritySchema = Type.Union([
   Type.Literal('warn'),

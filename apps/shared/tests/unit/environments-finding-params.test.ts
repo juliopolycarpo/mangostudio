@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   findingSeverity,
   findingTemplateParams,
+  isQuietFinding,
   pathPosition,
 } from '../../src/environments/finding-params';
 
@@ -22,6 +23,30 @@ describe('findingSeverity', () => {
 
   it('warns for a code that breaks nothing', () => {
     expect(findingSeverity({ code: 'multiple-versions', params: {} })).toBe('warn');
+  });
+});
+
+describe('an absence from a runtime that marks none', () => {
+  it.each([
+    ['not-found', { runtime: 'fnm' }],
+    ['not-found', { manager: 'nvm' }],
+    ['cli-not-installed', { targetId: 'codex' }],
+  ] as const)('is detail for an optional tool (%s %o)', (code, params) => {
+    expect(isQuietFinding({ code, params })).toBe(true);
+    expect(findingSeverity({ code, params })).toBe('warn');
+  });
+
+  it.each(['node', 'git'])('still fails a missing %s', (runtime) => {
+    expect(findingSeverity({ code: 'not-found', params: { runtime } })).toBe('fail');
+  });
+
+  it('fails one the runtime marked warn, and a broken optional tool', () => {
+    expect(
+      findingSeverity({ code: 'not-found', params: { manager: 'nvm' }, severity: 'warn' })
+    ).toBe('fail');
+    expect(findingSeverity({ code: 'not-executable', params: { path: '/bin/codex' } })).toBe(
+      'fail'
+    );
   });
 });
 
