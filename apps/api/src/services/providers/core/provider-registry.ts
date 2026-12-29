@@ -6,11 +6,8 @@
 import type { ProviderType } from '@mangostudio/shared/types';
 
 import { getDb } from '../../../db/database';
-import { createDiagnosticLogger } from '../../../lib/logger';
 import { parseStringArray } from '../../../utils/json';
 import type { AIProvider } from '../types';
-
-const registryLogger = createDiagnosticLogger('provider-registry');
 
 const registry = new Map<ProviderType, AIProvider>();
 
@@ -82,12 +79,8 @@ export async function listProvidersEnablingModel(
 
   const providers = new Set<ProviderType>();
   for (const row of rows) {
-    try {
-      if (parseStringArray(row.enabledModels).includes(modelName)) {
-        providers.add(row.provider as ProviderType);
-      }
-    } catch {
-      registryLogger.warn('malformed_enabled_models', { provider: row.provider });
+    if (parseStringArray(row.enabledModels).includes(modelName)) {
+      providers.add(row.provider as ProviderType);
     }
   }
   return [...providers];

@@ -323,7 +323,7 @@ impl TerminalFlow {
             .len()
             .saturating_add(self.pending.take_dropped());
         if lost > 0 && self.attached && !emit(OutputFrame::dropped(lost)) {
-            self.viewer_gone();
+            self.detach();
         }
         if self.attached
             && !emit(OutputFrame::exit(
@@ -332,7 +332,7 @@ impl TerminalFlow {
                 consent_revoked,
             ))
         {
-            self.viewer_gone();
+            self.detach();
         }
         self.detach();
     }
@@ -355,7 +355,7 @@ impl TerminalFlow {
         }
         let dropped = self.pending.take_dropped();
         if dropped > 0 && !emit(OutputFrame::dropped(dropped)) {
-            self.viewer_gone();
+            self.detach();
             return;
         }
         while self.attached && self.inflight < INFLIGHT_WINDOW_BYTES && !self.pending.is_empty() {
@@ -363,14 +363,9 @@ impl TerminalFlow {
             let chunk = self.pending.take(CHUNK_MAX_BYTES.min(room));
             self.inflight += chunk.len();
             if !emit(OutputFrame::data(&chunk)) {
-                self.viewer_gone();
+                self.detach();
             }
         }
-    }
-
-    fn viewer_gone(&mut self) {
-        self.attached = false;
-        self.pending.clear();
     }
 }
 
