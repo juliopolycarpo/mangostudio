@@ -92,7 +92,7 @@ membros de dados, 256 GiB por arquivo (incluindo o banco), 1 TiB de dados expand
 profundidade 32. O destino precisa de espaço para o arquivo, e a pasta do banco, até terminar, para duas
 cópias dele. A compressão usa gzip nível 6. Nomes com mais de 100 bytes ou não ASCII e arquivos de
 8 GiB ou mais usam um cabeçalho pax, que todo `tar` atual lê. Para conferir os hashes, extraia em
-uma pasta nova e privada; a [página em inglês](../operations/backup.md#format-limits-and-outcomes)
+uma pasta nova e privada; a [página em inglês](../../operations/backup.md#format-limits-and-outcomes)
 traz os comandos. Nomes reservados do Windows, caracteres proibidos, pontos/espaços finais e
 colisões de caixa/Unicode ficam de fora. As cópias do banco são feitas em uma pasta
 `.mango-backup-database-*` ao lado do banco, nunca no destino, porque a primeira ainda contém

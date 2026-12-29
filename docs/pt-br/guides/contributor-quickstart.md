@@ -52,7 +52,7 @@ iniciar; defina `MANGOSTUDIO_RUNTIME_BINARY` para usar um que você já compilou
 que alcançam o Local precisam do mesmo binário.
 
 Ele usa o seu próprio `~/.mango`, com seus chats e configurações. Depois que uma branch com uma
-migração nova rodou ali, um código mais antigo recusa o banco; o [guia de backup](../backup.md#cópias-do-banco-feitas-antes-de-uma-atualização) explica
+migração nova rodou ali, um código mais antigo recusa o banco; o [guia de backup](../operations/backup.md#cópias-do-banco-feitas-antes-de-uma-atualização) explica
 como restaurar a cópia feita antes da migração, que não tem o que você escreveu desde então.
 
 URLs locais padrão:
