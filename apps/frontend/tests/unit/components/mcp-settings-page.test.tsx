@@ -756,4 +756,24 @@ describe('McpSettingsPage', () => {
       expect(putCalls.length).toBe(1);
     });
   });
+
+  it.each([[en.settings.mcp.addArgument], [en.settings.mcp.addVariable]])(
+    'moves the focus to the field that "%s" adds',
+    async (addLabel) => {
+      fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
+      const user = userEvent.setup();
+      await renderWithRouter(<McpSettingsPage />);
+      await user.click(await screen.findByRole('button', { name: /add server/i }));
+      const add = screen.getAllByRole('button', { name: addLabel })[0] as HTMLElement;
+      const before = screen.getAllByRole('textbox');
+
+      await user.click(add);
+      await user.click(add);
+
+      const added = screen.getAllByRole('textbox').filter((field) => !before.includes(field));
+      // The first field of the newest row: an argument has one, a variable two.
+      expect(added.length).toBeGreaterThan(1);
+      expect(document.activeElement).toBe(added[added.length / 2] as HTMLElement);
+    }
+  );
 });
