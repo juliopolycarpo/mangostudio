@@ -67,6 +67,8 @@ export const messages: FeatureMessages<'git'> = {
         'Git stopped here so you can change things. Commit what you need, then run "git rebase --continue" in a terminal. "git rebase --abort" goes back to where it started.',
       betweenCommits:
         'This step is committed, and more commits are waiting. Run "git {operation} --continue" in a terminal to go on, or "git {operation} --abort" to give up the rest.',
+      appliedByHand:
+        'This step is committed. Run "git {operation} --skip" in a terminal to go on. It keeps your commit.',
       switchRefused:
         'Branches cannot be switched while "git {operation}" is in progress. Run "git {operation} --continue" or "git {operation} --abort" in a terminal first.',
     },

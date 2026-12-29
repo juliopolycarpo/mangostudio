@@ -300,6 +300,24 @@ describe('Git worktree routes', () => {
     expect(retry.status, 'a second try with the same new branch and a free path').toBe(200);
   });
 
+  it.skipIf(!hasGit)('leaves no local copy of a remote branch after a refusal', async () => {
+    const { root, parent } = await createTempRepo();
+    const clone = join(parent, 'clone');
+    await runFixtureGit(root, ['branch', 'only-remote']);
+    await runFixtureGit(parent, ['clone', root, clone]);
+    const { app, chatId } = await createChatFixture(clone);
+
+    const response = await sendJson(app, 'POST', {
+      chatId,
+      path: root,
+      mode: 'existing-branch',
+      branch: 'only-remote',
+    });
+
+    expect(response.status).toBe(409);
+    expect(await runFixtureGit(clone, ['branch', '--list', 'only-remote'])).toBe('');
+  });
+
   it.skipIf(!hasGit)('keeps a branch that was there before a refused new one', async () => {
     const { root, parent } = await createTempRepo();
     await runFixtureGit(root, ['branch', 'feat/panel']);

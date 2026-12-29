@@ -70,8 +70,9 @@ const GitOperationSchema = Type.Object({
    */
   replaying: Type.Optional(Type.Literal(true)),
   /**
-   * A cherry-pick or revert of several commits whose stopped one is committed.
-   * Only `--continue` goes on with the rest; `--skip` has nothing to skip.
+   * The stopped commit was made by hand. A cherry-pick or revert of several goes
+   * on with `--continue` and has nothing to skip; `git am` and `git rebase --apply`
+   * go on with `--skip`, which keeps that commit, and refuse `--continue`.
    */
   betweenCommits: Type.Optional(Type.Literal(true)),
 });

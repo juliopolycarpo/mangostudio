@@ -42,6 +42,7 @@ describe('GitPanel with a Git operation in progress', () => {
       'Cherry-pick not finished',
       /"git cherry-pick --continue".*"git cherry-pick --abort"/,
     ],
+    [{ kind: 'rebase', betweenCommits: true }, 'Rebase not finished', /"git rebase --skip"/],
     [{ kind: 'am', replaying: true }, 'Patches not fully applied', /"git am --continue"/],
   ])('names %j on a clean tree, with its commands', (operation, title, commands) => {
     hooks.data = withOperation(operation);
