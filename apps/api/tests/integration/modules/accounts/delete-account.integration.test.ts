@@ -124,7 +124,11 @@ beforeEach(async () => {
     toolImages: { dir: join(directory, 'tool-images') },
   });
   keychain = new FakeKeychain();
-  deps = { removeSecrets: (db, userId) => removeAccountSecrets(db, userId, keychain) };
+  deps = {
+    removeSecrets: (db, userId) => removeAccountSecrets(db, userId, keychain),
+    // The default asks this machine's own keychain.
+    finishLeftovers: (db) => finishAccountDeletions(db, keychain),
+  };
 });
 
 afterEach(async () => {
@@ -649,7 +653,7 @@ describe('a deletion that does not get through', () => {
     const files = ['attachment', 'image', 'checkpoint', 'toolImage', 'installLog'];
     expect(await leaving.left()).toEqual(files);
 
-    await finishAccountDeletions(getDb());
+    await finishAccountDeletions(getDb(), keychain);
 
     expect(await leaving.left()).toEqual([]);
   });

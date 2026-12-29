@@ -162,14 +162,17 @@ describe('scheduleLoginRedirect', () => {
   describe('when the browser holds a new session', () => {
     /** Longer than the pause after which a second notice is held back. */
     const NOTICE_PAUSE_MS = 10_000;
+    let startOfTest = Date.now();
 
     async function signedInAgain() {
       const authNavigate = await loadModule();
       authNavigate.setAuthNavigate(navigate, () => Promise.resolve(true));
       const reopened = jest.fn();
       const release = authNavigate.onSessionReplaced(reopened);
-      // The last notice of an earlier test must not hold this one back.
-      await advanceTimersByTimeAsync(3 * NOTICE_PAUSE_MS);
+      // The module remembers when it last gave notice, so every test starts long after the one
+      // before it. Fake timers alone start each test at the same real time.
+      startOfTest += 60 * NOTICE_PAUSE_MS;
+      jest.setSystemTime(startOfTest);
       return { ...authNavigate, reopened, release };
     }
 
