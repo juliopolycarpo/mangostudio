@@ -542,6 +542,29 @@ describe('Git write hooks', () => {
     expect(refetchHistory).not.toHaveBeenCalled();
   });
 
+  it('refreshes branches and worktrees after a failed add', async () => {
+    mockWorktreeAdd.mockResolvedValue({
+      data: null,
+      error: { status: 500, value: { error: 'git worktree add failed' } },
+    });
+    const refetchWorktrees = jest.fn().mockResolvedValue({ worktrees: [] });
+    const refetchBranches = jest.fn().mockResolvedValue({ branches: [], remotes: [] });
+
+    const { result } = renderHook(() => {
+      useSeedTrackedQueries({ worktrees: refetchWorktrees, branches: refetchBranches });
+      return useAddWorktree('chat-1');
+    });
+
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({ path: '/work/feature', mode: 'new-branch', branch: 'feat/x' })
+      ).rejects.toThrow();
+    });
+
+    await waitFor(() => expect(refetchWorktrees).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(refetchBranches).toHaveBeenCalledTimes(1));
+  });
+
   it('removing a worktree sends the force flag and refreshes the same scopes', async () => {
     mockWorktreeRemove.mockResolvedValue({ data: { worktrees: [] }, error: null });
     const refetchWorktrees = jest.fn().mockResolvedValue({ worktrees: [] });

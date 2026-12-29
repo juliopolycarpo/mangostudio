@@ -854,6 +854,8 @@ export function useAddWorktree(chatId: string) {
       unwrapApi(client.api.git.worktrees.post({ chatId, ...input })),
     onSuccess: (worktrees) =>
       settleWorktreeWrite(queryClient, chatId, worktrees, gitWriteScopes.worktreeAdd),
+    // A failed add can still have created the branch or the worktree.
+    onError: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.worktreeAdd),
   });
 }
 
