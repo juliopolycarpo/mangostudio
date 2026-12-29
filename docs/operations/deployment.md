@@ -69,6 +69,10 @@ from, which is what a single-origin install and the standalone binary both want.
 `MANGO_API_URL` sets the same value at build time, for anyone building the bundle themselves.
 See `docs/architecture/frontend-build.md`.
 
+The two names must belong to the same site, such as `studio.example.com` and `api.example.com`:
+the session cookie is `SameSite=Lax`, so a browser does not send it from another site. The static
+host must answer `index.html` for a path that is not a file, or reloading a page fails.
+
 Compose example:
 
 ```yaml
@@ -678,6 +682,26 @@ the hub's own port are refused with it, and the CLI (`mangostudio restart`,
 
 ## Systemd Service
 
+A system unit for a server, with the binaries of [Manual binary deploy](#manual-binary-deploy) in
+`/opt/mangostudio`. For a hub under your own account, `mangostudio service install` writes a user
+unit instead. Create the account the hub runs as:
+
+```bash
+sudo useradd --system --create-home --home-dir /var/lib/mangostudio --shell /usr/sbin/nologin mangostudio
+sudo install -d -o mangostudio -g mangostudio -m 0700 /var/lib/mangostudio/.mango
+```
+
+Give it an auth secret, once. A unit has no terminal to generate one in, so without it the hub
+exits at once:
+
+```bash
+echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" |
+  sudo -u mangostudio tee /var/lib/mangostudio/.mango/.env > /dev/null
+```
+
+The hub reads `/var/lib/mangostudio/.mango/config.toml` and `.env`. Save the unit as
+`/etc/systemd/system/mangostudio.service`:
+
 ```ini
 [Unit]
 Description=MangoStudio
@@ -695,6 +719,26 @@ Environment="HOME=/var/lib/mangostudio"
 [Install]
 WantedBy=multi-user.target
 ```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now mangostudio
+```
+
+### Upgrade a manual install
+
+`mangostudio upgrade` does not replace binaries that were extracted by hand. Verify the new archive as
+above, then:
+
+```bash
+sudo systemctl stop mangostudio
+sudo tar -xzf "mangostudio-${VERSION}-${PLATFORM}.tar.gz" -C /opt/mangostudio
+sudo systemctl start mangostudio
+```
+
+To roll back, do the same with the older archive. A new version can change the database when it
+starts, and an older one cannot open the changed database: put back the copy from before the change
+first, as in [Database copies made before an update](backup.md#database-copies-made-before-an-update).
 
 ## Smoke Testing
 

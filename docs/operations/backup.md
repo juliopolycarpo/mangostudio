@@ -180,7 +180,8 @@ database (`~/.mango/database-copies` by default):
 MangoStudio never puts a copy back by itself, because the current database can hold newer
 chats. To go back to a copy by hand:
 
-1. Stop the Hub with `mangostudio stop`, or `mangostudio service stop` for a service.
+1. Stop the Hub with `mangostudio stop`, or `mangostudio service stop` for a service. For the
+   [system unit](deployment.md#systemd-service), use `sudo systemctl stop mangostudio`.
 2. Move `database.sqlite`, `database.sqlite-wal` and `database.sqlite-shm` (the last two may not
    exist) to another folder. Move all three together: a leftover `-wal` file does not belong to
    the copy and can damage it. Keep them, since they hold everything saved after the update.

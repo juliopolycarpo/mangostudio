@@ -323,6 +323,11 @@ usar a origem que serviu a página, que é o que tanto uma instalação de orige
 binário standalone querem. `MANGO_API_URL` define o mesmo valor em tempo de build, para quem
 compila o bundle por conta própria. Veja `docs/architecture/frontend-build.md`.
 
+Os dois nomes precisam pertencer ao mesmo site, como `studio.example.com` e `api.example.com`: o
+cookie de sessão é `SameSite=Lax`, então o navegador não o envia a partir de outro site. O host
+estático precisa responder `index.html` para um caminho que não é um arquivo, ou recarregar uma
+página falha.
+
 ## Banco De Dados
 
 O banco SQLite usa `~/.mango/database.sqlite` por padrão. Em produção, configure um path persistente:
@@ -606,6 +611,26 @@ diretas à porta do hub são recusadas junto, e a CLI (`mangostudio restart`,
 
 ## Serviço systemd
 
+Uma unit de sistema para um servidor, com os binários do
+[deploy manual](#deploy-manual-de-binário) em `/opt/mangostudio`. Para um hub na sua própria conta,
+`mangostudio service install` cria uma unit de usuário. Crie a conta que executa o hub:
+
+```bash
+sudo useradd --system --create-home --home-dir /var/lib/mangostudio --shell /usr/sbin/nologin mangostudio
+sudo install -d -o mangostudio -g mangostudio -m 0700 /var/lib/mangostudio/.mango
+```
+
+Dê a ele um segredo de autenticação, uma vez só. Uma unit não tem terminal onde gerar um, então sem
+ele o hub encerra na hora:
+
+```bash
+echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" |
+  sudo -u mangostudio tee /var/lib/mangostudio/.mango/.env > /dev/null
+```
+
+O hub lê `/var/lib/mangostudio/.mango/config.toml` e `.env`. Salve a unit em
+`/etc/systemd/system/mangostudio.service`:
+
 ```ini
 [Unit]
 Description=MangoStudio
@@ -623,6 +648,25 @@ Environment="HOME=/var/lib/mangostudio"
 [Install]
 WantedBy=multi-user.target
 ```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now mangostudio
+```
+
+### Atualizar uma instalação manual
+
+`mangostudio upgrade` não substitui binários extraídos à mão. Verifique o arquivo novo como acima e:
+
+```bash
+sudo systemctl stop mangostudio
+sudo tar -xzf "mangostudio-${VERSION}-${PLATFORM}.tar.gz" -C /opt/mangostudio
+sudo systemctl start mangostudio
+```
+
+Para voltar, faça o mesmo com o arquivo da versão anterior. Uma versão nova pode alterar o banco ao
+iniciar, e uma versão antiga não abre o banco alterado: reponha antes a cópia anterior à alteração,
+como em [cópias do banco feitas antes de uma atualização](backup.md#cópias-do-banco-feitas-antes-de-uma-atualização).
 
 ## Smoke Testing
 
