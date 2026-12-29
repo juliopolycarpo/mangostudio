@@ -393,6 +393,26 @@ describe('ReviewStep', () => {
     expect(screen.getByText(en.library.adaptation.strategy.agent)).toBeInTheDocument();
   });
 
+  it('names a converted copy that is in sync by the version it holds', async () => {
+    const synced = preview([
+      previewEntry({
+        destinations: [
+          destination({
+            locationId: 'cursor-rules',
+            currentContentHash: 'wrapped',
+            outcomes: [{ winnerContentHash: 'a3f9c1', operation: 'noop' }],
+          }),
+        ],
+      }),
+    ]);
+
+    await renderReview(synced, 'cursor-rules');
+
+    const row = screen.getByTestId('review-row');
+    expect(row).toHaveTextContent('a3f9c1');
+    expect(row).not.toHaveTextContent('wrapp');
+  });
+
   it('summarizes how many files are written and backed up', async () => {
     const mixed = preview([
       previewEntry({
