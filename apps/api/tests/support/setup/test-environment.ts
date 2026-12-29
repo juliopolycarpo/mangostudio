@@ -16,6 +16,8 @@
  *      built-in tool from the next file.
  *   7. Every module a test faked through `mockModule()` (tests/support/mocks/
  *      module-mocks.ts) is re-registered as the real one after that test.
+ *   8. An in-memory keychain stands where the OS one is, emptied after every
+ *      test (mocks/app-secret-store.ts).
  *
  * ## Bun preload await gotcha
  *
@@ -45,6 +47,7 @@ import { setChatGptLoopbackPortForTest } from '../../../src/modules/connectors/i
 import { resetGitRealtimeInvalidationsForTests } from '../../../src/modules/git/application/git-realtime-service';
 import { setProviderSecretSyncTtlForTest } from '../../../src/services/providers/core/secret-service';
 import { registerApplicationServices } from '../../../src/services/register-application-services';
+import { installEmptyTestKeychain } from '../mocks/app-secret-store';
 import { restoreMockedModules } from '../mocks/module-mocks';
 import { removeFixtureDirSync } from '../remove-fixture-dir';
 import { captureToolRegistryBaseline, restoreToolRegistryBaseline } from './tool-registry-baseline';
@@ -146,6 +149,7 @@ export function setupTestEnvironment(): Promise<void> {
 
   // Synchronous phase — must complete before the first `await` below so test
   // modules see config + registered services as soon as the preload suspends.
+  installEmptyTestKeychain();
   resetManagedConfigFile();
   installBaseTestConfig();
   registerApplicationServices();
@@ -178,6 +182,7 @@ export function setupTestEnvironment(): Promise<void> {
   afterEach(async () => {
     resetManagedConfigFile();
     installBaseTestConfig();
+    installEmptyTestKeychain();
     // A suite that clears or swaps tools without restoring them would hide
     // `generate_image` (and the rest) from every later file in this process.
     restoreToolRegistryBaseline(toolRegistryBaseline);

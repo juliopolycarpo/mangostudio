@@ -16,14 +16,13 @@ import {
 import { insertTestUser } from '../../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../../support/harness/create-api-test-app';
 import { jsonRequest } from '../../../support/harness/json-request';
-import { useAppSecretStore } from '../../../support/mocks/app-secret-store';
+import { testKeychain } from '../../../support/mocks/app-secret-store';
 
 const OLD = 'Bearer old-credential';
 const NEW = 'Bearer new-credential';
 /** Long enough for every step before a keychain call that never answers. */
 const CRASH_SETTLE_MS = 200;
 
-const keychain = useAppSecretStore();
 let userSequence = 0;
 let user: { id: string; name: string; email: string };
 let app: ReturnType<typeof createAuthenticatedApiTestApp>['app'];
@@ -113,7 +112,7 @@ async function sentOnTest(id: string): Promise<string[]> {
 
 /** The `Authorization` value of every entry in the keychain. */
 function storedCredentials(): unknown[] {
-  return [...keychain().store.values()].map(
+  return [...testKeychain().store.values()].map(
     (bundle) => (JSON.parse(bundle) as Record<string, unknown>).Authorization
   );
 }
@@ -127,7 +126,7 @@ const newAddress = () => ({
 describe('saving an MCP server with a new address and credential', () => {
   it('changes nothing when the keychain refuses the credential', async () => {
     const server = await addHttpServer();
-    keychain().refusesWrites = true;
+    testKeychain().refusesWrites = true;
 
     const refused = await save(server, newAddress());
 
@@ -143,7 +142,7 @@ describe('saving an MCP server with a new address and credential', () => {
     });
 
     // The same form can be sent again once the keychain answers.
-    keychain().refusesWrites = false;
+    testKeychain().refusesWrites = false;
     expect((await save(server, newAddress())).status).toBe(200);
     expect(await sentOnTest(server.id)).toEqual([`/new ${NEW}`]);
   });
@@ -166,7 +165,7 @@ describe('saving an MCP server with a new address and credential', () => {
     'keeps the pair together when the hub dies $when',
     async ({ method, stored, sent }) => {
       const server = await addHttpServer();
-      const fake = keychain();
+      const fake = testKeychain();
       // A call that never returns: nothing after it runs, as in a process that is gone.
       const original = fake[method].bind(fake) as (...args: unknown[]) => Promise<unknown>;
       const dead = async (...args: unknown[]): Promise<never> => {
@@ -197,7 +196,7 @@ describe('saving an MCP server with a new address and credential', () => {
 
     expect(answers.map(({ status }) => status)).toEqual([200, 409]);
     expect(await sentOnTest(server.id)).toEqual([`/new ${NEW}`]);
-    expect([...keychain().store.values()]).toEqual([JSON.stringify({ Authorization: NEW })]);
+    expect([...testKeychain().store.values()]).toEqual([JSON.stringify({ Authorization: NEW })]);
   });
 
   it('keeps the credential when the row cannot be written', async () => {
@@ -213,7 +212,7 @@ describe('saving an MCP server with a new address and credential', () => {
 
   it('removes the new credential when another process changed the row first', async () => {
     const server = await addHttpServer();
-    const fake = keychain();
+    const fake = testKeychain();
     const store = fake.setSecret.bind(fake);
     // The row changes while the new credential is being stored, after the revision was read.
     fake.setSecret = async (...args) => {
@@ -245,7 +244,7 @@ describe('saving an MCP server with a new address and credential', () => {
 
   it('stops sending a credential the keychain would not give up', async () => {
     const server = await addHttpServer();
-    keychain().refusesRemovals = true;
+    testKeychain().refusesRemovals = true;
 
     const cleared = await save(server, { url: recorder.url('/new'), headers: {} });
 
@@ -257,7 +256,7 @@ describe('saving an MCP server with a new address and credential', () => {
 
 describe('a hub without a keychain', () => {
   beforeEach(() => {
-    keychain().available = false;
+    testKeychain().available = false;
   });
 
   it('adds, edits, switches and deletes servers that need no secret', async () => {

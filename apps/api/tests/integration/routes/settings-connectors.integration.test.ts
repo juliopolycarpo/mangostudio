@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 
 import { ModelCatalogResponseSchema } from '@mangostudio/shared/catalog';
@@ -15,7 +15,6 @@ import {
   listSecretMetadata,
   upsertSecretMetadata,
 } from '../../../src/services/secret-store/metadata';
-import { bunSecretStore } from '../../../src/services/secret-store/store';
 import {
   allowAnyBaseUrl,
   type ConnectorListPayload,
@@ -30,7 +29,7 @@ import {
 } from '../../support/connectors';
 import { ensureTestUsers, insertTestConnector, insertTestUser } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
-import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
+import { testKeychain } from '../../support/mocks/app-secret-store';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
 
 const mockModule = moduleMockerFor(import.meta.dir);
@@ -346,27 +345,6 @@ describe('Gemini connectors API', () => {
     });
   });
 
-  let restoreSecretStore: (() => void) | null = null;
-
-  afterEach(() => {
-    restoreSecretStore?.();
-    restoreSecretStore = null;
-  });
-
-  /** Routes the OS secret store to memory, so these tests can read what a route stored. */
-  function installInMemorySecretStore(): InMemorySecretStore {
-    const secretStore = new InMemorySecretStore();
-    const spies = [
-      spyOn(bunSecretStore, 'getSecret').mockImplementation((s) => secretStore.getSecret(s)),
-      spyOn(bunSecretStore, 'setSecret').mockImplementation((s, v) => secretStore.setSecret(s, v)),
-      spyOn(bunSecretStore, 'deleteSecret').mockImplementation((s) => secretStore.deleteSecret(s)),
-    ];
-    restoreSecretStore = () => {
-      for (const spy of spies) spy.mockRestore();
-    };
-    return secretStore;
-  }
-
   /** Answers Gemini key validation with `status`; every other request is forwarded. */
   function fakeGeminiValidationFetch(status: number): typeof globalThis.fetch {
     const originalFetch = globalThis.fetch;
@@ -394,7 +372,7 @@ describe('Gemini connectors API', () => {
   };
 
   it('POST /settings/connectors stores a validated Gemini key and lists the connector', async () => {
-    const secretStore = installInMemorySecretStore();
+    const secretStore = testKeychain();
     const user = await insertTestUser();
     const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
     restoreAuth = restore;
@@ -417,7 +395,7 @@ describe('Gemini connectors API', () => {
   });
 
   it('POST /settings/connectors returns 422 and stores nothing for a rejected Gemini key', async () => {
-    const secretStore = installInMemorySecretStore();
+    const secretStore = testKeychain();
     const user = await insertTestUser();
     const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
     restoreAuth = restore;
@@ -473,7 +451,7 @@ describe('Gemini connectors API', () => {
   });
 
   it('DELETE /settings/connectors/:id removes the connector and its key', async () => {
-    const secretStore = installInMemorySecretStore();
+    const secretStore = testKeychain();
     const user = await insertTestUser();
     const connector = await insertTestConnector(user.id, {
       provider: 'gemini',

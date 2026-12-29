@@ -64,6 +64,8 @@ function serverEnv(
     MANGOSTUDIO_DEFAULT_API_HOST: '',
     DATABASE_PATH: ':memory:',
     MANGOSTUDIO_DIAGNOSTIC_LOGS: '0',
+    // The child loads no preload: without this its secrets go to the OS keychain.
+    MANGO_SECRET_STORE_UNSAFE_FILE_FALLBACK_DIR: join(home, 'secret-store'),
   };
 }
 

@@ -14,7 +14,7 @@ import Value from 'typebox/value';
 import type { Database } from '../../../db/types';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { getInstallLogPath } from '../../../lib/mango-paths';
-import { bunSecretStore, type SecretStore } from '../../../services/secret-store/store';
+import { bunSecretStore } from '../../../services/secret-store/store';
 import { releaseAttachmentFiles } from '../../attachments/application/attachment-storage';
 import { releaseCheckpointBlobs } from '../../file-checkpoints/infrastructure/checkpoint-repository';
 import { releaseGeneratedImageFiles } from '../../generated-images/application/reclaim-generated-images';
@@ -75,8 +75,7 @@ export async function listAccountFiles(
 /** Removes what it can and returns the rest. Checkpoints and images others use stay. */
 async function removeLeftovers(
   db: Kysely<Database>,
-  leftovers: AccountLeftovers,
-  keychain: SecretStore
+  leftovers: AccountLeftovers
 ): Promise<AccountLeftovers> {
   const attachments = await releaseAttachmentFiles(leftovers.attachments);
   const toolImages = await releaseToolImages(leftovers.toolImages);
@@ -88,7 +87,7 @@ async function removeLeftovers(
     rm(getInstallLogPath(runId), { force: true })
   );
   const keychainEntries = await keepFailed(leftovers.keychainEntries, (name) =>
-    keychain.deleteSecret({ service: 'mangostudio', name })
+    bunSecretStore.deleteSecret({ service: 'mangostudio', name })
   );
   const databaseCopies = await keepFailed(leftovers.databaseCopies, (path) =>
     rm(path, { force: true })
@@ -126,10 +125,7 @@ async function keepFailed(
  * @example
  * void finishAccountDeletions(getDb());
  */
-export async function finishAccountDeletions(
-  db: Kysely<Database>,
-  keychain: SecretStore = bunSecretStore
-): Promise<void> {
+export async function finishAccountDeletions(db: Kysely<Database>): Promise<void> {
   const unfinished = await db
     .selectFrom('account_deletions')
     .select(['id', 'leftoversJson'])
@@ -138,7 +134,7 @@ export async function finishAccountDeletions(
   for (const { id, leftoversJson } of unfinished) {
     try {
       const leftovers = Value.Parse(AccountLeftoversSchema, JSON.parse(leftoversJson ?? ''));
-      const rest = await removeLeftovers(db, leftovers, keychain);
+      const rest = await removeLeftovers(db, leftovers);
       const kinds = Object.entries(rest).filter(([, names]) => names.length > 0);
       await db
         .updateTable('account_deletions')

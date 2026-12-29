@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { getDb } from '../../../src/db/database';
 import { openAICompatibleProvider } from '../../../src/services/providers/openai-compatible/index';
 import { insertTestConnector, insertTestUser } from '../../support/factories';
-import { useAppSecretStore } from '../../support/mocks/app-secret-store';
+import { testKeychain } from '../../support/mocks/app-secret-store';
 
 /** A self-hosted images endpoint that keeps the requests it gets. */
 class FakeImageServer {
@@ -26,7 +26,6 @@ class FakeImageServer {
   }
 }
 
-const keychain = useAppSecretStore();
 let server: FakeImageServer;
 
 beforeEach(() => {
@@ -48,7 +47,7 @@ describe('an image from an OpenAI-compatible server', () => {
       .set({ baseUrl: server.baseUrl })
       .where('id', '=', id)
       .execute();
-    await keychain().setSecret(
+    await testKeychain().setSecret(
       { service: 'mangostudio', name: `openai-compatible-api-key:${id}` },
       'local-key'
     );

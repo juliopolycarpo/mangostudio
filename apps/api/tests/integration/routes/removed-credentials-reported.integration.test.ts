@@ -17,9 +17,8 @@ import { settingsRoutes } from '../../../src/routes/settings';
 import { insertTestConnector, insertTestUser } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { jsonRequest } from '../../support/harness/json-request';
-import { useAppSecretStore } from '../../support/mocks/app-secret-store';
+import { testKeychain } from '../../support/mocks/app-secret-store';
 
-const keychain = useAppSecretStore();
 const routes = new Elysia()
   .use(mcpServerRoutes)
   .use(settingsRoutes)
@@ -76,7 +75,7 @@ async function addConnector(provider: 'openai' | 'chatgpt'): Promise<AddedEntry>
     .where('id', '=', id)
     .execute();
   const secret = `${provider}-api-key:${id}`;
-  await keychain().setSecret({ service: 'mangostudio', name: secret }, 'sk-live');
+  await testKeychain().setSecret({ service: 'mangostudio', name: secret }, 'sk-live');
   return { path: `/settings/connectors/${id}`, secret };
 }
 
@@ -125,7 +124,7 @@ async function remove(path: string): Promise<{ status: number; body: Record<stri
 describe.each(KINDS)('deleting %s', (_kind, add) => {
   it('names the credential a refusing keychain keeps', async () => {
     const { path, secret } = await add();
-    keychain().refusesRemovals = true;
+    testKeychain().refusesRemovals = true;
 
     const { status, body } = await remove(path);
 
@@ -133,13 +132,13 @@ describe.each(KINDS)('deleting %s', (_kind, add) => {
       status: 200,
       secretsLeft: { place: 'keychain', entries: [secret] },
     });
-    expect(keychain().store.has(`mangostudio:${secret}`)).toBe(true);
+    expect(testKeychain().store.has(`mangostudio:${secret}`)).toBe(true);
     expect((await remove(path)).status).toBe(404);
   });
 
   it('names it when the keychain does not answer', async () => {
     const { path, secret } = await add();
-    keychain().available = false;
+    testKeychain().available = false;
 
     expect(await remove(path)).toMatchObject({
       status: 200,
@@ -156,13 +155,13 @@ describe.each(KINDS)('deleting %s', (_kind, add) => {
       status: 200,
       secretsLeft: undefined,
     });
-    expect(keychain().store.size).toBe(0);
+    expect(testKeychain().store.size).toBe(0);
   });
 });
 
 describe('a hub without a keychain', () => {
   it('deletes a server that never had a credential without a word', async () => {
-    keychain().available = false;
+    testKeychain().available = false;
     const { path } = await addMcpServer({});
 
     expect(await remove(path)).toEqual({ status: 200, body: { ok: true } });
@@ -172,7 +171,7 @@ describe('a hub without a keychain', () => {
     ['a server from before the hub recorded which ones have a credential', addServerFromBefore078],
     ['an environment added without a token', () => addEnvironment({})],
   ])('does not claim that a credential of %s is left', async (_what, add) => {
-    keychain().available = false;
+    testKeychain().available = false;
     const { path, secret } = await add();
 
     const { status, body } = await remove(path);
@@ -185,7 +184,7 @@ describe('a hub without a keychain', () => {
 
   it('says nothing of either when the keychain answers that there is none', async () => {
     const added = [await addServerFromBefore078(), await addEnvironment({})];
-    keychain().refusesRemovals = true;
+    testKeychain().refusesRemovals = true;
 
     for (const { path } of added) {
       expect((await remove(path)).body).not.toHaveProperty('secretsLeft');
@@ -196,7 +195,7 @@ describe('a hub without a keychain', () => {
 describe('an environment id that is used again', () => {
   it('never gets the token its predecessor left', async () => {
     const { path, secret } = await addEnvironment();
-    keychain().refusesRemovals = true;
+    testKeychain().refusesRemovals = true;
     const removed = await remove(path);
     expect(Value.Check(RemovalResponseSchema, removed.body)).toBe(true);
 
@@ -209,9 +208,9 @@ describe('an environment id that is used again', () => {
     });
     expect((await remove(path)).status).toBe(404);
 
-    keychain().refusesRemovals = false;
+    testKeychain().refusesRemovals = false;
     expect((await app.handle(jsonRequest('/environments', 'POST', elsewhere))).status).toBe(201);
-    expect(keychain().store.has(`mangostudio:${secret}`)).toBe(false);
+    expect(testKeychain().store.has(`mangostudio:${secret}`)).toBe(false);
   });
 });
 
@@ -244,7 +243,7 @@ describe('replacing a server by an import', () => {
 
   it('names the credential of the replaced one', async () => {
     const docs = await addMcpServer({ Authorization: 'Bearer secret' });
-    keychain().refusesRemovals = true;
+    testKeychain().refusesRemovals = true;
 
     expect(await importOver({ docs })).toMatchObject({
       replaced: 1,
@@ -258,7 +257,7 @@ describe('replacing a server by an import', () => {
     // An edit moves the credential to the spare entry, so the hub knows that there is one.
     const edit = { headers: { Authorization: 'Bearer new' } };
     expect((await app.handle(jsonRequest(docs.path, 'PUT', edit))).status).toBe(200);
-    keychain().available = false;
+    testKeychain().available = false;
 
     expect(await importOver({ files, docs })).toMatchObject({
       replaced: 2,
