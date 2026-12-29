@@ -51,7 +51,9 @@ const logger = createDiagnosticLogger('update-check');
 const CHECK_TTL_MS = 24 * 60 * 60 * 1000;
 const ERROR_TTL_MS = 60 * 60 * 1000;
 const SCHEDULE_INITIAL_DELAY_MS = 5_000;
-const SCHEDULE_INTERVAL_MS = CHECK_TTL_MS;
+// Shorter than both lifetimes above: a tick that finds a fresh answer does nothing, and one
+// a day apart would find yesterday's answer seconds short of stale and wait another day.
+const SCHEDULE_INTERVAL_MS = 15 * 60 * 1000;
 
 const FETCH_TIMEOUT_MS = 10_000;
 const FETCH_MAX_REDIRECTS = 5;

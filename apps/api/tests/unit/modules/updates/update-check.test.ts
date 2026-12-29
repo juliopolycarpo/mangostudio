@@ -66,6 +66,8 @@ class FakeTimers {
   private nextId = 1;
   private readonly timeouts = new Map<number, () => void>();
   private readonly intervals = new Map<number, () => void>();
+  /** The delay of the last interval that was started. */
+  intervalMs = 0;
 
   setTimeout = ((fn: () => void) => {
     const id = this.nextId++;
@@ -77,8 +79,9 @@ class FakeTimers {
     this.timeouts.delete(id as number);
   }) as unknown as typeof clearTimeout;
 
-  setInterval = ((fn: () => void) => {
+  setInterval = ((fn: () => void, delayMs: number) => {
     const id = this.nextId++;
+    this.intervalMs = delayMs;
     this.intervals.set(id, fn);
     return id as unknown as ReturnType<typeof setInterval>;
   }) as unknown as typeof setInterval;
@@ -775,6 +778,38 @@ describe('createUpdateChecker', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(fake.calls).toHaveLength(2);
 
+      stop();
+    });
+
+    it.each([
+      ['every day while GitHub answers', 200, [0, 24, 48, 72]],
+      ['every hour while it does not', 500, [0, 1, 2, 3]],
+    ])('asks %s', async (_case, status, expectedHours) => {
+      const askedAtHour: number[] = [];
+      const HOUR = 60 * 60 * 1000;
+      const { deps, timers, clock } = harness({
+        fetch: (() => {
+          askedAtHour.push(Math.floor(clock.now / HOUR));
+          // The answer comes a moment after the tick that asked for it.
+          clock.now += 300;
+          return Promise.resolve(
+            status === 200 ? STABLE_TAG_RESPONSE('v0.2.0') : new Response('', { status })
+          );
+        }) as unknown as typeof fetch,
+      });
+      const stop = createUpdateChecker(deps).schedule();
+      const start = 5_000;
+      clock.now = start;
+      timers.fireTimeouts();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      for (let tick = 1; askedAtHour.length < 4 && tick <= 500; tick += 1) {
+        clock.now = start + tick * timers.intervalMs;
+        timers.fireIntervals();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+
+      expect(askedAtHour).toEqual(expectedHours);
       stop();
     });
 
