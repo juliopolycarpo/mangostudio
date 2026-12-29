@@ -17,9 +17,14 @@ import type {
   ToolDefinition,
 } from '../../../services/providers/types';
 import { getRuntimeClient } from '../../../services/runtime-client/runtime-connection-manager';
-import { executeTool, getSafeEffectiveToolSettings, getTool } from '../../../services/tools';
+import { getSafeEffectiveToolSettings, getTool } from '../../../services/tools';
 import { ASK_USER_QUESTION_TOOL_NAME } from '../../../services/tools/builtin/ask-user-question';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
+import {
+  GENERATE_IMAGE_TOOL_NAME,
+  type GenerateImageToolResult,
+  hasFailedImages,
+} from '../../../services/tools/builtin/generate-image';
 import { TODO_READ_TOOL_NAME, TODO_WRITE_TOOL_NAME } from '../../../services/tools/builtin/todo';
 import type {
   EffectiveToolSettings,
@@ -31,6 +36,7 @@ import { noteUncheckpointedSource } from '../../file-checkpoints/application/not
 import { appendSkillsPromptSection } from '../../skills/application/skills-prompt-section';
 import { appendWorkdirPromptSection } from '../../workspaces/application/workdir-prompt-section';
 import { resolveEnvironmentDisplayName } from './environment-display-name';
+import { executeBuiltinTool } from './execute-builtin-tool';
 import type { ResolvedAgentRuntime } from './resolve-agent-runtime';
 import { resolveAgentRuntime } from './resolve-agent-runtime';
 import type { ResolvedModel } from './resolve-model';
@@ -713,8 +719,12 @@ async function executeSubagentTools(input: {
           const tool = getTool(call.name);
           if (!tool)
             throw new SubagentDelegationError(`Unknown tool: "${call.name}"`, 'UNKNOWN_TOOL');
-          result = await executeTool(
-            call.name,
+          const effectiveSettings = getSafeEffectiveToolSettings(
+            tool,
+            input.settingsByToolName.get(call.name)
+          );
+          result = await executeBuiltinTool(
+            { tool, effectiveSettings },
             safeJsonParse(call.argsStr) ?? {},
             {
               userId: input.userId,
@@ -733,9 +743,13 @@ async function executeSubagentTools(input: {
               // which is the hard kill this signal exists to replace.
               signal: input.signal,
               onImageGenerated: input.onImageGenerated,
-            },
-            getSafeEffectiveToolSettings(tool, input.settingsByToolName.get(call.name))
+            }
           );
+          // The image tool reports missing images in its result, not by throwing, because
+          // the images it did make have to reach the model too.
+          if (call.name === GENERATE_IMAGE_TOOL_NAME) {
+            isError = hasFailedImages(result as GenerateImageToolResult);
+          }
         }
       } catch (error) {
         result = toolFailureResult(error);

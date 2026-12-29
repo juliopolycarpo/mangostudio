@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -103,6 +103,42 @@ describe('collectSkillsDiagnostics', () => {
     expect(claude).toMatchObject({ health: 'ok', skillCount: 1, enabled: false });
     // Source is off, so the skill never appears in the resolved list.
     expect(diag.skills.some((skill) => skill.key === 'claude:gamma')).toBe(false);
+  });
+
+  it('lists skill folders reached through a link, inside or outside the source', () => {
+    for (const [slug, parent] of [
+      ['stored', join(mangoDir, '.store')],
+      ['elsewhere', join(root, 'elsewhere')],
+    ]) {
+      writeSkill(parent, slug, `name: ${slug}\ndescription: Linked skill`);
+      // A junction needs no privilege on Windows; other platforms ignore the type.
+      symlinkSync(join(parent, slug), join(mangoDir, slug), 'junction');
+    }
+
+    const diag = run({ sources: sources() });
+
+    expect(diag.skills.filter((skill) => !skill.key.startsWith('mango:.'))).toEqual([
+      { key: 'mango:elsewhere', source: 'mango', state: 'active' },
+      { key: 'mango:stored', source: 'mango', state: 'active' },
+    ]);
+  });
+
+  it('skips links the skill list skips: to nothing or with a dot name', () => {
+    writeSkill(join(root, 'elsewhere'), 'hidden', 'name: hidden\ndescription: Hidden');
+    mkdirSync(mangoDir);
+    symlinkSync(join(root, 'elsewhere', 'hidden'), join(mangoDir, '.hidden'), 'junction');
+    symlinkSync(join(root, 'gone'), join(mangoDir, 'dangling'), 'junction');
+
+    expect(run({ sources: sources() }).skills).toEqual([]);
+  });
+
+  // A file link needs a privilege Windows does not give by default.
+  it.skipIf(process.platform === 'win32')('skips a link to a file', () => {
+    mkdirSync(mangoDir);
+    writeFileSync(join(root, 'notes'), 'x', 'utf8');
+    symlinkSync(join(root, 'notes'), join(mangoDir, 'notes'), 'file');
+
+    expect(run({ sources: sources() }).skills).toEqual([]);
   });
 
   it('marks an unreadable directory as unreadable', () => {
