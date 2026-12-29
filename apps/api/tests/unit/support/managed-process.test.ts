@@ -368,6 +368,21 @@ describe('createManagedProcessFixture', () => {
     }
   );
 
+  it('leaves its port to others when it never started a child', async () => {
+    const fixture = await createFixture();
+    const other = createServer();
+    await new Promise<void>((resolve, reject) => {
+      other.once('error', reject);
+      other.listen(fixture.port, '127.0.0.1', resolve);
+    });
+    try {
+      await fixture.cleanup();
+      await fixture.assertReleased();
+    } finally {
+      await new Promise((resolve) => other.close(resolve));
+    }
+  });
+
   it('preserves live-child and occupied-port release failures', async () => {
     const fixture = await createFixture();
     const child = fixture.spawn({ cmd: [process.execPath, '-e', 'setInterval(() => {}, 1000)'] });
