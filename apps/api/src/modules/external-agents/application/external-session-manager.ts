@@ -64,6 +64,7 @@ import {
   type ExternalRuntimeSessionState,
   runtimeSessionStateOf,
 } from '../domain/external-runtime-session-state';
+import type { ExternalAccountLimitsCacheKey } from '../infrastructure/external-account-limits-cache';
 import {
   EXTERNAL_ADOPTION_LEASE_TTL_MS,
   type ExternalAdoptionLeaseKey,
@@ -429,6 +430,8 @@ export interface ExternalSessionManager {
    * session that stays warm, and a conversation MangoStudio started itself never had one.
    */
   holdsNativeSession(key: ExternalAdoptionLeaseKey): boolean;
+  /** An open session signed in to this account, for a read that any of them can answer. */
+  sessionOfAccount(key: ExternalAccountLimitsCacheKey): string | undefined;
   liveSessionCount(): number;
 }
 
@@ -1132,6 +1135,17 @@ export function createExternalSessionManager(
 
     holdsNativeSession(key) {
       return isHeldByChatOtherThan(undefined, key);
+    },
+
+    sessionOfAccount(key) {
+      return [...sessions.values()].find(
+        ({ binding, closing }) =>
+          !closing &&
+          binding.userId === key.userId &&
+          binding.environmentId === key.environmentId &&
+          binding.targetId === key.targetId &&
+          binding.vendorAccountFingerprint === key.vendorAccountFingerprint
+      )?.sessionId;
     },
 
     liveSessionCount() {

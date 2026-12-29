@@ -938,9 +938,10 @@ impl Supervisor {
 
     /// `external-agent.refresh-account-usage`.
     ///
-    /// A live session is asked through its own connection. Without one, the
-    /// SDK has no harness-level usage service, so the answer is `{}`: nothing
-    /// to report, which is not the same as "no limits".
+    /// A live session is asked through its own connection. Without one there is
+    /// nobody to ask: `Harness::account_usage` exists in the SDK, but no vendor
+    /// crate implements it. The answer is then `{}`: nothing to report, which is
+    /// not the same as "no limits".
     pub(crate) async fn refresh_account_usage(
         &self,
         params: RefreshAccountUsageParams,

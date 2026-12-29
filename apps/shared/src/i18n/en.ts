@@ -1116,6 +1116,8 @@ export const messages: CoreMessages = {
       stale: 'Quota outdated',
       exhausted: 'Quota exhausted',
       refresh: 'Refresh quota',
+      refreshEmpty:
+        'No new quota reading. {runner} reports it while a chat with it is open: send a message there to update it.',
     },
     model: {
       label: 'Agent model',
