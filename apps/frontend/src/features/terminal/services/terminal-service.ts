@@ -3,10 +3,14 @@
  * lifecycle.
  */
 
+import { ENVIRONMENTS_TOPIC } from '@mangostudio/shared/realtime';
 import type { TerminalOpenBody, TerminalRenameBody } from '@mangostudio/shared/terminal';
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback } from 'react';
 
 import { client } from '@/lib/api-client';
+import { invalidateForSignal } from '@/lib/realtime/read-after-subscribe';
+import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
 import { ApiError, unwrapApi } from '@/lib/utils';
 
 export const terminalKeys = {
@@ -48,7 +52,21 @@ export function useTerminalSessionsQuery(
   chatId: string | null | undefined,
   enabled = true
 ) {
+  useRefreshTerminalsWithEnvironments();
   return useQuery({ ...terminalSessionsQueryOptions(environmentId, chatId), enabled });
+}
+
+/**
+ * Nothing announces that a hub restart or a dropped runtime ended terminals, so
+ * lists and availability are read again when the realtime socket comes back and
+ * when a runtime connects or drops. The second matters after a restart, when the
+ * first answer can still be "disconnected".
+ */
+function useRefreshTerminalsWithEnvironments(): void {
+  const queryClient = useQueryClient();
+  useRealtimeInvalidation(ENVIRONMENTS_TOPIC, 'terminals', (signal) =>
+    invalidateForSignal(queryClient, signal, { queryKey: terminalKeys.all })
+  );
 }
 
 /**
@@ -64,12 +82,13 @@ function invalidateTerminals(queryClient: ReturnType<typeof useQueryClient>): Pr
 }
 
 /**
- * What a surface showing a live terminal passes as `onExit`: nothing else
- * observes the process ending, and it frees a seat under the per-user cap.
+ * For a surface showing a live terminal, which alone observes it ending (the
+ * `exit` frame, or a socket close that says the session is gone). An ended
+ * terminal also frees a seat under the per-user cap.
  */
 export function useRefreshTerminals(): () => Promise<void> {
   const queryClient = useQueryClient();
-  return () => invalidateTerminals(queryClient);
+  return useCallback(() => invalidateTerminals(queryClient), [queryClient]);
 }
 
 export function useOpenTerminalMutation() {
