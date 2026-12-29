@@ -577,6 +577,8 @@ function RemovedSecretsWarning({
 }
 
 function canApplyPreview(step: Extract<Step, { kind: 'preview' }>): boolean {
+  // A file that names no servers has nothing to apply.
+  if (step.entries.length === 0) return false;
   return step.entries.every((entry) => {
     const state = step.decisions[entry.key];
     if (!state || state.decision === 'skip') return true;

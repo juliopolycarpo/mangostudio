@@ -178,3 +178,25 @@ describe('the preview of a local server', () => {
     expect(screen.queryByText(labels.stdioTrustWarning)).toBeNull();
   });
 });
+
+describe('a preview that found no servers', () => {
+  const scenario = installFetchScenario();
+
+  it('cannot be applied', async () => {
+    scenario
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } })
+      .respondWithJson('POST', '/api/mcp/servers/portability/import/preview', {
+        body: { ...PREVIEW, entries: [] },
+      });
+    const user = userEvent.setup();
+    render(<McpSettingsPage />);
+
+    await user.click(await screen.findByRole('button', { name: /^import$/i }));
+    await user.click(screen.getByRole('button', { name: /paste json/i }));
+    await user.type(screen.getByLabelText('JSON'), 'source text');
+    await user.click(screen.getByRole('button', { name: /^preview$/i }));
+    await screen.findByText(en.settings.mcp.import.emptyPreview);
+
+    expect(screen.getByRole('button', { name: labels.applyButton })).toBeDisabled();
+  });
+});
