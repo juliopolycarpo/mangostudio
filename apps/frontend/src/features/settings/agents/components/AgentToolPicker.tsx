@@ -56,7 +56,7 @@ export function AgentToolPicker({
   };
 
   return (
-    <fieldset className="space-y-2" disabled={disabled}>
+    <fieldset className="min-w-0 space-y-2" disabled={disabled}>
       <legend className="text-sm font-medium text-fg">{label}</legend>
       {tools.length === 0 ? (
         <p className="text-sm text-fg-muted">{disabledLabel}</p>
@@ -67,7 +67,7 @@ export function AgentToolPicker({
             checked={selected.has('*')}
             onChange={(checked) => onChange(checked ? ['*'] : listedNames)}
           />
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {tools.map((tool) => (
               <CheckboxRow
                 key={tool.name}
