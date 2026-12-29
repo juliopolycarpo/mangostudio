@@ -143,6 +143,14 @@ describe.skipIf(!hasGit)('the Git operation in progress', () => {
     ],
     ['a git am', startAm, { kind: 'am', replaying: true }],
     [
+      'a git am on a branch with no commit yet',
+      async (w) => {
+        await runFixtureGit(w, ['switch', '--orphan', 'empty']);
+        await startAm(w);
+      },
+      { kind: 'am', replaying: true },
+    ],
+    [
       'a cherry-pick of two commits after its first was committed by hand',
       async (w) => {
         await runFixtureGit(w, ['switch', '-c', 'other', 'main~1']);

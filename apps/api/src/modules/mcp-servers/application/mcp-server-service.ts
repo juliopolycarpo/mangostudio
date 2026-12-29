@@ -54,8 +54,6 @@ import { analyzeMcpHttpUrl } from './mcp-credential-policy';
 /** Hard cap on the explicit connection probe (connect + listTools). */
 const TEST_MCP_SERVER_TIMEOUT_MS = 10_000;
 
-/** Stands for a value a read-only key does not get. */
-
 /** One change of a server at a time: two edits would write to the same unused keychain entry. */
 const serverWriteLock = createKeyedLock();
 
