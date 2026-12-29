@@ -61,16 +61,12 @@ import {
   type RuntimeEnvironmentConnector,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
 import { RuntimeDiscoveryCache } from '../../../src/services/runtime-client/runtime-discovery-cache';
-import {
-  persistRuntimeToken,
-  setRuntimeTokenStoreForTests,
-} from '../../../src/services/runtime-client/runtime-token-secrets';
+import { persistRuntimeToken } from '../../../src/services/runtime-client/runtime-token-secrets';
 import { DiagnosticWarnCapture, expectHubLogEntry } from '../../support/diagnostic-warn-capture';
 import { insertTestChat, insertTestMessage, insertTestUser } from '../../support/factories';
 import { connectFakeRuntime, type FakeRuntimeConnection } from '../../support/fake-runtime-host';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { jsonRequest } from '../../support/harness/json-request';
-import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 import {
   FakeRuntimeDefinition,
@@ -106,7 +102,6 @@ afterEach(async () => {
       await child.exited;
     })
   );
-  setRuntimeTokenStoreForTests(undefined);
   await getDb().deleteFrom('chats').where('userId', '=', TEST_USER.id).execute();
   await getDb().deleteFrom('library_backups').where('userId', '=', TEST_USER.id).execute();
   await getDb().deleteFrom('environments').where('userId', '=', TEST_USER.id).execute();
@@ -375,9 +370,7 @@ async function serveProvisionedRustRuntime(environmentId: string): Promise<Provi
   // the pipe and stall while a test is waiting on it.
   void new Response(serve.stderr).text();
   rustChildren.push(serve);
-  const store = new InMemorySecretStore();
-  setRuntimeTokenStoreForTests(store);
-  await persistRuntimeToken(TEST_USER.id, environmentId, token, store);
+  await persistRuntimeToken(TEST_USER.id, environmentId, token);
 
   return {
     mangoHome,

@@ -58,10 +58,8 @@ import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
-import { setRuntimeTokenStoreForTests } from '../../../src/services/runtime-client/runtime-token-secrets';
 import { insertTestUser } from '../../support/factories';
 import { listBackupSets, readBackupManifest } from '../../support/library-backup-reader';
-import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 import {
   cleanupMangoHome,
   resolveRustRuntimeBinary,
@@ -104,7 +102,6 @@ afterEach(async () => {
     child = undefined;
   }
   setRuntimeConnectionManagerForTests(undefined);
-  setRuntimeTokenStoreForTests(undefined);
   setLibraryLocationDefaultsForTest(null);
   for (const path of scratch) await cleanupMangoHome(path);
   scratch = [];
@@ -116,8 +113,6 @@ afterEach(async () => {
 /** A scratch home, a `serve` binary rooted at it, and a Hub connection to it. */
 async function connectBox(prefix: string): Promise<Box> {
   await insertTestUser(TEST_USER);
-  const store = new InMemorySecretStore();
-  setRuntimeTokenStoreForTests(store);
   const home = realpathSync(await scratchMangoHome(`${prefix}-home`));
   const mangoHome = await scratchMangoHome(`${prefix}-slot`);
   scratch.push(home, mangoHome);
@@ -143,7 +138,7 @@ async function connectBox(prefix: string): Promise<Box> {
     connectors: { http: connectHttpRuntime },
   });
   setRuntimeConnectionManagerForTests(manager);
-  const service = createEnvironmentService(repository, manager, () => undefined, store);
+  const service = createEnvironmentService(repository, manager, () => undefined);
   await service.create(TEST_USER.id, {
     id: ENVIRONMENT_ID,
     name: 'Rust library box',

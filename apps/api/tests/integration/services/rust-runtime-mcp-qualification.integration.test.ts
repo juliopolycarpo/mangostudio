@@ -33,12 +33,10 @@ import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
-import { setRuntimeTokenStoreForTests } from '../../../src/services/runtime-client/runtime-token-secrets';
 import { spawnRuntimeChild } from '../../../src/services/runtime-client/spawn-runtime-child';
 import { insertTestUser } from '../../support/factories';
 import { startQualificationHttpServer } from '../../support/fixtures/mcp/qualification-mcp-server';
 import { startMcpServeFixture } from '../../support/mcp-serve-fixture';
-import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 import {
   cleanupMangoHome,
   resolveRustRuntimeBinary,
@@ -311,7 +309,6 @@ describe('Real Rust runtime MCP qualification', () => {
       await fixture?.close();
       fixture = undefined;
       setRuntimeConnectionManagerForTests(undefined);
-      setRuntimeTokenStoreForTests(undefined);
       await getDb().deleteFrom('environments').where('userId', '=', TEST_USER.id).execute();
       await getDb().deleteFrom('user').where('id', '=', TEST_USER.id).execute();
     });
@@ -319,8 +316,6 @@ describe('Real Rust runtime MCP qualification', () => {
     /** A real `serve` runtime on loopback, registered as a Direct URL environment. */
     async function serveRuntime(): Promise<void> {
       await insertTestUser(TEST_USER);
-      const store = new InMemorySecretStore();
-      setRuntimeTokenStoreForTests(store);
       const token = 'rust-mcp-qualification-token';
       let manager: RuntimeConnectionManager | undefined;
       fixture = await startMcpServeFixture(binary.path, {
@@ -339,7 +334,7 @@ describe('Real Rust runtime MCP qualification', () => {
             },
           });
           setRuntimeConnectionManagerForTests(manager);
-          const service = createEnvironmentService(repository, manager, () => undefined, store);
+          const service = createEnvironmentService(repository, manager, () => undefined);
           await service.create(TEST_USER.id, {
             id: ENVIRONMENT,
             name: 'Rust MCP serve box',
@@ -354,7 +349,6 @@ describe('Real Rust runtime MCP qualification', () => {
             await manager?.shutdown();
           } finally {
             setRuntimeConnectionManagerForTests(undefined);
-            setRuntimeTokenStoreForTests(undefined);
           }
         },
       });

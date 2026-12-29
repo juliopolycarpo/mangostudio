@@ -36,7 +36,6 @@ import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
-import { setRuntimeTokenStoreForTests } from '../../../src/services/runtime-client/runtime-token-secrets';
 import {
   createRustTurnHarness,
   grantRuntimeConsent,
@@ -49,7 +48,6 @@ import {
   within,
 } from '../../support/external-agents/rust-agent-turns';
 import { insertTestChat, insertTestUser } from '../../support/factories';
-import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 import {
   cleanupMangoHome,
   resolveRustRuntimeBinary,
@@ -604,10 +602,7 @@ describe('Real Rust runtime external-agent turns over a direct-URL serve connect
       cleanups.push(() => cleanupMangoHome(mangoHome));
       // `serve` answers as the `remote` slot.
       await grantRuntimeConsent(binary.path, mangoHome, 'remote');
-      const store = new InMemorySecretStore();
-      setRuntimeTokenStoreForTests(store);
       cleanups.push(() => {
-        setRuntimeTokenStoreForTests(undefined);
         return Promise.resolve();
       });
       const token = 'rust-external-agents-serve-token';
@@ -641,7 +636,7 @@ describe('Real Rust runtime external-agent turns over a direct-URL serve connect
         setRuntimeConnectionManagerForTests(undefined);
         return Promise.resolve();
       });
-      const service = createEnvironmentService(repository, manager, () => undefined, store);
+      const service = createEnvironmentService(repository, manager, () => undefined);
       await service.create(owner.id, {
         id: environmentId,
         name: 'Rust external-agents serve box',
