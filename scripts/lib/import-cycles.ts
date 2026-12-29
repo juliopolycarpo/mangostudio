@@ -7,10 +7,11 @@ import {
   realpathSync,
   statSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 
 import ts from '@typescript/typescript6';
 
+import { isInside } from './path-containment';
 import { toPosixPath } from './script-guards';
 import { isCycleScanExcluded } from './source-scan-paths';
 
@@ -140,13 +141,7 @@ function readCompilerOptions(config: string): ts.CompilerOptions {
 }
 
 function isLocal(path: string, root: string): boolean {
-  const part = relative(root, path);
-  return (
-    part !== '..' &&
-    !part.startsWith(`..${sep}`) &&
-    !isAbsolute(part) &&
-    !isCycleScanExcluded(path, root)
-  );
+  return isInside(root, path) && !isCycleScanExcluded(path, root);
 }
 
 interface ImportSpecifier {

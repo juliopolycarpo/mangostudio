@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 import type { BinaryCompilerMode } from './build';
 import { NPM_PLATFORMS, platformPackageName } from './npm-pack';
+import { isInside } from './path-containment';
 import {
   ALL_BINARY_TARGETS,
   platformArchiveLayout,
@@ -417,8 +418,7 @@ function selectFiles(
 
 function validateFile(rootDir: string, file: DistributionFile): void {
   const path = resolve(rootDir, file.path);
-  const relativePath = relative(resolve(rootDir), path);
-  if (relativePath.startsWith(`..${sep}`) || relativePath === '..') {
+  if (!isInside(rootDir, path)) {
     throw new Error(`Distribution manifest path escapes the workspace: ${file.path}`);
   }
   let contents: Buffer;

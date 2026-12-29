@@ -127,6 +127,10 @@ describe('assertSafeToDelete', () => {
     );
   });
 
+  test('accepts a folder of the workspace whose name starts with two dots', () => {
+    expect(() => assertSafeToDelete(join(rootDir, '..cache'), options)).not.toThrow();
+  });
+
   test('rejects a path outside the workspace and temp directory', () => {
     const outside = join(filesystemRoot, 'etc', 'passwd');
     expect(() => assertSafeToDelete(outside, options)).toThrow(

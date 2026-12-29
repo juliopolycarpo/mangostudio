@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { openTarArchive, openZipArchive } from '../lib/archive';
 import { ROOT_DIR } from '../lib/config';
@@ -11,6 +11,7 @@ import {
   readDistributionManifest,
 } from '../lib/distribution-manifest';
 import { assertSafeToDelete } from '../lib/fs-assert';
+import { isInside } from '../lib/path-containment';
 import { ALL_BINARY_TARGETS, releaseArchiveFileName } from '../lib/release-targets';
 import { assertNoUnexpectedArguments, error, parseArgs, success } from '../lib/runner';
 
@@ -137,10 +138,7 @@ function walkMaterializedTree(
 }
 
 function assertWorkspacePath(path: string, rootDir: string, label: string): void {
-  const rel = relative(resolve(rootDir), resolve(path));
-  // relative() returns an absolute path when the two sides share no root (a
-  // different Windows drive), which no `..` prefix check would catch.
-  if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)) {
+  if (!isInside(rootDir, path)) {
     throw new Error(`${label} escapes the workspace: ${path}`);
   }
 }

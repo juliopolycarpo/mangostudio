@@ -1,6 +1,6 @@
 import { access, mkdir, readdir, readFile, realpath } from 'node:fs/promises';
 import { arch, release, tmpdir, type } from 'node:os';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -39,6 +39,7 @@ import {
   type NativeWindowsJobContext,
   runNativeWindowsJob,
 } from './native-bun-qualification-windows';
+import { isInside } from './path-containment';
 import { isCommitSha } from './script-guards';
 
 export interface NativeQualificationOptions {
@@ -178,11 +179,6 @@ export function nativeQualificationEnvironment(
     TURBO_TELEMETRY_DISABLED: '1',
     MANGOSTUDIO_BUN_TEST_ARGS: '',
   };
-}
-
-function contained(parent: string, child: string): boolean {
-  const path = relative(parent, child);
-  return path === '' || (!path.startsWith(`..${sep}`) && path !== '..' && !isAbsolute(path));
 }
 
 async function requireFreshSource(root: string): Promise<void> {
@@ -344,13 +340,13 @@ export async function runNativeQualification(
   const started = Date.now();
   const root = await realpath(options.root).catch(() => resolve(options.root));
   let out = resolve(options.out);
-  if (contained(root, out) || contained(out, root))
+  if (isInside(root, out) || isInside(out, root))
     throw new Error(
       `Overlapping paths ${root} and ${out}; expected separate source and receipt directories`
     );
   await mkdir(out, { recursive: true });
   out = await realpath(out);
-  if (contained(root, out) || contained(out, root))
+  if (isInside(root, out) || isInside(out, root))
     throw new Error(
       `Overlapping physical paths ${root} and ${out}; expected separate checkout and receipts`
     );
