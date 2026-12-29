@@ -84,4 +84,35 @@ describe('RevertFileChangesButton', () => {
     expect(await screen.findByText(labels.failed)).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
+
+  it('names the files a tool may have changed and says when there is nothing to restore', async () => {
+    const user = userEvent.setup();
+    scenario.respondWithJson('POST', REVERT_PATH, {
+      body: {
+        revertedFiles: 0,
+        uncheckpointedSources: ['file'],
+        unrecordedPaths: ['/home/me/project/a.txt'],
+      },
+    });
+    render(
+      <RevertFileChangesButton
+        chatId="chat-1"
+        messageId="message-1"
+        uncheckpointedSources={['file']}
+        unrecordedPaths={['/home/me/project/a.txt']}
+        nothingRecorded
+      />
+    );
+    await user.click(screen.getByRole('button', { name: labels.revert }));
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(labels.confirmBodyNothingRecorded);
+    expect(dialog).not.toHaveTextContent(labels.confirmBody);
+    expect(dialog).toHaveTextContent(labels.unrecordedFileNote);
+    expect(dialog).toHaveTextContent('/home/me/project/a.txt');
+
+    await user.click(screen.getByRole('button', { name: labels.confirmAction }));
+
+    expect(await screen.findByText(labels.revertedWithUnrecorded, { exact: false })).toBeTruthy();
+  });
 });

@@ -5,6 +5,7 @@ import {
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
+import { generateId } from '../../../utils/id';
 
 /**
  * Marks a message as having run a class of tool whose writes no checkpoint
@@ -23,18 +24,93 @@ export async function recordUncheckpointedSource(
     .execute();
 }
 
+/**
+ * Puts a runtime write on record before the request leaves, so a hub that dies
+ * during it still knows that files may have changed. Returns the id to settle.
+ *
+ * @example
+ * const id = await openPendingWrite(db, { chatId, messageId, source: 'file', paths });
+ */
+export async function openPendingWrite(
+  db: Kysely<Database>,
+  input: { chatId: string; messageId: string; source: 'file' | 'shell'; paths: readonly string[] }
+): Promise<string> {
+  const id = generateId();
+  await db
+    .insertInto('message_pending_writes')
+    .values({ ...input, id, paths: JSON.stringify(input.paths), createdAt: Date.now() })
+    .execute();
+  return id;
+}
+
+/** Takes a write off the record once its outcome is known and stored. */
+export async function settlePendingWrite(db: Kysely<Database>, id: string): Promise<void> {
+  await db.deleteFrom('message_pending_writes').where('id', '=', id).execute();
+}
+
+/**
+ * The paths that the unsettled file writes of the given messages could have
+ * changed. A message without one has no entry.
+ */
+export async function listUnrecordedPathsByMessage(
+  db: Kysely<Database>,
+  chatId: string,
+  messageIds: readonly string[]
+): Promise<ReadonlyMap<string, readonly string[]>> {
+  if (messageIds.length === 0) return new Map();
+  const rows = await db
+    .selectFrom('message_pending_writes')
+    .select(['messageId', 'paths'])
+    .where('chatId', '=', chatId)
+    .where('messageId', 'in', messageIds)
+    .where('source', '=', 'file')
+    .execute();
+
+  const byMessage = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const known = byMessage.get(row.messageId) ?? new Set<string>();
+    // Only `openPendingWrite` writes the column.
+    for (const path of JSON.parse(row.paths) as string[]) known.add(path);
+    byMessage.set(row.messageId, known);
+  }
+  return new Map([...byMessage].map(([messageId, paths]) => [messageId, [...paths].sort()]));
+}
+
+/**
+ * Messages whose only trace is an unsettled file write: no checkpoint row, not
+ * even a reverted one. Their file tools changed something or nothing, and the
+ * preview is where the user learns that no copy was kept.
+ */
+export async function listUnrecordedOnlyMessages(
+  db: Kysely<Database>,
+  chatId: string
+): Promise<ReadonlyArray<{ readonly messageId: string; readonly createdAt: number }>> {
+  return await db
+    .selectFrom('message_pending_writes')
+    .select((eb) => ['messageId', eb.fn.min('createdAt').as('createdAt')])
+    .where('chatId', '=', chatId)
+    .where('source', '=', 'file')
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom('file_checkpoints')
+            .select('file_checkpoints.id')
+            .where('file_checkpoints.chatId', '=', chatId)
+            .whereRef('file_checkpoints.messageId', '=', 'message_pending_writes.messageId')
+        )
+      )
+    )
+    .groupBy('messageId')
+    .execute();
+}
+
 export async function listUncheckpointedSourcesForMessage(
   db: Kysely<Database>,
   chatId: string,
   messageId: string
 ): Promise<ReadonlyArray<UncheckpointedWriteSource>> {
-  const rows = await db
-    .selectFrom('message_uncheckpointed_sources')
-    .select('source')
-    .where('chatId', '=', chatId)
-    .where('messageId', '=', messageId)
-    .execute();
-  return orderSources(rows.map((row) => row.source));
+  const byMessage = await listUncheckpointedSourcesByMessage(db, chatId, [messageId]);
+  return byMessage.get(messageId) ?? [];
 }
 
 /**
@@ -56,6 +132,13 @@ export async function listUncheckpointedSourcesByMessage(
     .select(['messageId', 'source'])
     .where('chatId', '=', chatId)
     .where('messageId', 'in', messageIds)
+    .union(
+      db
+        .selectFrom('message_pending_writes')
+        .select(['messageId', 'source'])
+        .where('chatId', '=', chatId)
+        .where('messageId', 'in', messageIds)
+    )
     .execute();
 
   const byMessage = new Map<string, Set<string>>();
@@ -76,6 +159,11 @@ export async function deleteMessageUncheckpointedSources(
 ): Promise<void> {
   await db
     .deleteFrom('message_uncheckpointed_sources')
+    .where('chatId', '=', chatId)
+    .where('messageId', '=', messageId)
+    .execute();
+  await db
+    .deleteFrom('message_pending_writes')
     .where('chatId', '=', chatId)
     .where('messageId', '=', messageId)
     .execute();

@@ -23,6 +23,10 @@ interface RevertFileChangesButtonProps {
    * place before the user confirms.
    */
   uncheckpointedSources?: ReadonlyArray<UncheckpointedWriteSource>;
+  /** From the preview: what a file tool could have changed without a stored copy. */
+  unrecordedPaths?: ReadonlyArray<string>;
+  /** From the preview: no file of this message has a stored copy. */
+  nothingRecorded?: boolean;
   /** From the preview: at least one row came from a shell workspace capture. */
   includesShellCapture?: boolean;
   /** From the preview: files the user or another program also changed during the turn. */
@@ -60,6 +64,8 @@ export function RevertFileChangesButton({
   chatId,
   messageId,
   uncheckpointedSources,
+  unrecordedPaths,
+  nothingRecorded,
   includesShellCapture,
   pathsChangedByOthers,
 }: RevertFileChangesButtonProps) {
@@ -115,6 +121,8 @@ export function RevertFileChangesButton({
         <RevertFileChangesDialog
           isReverting={revert.isPending}
           uncheckpointedSources={uncheckpointedSources}
+          unrecordedPaths={unrecordedPaths}
+          nothingRecorded={nothingRecorded}
           includesShellCapture={includesShellCapture}
           pathsChangedByOthers={pathsChangedByOthers}
           conflict={revertConflict(revert.error, labels.conflicts)}

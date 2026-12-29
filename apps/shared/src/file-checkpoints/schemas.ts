@@ -22,18 +22,24 @@ export type FileCheckpointOp = Static<typeof FileCheckpointOpSchema>;
  * `mcp` means "an MCP tool ran", not "an MCP tool wrote": the hub cannot know
  * whether a given foreign tool touches the filesystem, so the copy this drives
  * says *may have*.
+ *
+ * `file` means a file tool whose outcome the hub does not know: it died, or lost
+ * the runtime, between the request and the stored copy.
  */
 export const UncheckpointedWriteSourceSchema = Type.Union([
   Type.Literal('shell'),
   Type.Literal('mcp'),
+  Type.Literal('file'),
 ]);
 
 export type UncheckpointedWriteSource = Static<typeof UncheckpointedWriteSourceSchema>;
 
 /** Stable order for the wire and the UI copy, independent of execution order. */
-export const UNCHECKPOINTED_WRITE_SOURCES = ['shell', 'mcp'] as const satisfies ReadonlyArray<
-  Static<typeof UncheckpointedWriteSourceSchema>
->;
+export const UNCHECKPOINTED_WRITE_SOURCES = [
+  'shell',
+  'mcp',
+  'file',
+] as const satisfies ReadonlyArray<Static<typeof UncheckpointedWriteSourceSchema>>;
 
 export const ChatFileCheckpointSummarySchema = Type.Object({
   messageId: Type.String(),
@@ -41,6 +47,11 @@ export const ChatFileCheckpointSummarySchema = Type.Object({
   ops: ReadonlyArraySchema(FileCheckpointOpSchema),
   /** Empty when every write this turn made was checkpointed. */
   uncheckpointedSources: ReadonlyArraySchema(UncheckpointedWriteSourceSchema),
+  /**
+   * Present with the `file` source only: the paths those calls could have
+   * changed without a stored copy.
+   */
+  unrecordedPaths: Type.Optional(ReadonlyArraySchema(Type.String())),
   /**
    * True when at least one row came from a shell workspace capture
    * (`checkpointWorkspaceWrites`) rather than from a builtin mutator's own
@@ -99,6 +110,8 @@ export const RevertChatFileCheckpointsResponseSchema = Type.Object({
    * whole turn.
    */
   uncheckpointedSources: ReadonlyArraySchema(UncheckpointedWriteSourceSchema),
+  /** Same as in the preview. */
+  unrecordedPaths: Type.Optional(ReadonlyArraySchema(Type.String())),
 });
 
 export type RevertChatFileCheckpointsResponse = Static<

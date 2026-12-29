@@ -16,9 +16,10 @@ type FileCheckpointLabels = Messages['chat']['fileCheckpoints'];
  * Assembling that from fragments would also force every locale through English
  * list grammar.
  *
- * `null` when the manifest covered the turn. At a third source this stops
- * scaling and the move is per-source fragments plus a locale-provided joiner,
- * not more combination keys.
+ * `null` when neither ran. The `file` source has sentences of its own, said
+ * beside these: it names paths and is not a class of tool. A further class of
+ * tool stops these combination keys from scaling, and the move is then
+ * per-source fragments plus a locale-provided joiner.
  */
 type SourceVariant = 'Shell' | 'Mcp' | 'Both';
 
@@ -32,8 +33,8 @@ function variantOf(sources: ReadonlyArray<UncheckpointedWriteSource>): SourceVar
 }
 
 /**
- * Copy for the classes of write a revert does not cover, or `null` for a turn
- * the manifest covered — a notice that shows up every time is one users learn
+ * Copy for the classes of tool a revert does not cover, or `null` when the turn
+ * ran none — a notice that shows up every time is one users learn
  * to skip past.
  */
 export function uncheckpointedWarning(
@@ -48,7 +49,8 @@ export function uncheckpointedWarning(
  * The post-revert result, restated rather than reported as a bare count.
  *
  * Each combination has a `One` and an `Other` sentence, so the count agrees
- * with its noun in the viewer's language.
+ * with its noun in the viewer's language. A file tool without a saved copy adds
+ * its own sentence.
  */
 export function revertedMessage(
   revertedFiles: number,
@@ -60,5 +62,6 @@ export function revertedMessage(
   const forms: PluralForms = variant
     ? { one: labels[`revertedWith${variant}One`], other: labels[`revertedWith${variant}Other`] }
     : { one: labels.revertedOne, other: labels.revertedOther };
-  return pluralMessage(forms, revertedFiles, locale);
+  const reverted = pluralMessage(forms, revertedFiles, locale);
+  return sources.includes('file') ? `${reverted} ${labels.revertedWithUnrecorded}` : reverted;
 }
