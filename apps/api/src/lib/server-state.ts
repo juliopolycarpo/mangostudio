@@ -95,8 +95,14 @@ export async function writeState(
   path: string = getPidFilePath()
 ): Promise<void> {
   const tmp = `${path}.${state.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  await rename(tmp, path);
+  try {
+    await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    await rename(tmp, path);
+  } catch (error) {
+    // Best effort: a failed removal must not replace the write error.
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 /** Remove the state file, ignoring a missing file. // Usage: await removeState() */
