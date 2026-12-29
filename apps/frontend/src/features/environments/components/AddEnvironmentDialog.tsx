@@ -255,6 +255,7 @@ export function AddEnvironmentDialog({ onClose, onStartOnboarding }: AddEnvironm
       description={labels.description}
       onSubmit={() => void handleSubmit()}
       onClose={onClose}
+      closeDisabled={create.isPending}
       footer={
         <>
           {/* On the left, away from the actions: it leaves rather than selects.
@@ -266,6 +267,7 @@ export function AddEnvironmentDialog({ onClose, onStartOnboarding }: AddEnvironm
             <Button
               variant="subtle"
               onClick={onStartOnboarding}
+              disabled={create.isPending}
               title={labels.newMachineHint}
               className="mr-auto"
               data-testid="add-environment-onboarding"
@@ -273,7 +275,7 @@ export function AddEnvironmentDialog({ onClose, onStartOnboarding }: AddEnvironm
               {labels.reachNewMachine}
             </Button>
           ) : null}
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose} disabled={create.isPending}>
             {labels.cancel}
           </Button>
           <Button type="submit" variant="primary" disabled={blocked} loading={create.isPending}>

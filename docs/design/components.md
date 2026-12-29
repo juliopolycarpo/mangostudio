@@ -581,7 +581,10 @@ actions right-aligned at natural width, the quiet one first and the primary last
   dialog calls `preventDefault` first, so Enter in a field never navigates the page. `Button`
   defaults to `type="button"`; the submit action passes `type="submit"`.
 - **`closeDisabled`** makes Escape and the backdrop do nothing, as a disabled Cancel does,
-  while a write is in flight.
+  while a write is in flight. Every dialog that writes sets it and disables each control that
+  closes the dialog, so the result is seen and a late answer cannot act on a dialog opened
+  later. The exceptions have their own way to stop: an install, and a sign-in that waits on a
+  person.
 - **Accessibility.** `role="dialog"`, `aria-modal`, named by the title and described by
   `description`. Focus moves in (unless a control inside takes it with `autoFocus`), Tab
   stays inside, Escape and a click on the backdrop call `onClose`, and focus returns to

@@ -132,10 +132,12 @@ export function AddConnectorModal({
       description={isChatGpt ? s.chatgptAddModalDescription : s.addModalDescription}
       onSubmit={isChatGpt ? handleChatGptSignIn : onSubmit}
       onClose={onClose}
+      // Only the key check: a ChatGPT sign-in waits on a person, and closing cancels it.
+      closeDisabled={isSaving}
       notice={!isChatGpt && formError ? <Callout tone="danger">{formError}</Callout> : undefined}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose} disabled={isSaving}>
             {s.cancelButton}
           </Button>
           <Button

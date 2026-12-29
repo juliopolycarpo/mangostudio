@@ -142,7 +142,7 @@ export function McpServerForm({
       onClose={onClose}
       footer={
         <>
-          <Button type="button" variant="secondary" onClick={onClose}>
+          <Button type="button" variant="secondary" onClick={onClose} disabled={isSaving}>
             {s.cancelButton}
           </Button>
           <Button type="submit" variant="primary" loading={isSaving}>

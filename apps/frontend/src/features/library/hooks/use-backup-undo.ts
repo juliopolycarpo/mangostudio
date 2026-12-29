@@ -28,6 +28,8 @@ export type BackupUndoState =
   | { readonly status: 'done'; readonly result: PropagationUndo };
 
 export interface BackupUndoController {
+  /** Some set's undo has not answered yet. */
+  readonly isPending: boolean;
   readonly undo: (target: BackupTarget) => void;
   /** `undefined` until an undo of this set was asked for. */
   readonly stateOf: (target: BackupTarget) => BackupUndoState | undefined;
@@ -67,6 +69,7 @@ export function useBackupUndo(): BackupUndoController {
   });
 
   return {
+    isPending: [...states.values()].some((state) => state.status === 'pending'),
     undo: useCallback((target: BackupTarget) => mutate(target), [mutate]),
     stateOf: useCallback((target: BackupTarget) => states.get(backupTargetKey(target)), [states]),
   };

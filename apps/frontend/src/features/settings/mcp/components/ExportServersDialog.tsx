@@ -121,7 +121,7 @@ export function ExportServersDialog({ servers, onClose }: ExportServersDialogPro
           </>
         ) : (
           <>
-            <Button variant="secondary" onClick={onClose}>
+            <Button variant="secondary" onClick={onClose} disabled={exportMutation.isPending}>
               {s.cancelButton}
             </Button>
             <Button

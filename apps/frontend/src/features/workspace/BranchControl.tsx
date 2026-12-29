@@ -382,9 +382,15 @@ export function BranchControl({
           title={formatMessage(labels.renameTitle, { branch: renameTarget })}
           onSubmit={(event) => void rename(event)}
           onClose={closeRename}
+          closeDisabled={renameMutation.isPending}
           footer={
             <>
-              <Button type="button" variant="secondary" onClick={closeRename}>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={closeRename}
+                disabled={renameMutation.isPending}
+              >
                 {labels.renameCancel}
               </Button>
               <Button
@@ -453,9 +459,15 @@ export function BranchControl({
           title={labels.checkoutBlockedTitle}
           description={labels.checkoutBlockedHint}
           onClose={() => setBlockedSwitch(null)}
+          closeDisabled={pending}
           footer={
             <>
-              <Button type="button" variant="secondary" onClick={() => setBlockedSwitch(null)}>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setBlockedSwitch(null)}
+                disabled={pending}
+              >
                 {labels.cancel}
               </Button>
               <Button type="button" loading={pending} onClick={() => void stashAndSwitch()}>

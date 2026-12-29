@@ -13,9 +13,10 @@ import type { RemovalApply, RemovalPreview } from '@mangostudio/shared/library';
 import userEvent from '@testing-library/user-event';
 
 import { RemovalWizard } from '../../../../src/features/library/components/RemovalWizard';
-import { screen, waitFor, within } from '../../../support/harness/render';
+import { act, fireEvent, screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { holdRequest } from '../../../support/mocks/hold-request';
 import { createFakeUndoEndpoint } from './fake-undo-endpoint';
 
 const preview: RemovalPreview = {
@@ -102,6 +103,37 @@ const twoMachineRemoval: RemovalApply = {
   kept: [],
   failed: [],
 };
+
+describe('RemovalWizard while the removal is running', () => {
+  it('offers no way out until it answers', async () => {
+    scenario
+      .respondWithJson('GET', '/api/environments', { body: [] })
+      .respondWithJson('POST', '/api/library/removal/preview', { body: preview })
+      .respondWithJson('POST', '/api/library/removal/apply', { body: twoMachineRemoval });
+    const held = holdRequest(scenario, 'POST', '/api/library/removal/apply');
+    const onClose = jest.fn();
+    const user = userEvent.setup();
+    await renderWithRouter(
+      <RemovalWizard
+        resourceKeys={['skill:gh']}
+        locationIds={['claude-skills']}
+        onClose={onClose}
+      />
+    );
+    await user.click(await screen.findByTestId('removal-row'));
+    await user.click(screen.getByTestId('continue-button'));
+    await user.click(screen.getByTestId('remove-button'));
+
+    for (const name of [en.library.wizard.cancel, en.library.wizard.back]) {
+      expect(screen.getByRole('button', { name }), `"${name}" during the removal`).toBeDisabled();
+    }
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose, 'closed during the removal').not.toHaveBeenCalled();
+
+    act(held.release);
+    expect(await screen.findByTestId('removal-result-panel')).toBeInTheDocument();
+  });
+});
 
 describe('RemovalWizard with a backup on each of two machines', () => {
   it('reports both restores when they overlap', async () => {

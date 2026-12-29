@@ -144,6 +144,9 @@ export function PropagationWizard({
     !wizard.isApplying &&
     !wizard.isStale;
 
+  // The apply and each undo answer here and nowhere else, so the dialog stays for them.
+  const isWriting = wizard.isApplying || wizard.backupUndo.isPending;
+
   return (
     <WizardFrame
       testId="propagation-wizard"
@@ -151,6 +154,7 @@ export function PropagationWizard({
       steps={stepOrder.map((stepId) => stepLabel(l, stepId))}
       stepIndex={stepIndex}
       onClose={onClose}
+      busy={isWriting}
       notes={
         <>
           {step === 'review' && pendingAcks.length > 0 && (
@@ -187,17 +191,23 @@ export function PropagationWizard({
           {/* Every step until the result offers Cancel, so the footer is always
               the way out; Back joins it once there is a step to go back to. */}
           {step !== 'result' && (
-            <Button variant="secondary" onClick={onClose}>
+            <Button variant="secondary" onClick={onClose} disabled={isWriting}>
               {l.wizard.cancel}
             </Button>
           )}
           {step !== 'result' && stepIndex > 0 && (
-            <Button variant="secondary" onClick={() => wizard.setStep(nextStep(-1))}>
+            <Button
+              variant="secondary"
+              onClick={() => wizard.setStep(nextStep(-1))}
+              disabled={isWriting}
+            >
               {l.wizard.back}
             </Button>
           )}
           {step === 'result' ? (
-            <Button onClick={onClose}>{l.result.done}</Button>
+            <Button onClick={onClose} disabled={isWriting}>
+              {l.result.done}
+            </Button>
           ) : step === 'review' ? (
             <Button
               onClick={wizard.apply}

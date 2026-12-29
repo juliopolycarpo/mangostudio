@@ -183,7 +183,7 @@ export function ImportServersDialog({ onClose }: ImportServersDialogProps) {
         <>
           {step.kind === 'source' && (
             <>
-              <Button variant="secondary" onClick={onClose}>
+              <Button variant="secondary" onClick={onClose} disabled={busy}>
                 {s.cancelButton}
               </Button>
               <Button loading={previewMutation.isPending} onClick={handlePreview}>
@@ -195,6 +195,7 @@ export function ImportServersDialog({ onClose }: ImportServersDialogProps) {
             <>
               <Button
                 variant="secondary"
+                disabled={busy}
                 onClick={() => {
                   setSubmitError(null);
                   setStep({ kind: 'source' });

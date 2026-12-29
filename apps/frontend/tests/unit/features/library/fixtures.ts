@@ -174,7 +174,11 @@ export function preview(entries: PropagationPreviewEntry[] = [previewEntry()]): 
 
 /** An undo controller frozen in the given state per machine; `undo` does nothing. */
 export function backupUndoIn(states: Record<string, BackupUndoState> = {}): BackupUndoController {
-  return { undo: () => undefined, stateOf: ({ environmentId }) => states[environmentId] };
+  return {
+    isPending: Object.values(states).some((state) => state.status === 'pending'),
+    undo: () => undefined,
+    stateOf: ({ environmentId }) => states[environmentId],
+  };
 }
 
 /** Sorts elements into the order the page shows them. */
