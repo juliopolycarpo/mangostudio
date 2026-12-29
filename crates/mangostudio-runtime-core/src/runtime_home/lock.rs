@@ -411,13 +411,23 @@ fn create_lock_file(path: &Path) -> io::Result<std::fs::File> {
 ///     return false; // another waiter is reclaiming: poll again
 /// };
 /// ```
-struct ReclaimGuard {
+pub(crate) struct ReclaimGuard {
     sidecar: std::fs::File,
 }
 
 impl ReclaimGuard {
     /// `None` when another waiter holds it or the sidecar cannot be opened.
     fn try_acquire(lock_path: &Path) -> Option<Self> {
+        Self::try_lock_sidecar(lock_path, true)
+    }
+
+    /// [`Self::try_acquire`] that is also `None` where the filesystem has no OS
+    /// locks, for a caller that would rather not act than act unguarded.
+    pub(crate) fn try_acquire_exclusive(lock_path: &Path) -> Option<Self> {
+        Self::try_lock_sidecar(lock_path, false)
+    }
+
+    fn try_lock_sidecar(lock_path: &Path, without_os_locks: bool) -> Option<Self> {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(false);
         #[cfg(unix)]
@@ -429,7 +439,8 @@ impl ReclaimGuard {
         match sidecar.try_lock() {
             // A filesystem with no OS locks (some network mounts) still has to
             // recover from a crashed holder, so it reclaims unguarded.
-            Ok(()) | Err(std::fs::TryLockError::Error(_)) => Some(Self { sidecar }),
+            Ok(()) => Some(Self { sidecar }),
+            Err(std::fs::TryLockError::Error(_)) => without_os_locks.then(|| Self { sidecar }),
             Err(std::fs::TryLockError::WouldBlock) => None,
         }
     }
