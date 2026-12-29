@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useI18n } from '@/hooks/use-i18n';
+import { hubFileUrl } from '@/lib/api-base-url';
 import { triggerImageDownload } from '@/lib/download-image';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
@@ -28,7 +29,7 @@ export function McpMediaPartBlock({ part }: Props) {
   if (part.kind !== 'image') {
     return (
       <a
-        href={part.url}
+        href={hubFileUrl(part.url)}
         target="_blank"
         rel="noreferrer"
         className="inline-flex max-w-md items-center gap-3 rounded-md border border-stroke bg-control px-4 py-3 transition-colors hover:bg-control-hover"

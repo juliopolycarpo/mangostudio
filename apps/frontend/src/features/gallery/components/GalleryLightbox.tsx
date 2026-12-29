@@ -7,6 +7,7 @@ import { useCallback, useRef } from 'react';
 import { Button, buttonClassName } from '@/components/ui/Button';
 import { useFocusTrap } from '@/hooks/use-focus-trap';
 import { useI18n } from '@/hooks/use-i18n';
+import { hubFileUrl } from '@/lib/api-base-url';
 import { buildGeneratedImageFilename } from '@/lib/download-filenames';
 import { ICON_MD } from '@/lib/icon-sizes';
 import { useMotionPresets } from '@/lib/motion/use-motion-presets';
@@ -87,7 +88,7 @@ export function GalleryLightbox({ item, onClose }: GalleryLightboxProps) {
             onClick={(event) => event.stopPropagation()}
           >
             <img
-              src={item.imageUrl}
+              src={hubFileUrl(item.imageUrl)}
               alt={item.prompt}
               // Gives up height first, so the caption and its buttons stay on screen.
               className="max-h-[75vh] min-h-0 max-w-full rounded-lg object-contain"
@@ -119,7 +120,7 @@ export function GalleryLightbox({ item, onClose }: GalleryLightboxProps) {
                   <X size={ICON_MD} />
                 </Button>
                 <a
-                  href={item.imageUrl}
+                  href={hubFileUrl(item.imageUrl)}
                   download={buildGeneratedImageFilename(
                     t.common.downloadFilenamePrefix,
                     item.id,
