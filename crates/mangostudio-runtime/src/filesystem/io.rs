@@ -1379,7 +1379,7 @@ fn inspect_destination_in(
         Ok(metadata) => metadata,
     };
     if metadata.is_symlink() {
-        return Err(symlink_write_error(dir, leaf, path));
+        return Err(symlink_write_error(path, dir.read_link_contents(leaf).ok()));
     }
     if !metadata.is_file() {
         return Err(path_error(format!(
@@ -1416,17 +1416,14 @@ fn symlink_leaf_error(dir: &cap_std::fs::Dir, leaf: &Path, path: &Path) -> Optio
     let metadata = dir.symlink_metadata(leaf).ok()?;
     metadata
         .is_symlink()
-        .then(|| symlink_write_error(dir, leaf, path))
+        .then(|| symlink_write_error(path, dir.read_link_contents(leaf).ok()))
 }
 
-/// Words a symlink refusal with the link's own target text, when readable.
-fn symlink_write_error(dir: &cap_std::fs::Dir, leaf: &Path, path: &Path) -> RemoteError {
-    let target = dir
-        .read_link_contents(leaf)
-        .ok()
-        .map_or_else(String::new, |target| {
-            format!(" to \"{}\"", target.display())
-        });
+/// Words a symlink refusal with the link's own target text, when it was readable.
+fn symlink_write_error(path: &Path, target: Option<PathBuf>) -> RemoteError {
+    let target = target.map_or_else(String::new, |target| {
+        format!(" to \"{}\"", target.display())
+    });
     path_error(format!(
         "Cannot write \"{}\": it is a symbolic link{target}. Write to the link target instead.",
         path.display()
@@ -2416,13 +2413,7 @@ pub(super) fn create_conflict_error(
 /// if let Some(refusal) = symlink_write_refusal(&policy, path) { return refusal; }
 /// ```
 pub(super) fn symlink_write_refusal(policy: &CompiledPolicy, path: &Path) -> Option<RemoteError> {
-    let target = symlink_target(policy, path)?.map_or_else(String::new, |target| {
-        format!(" to \"{}\"", target.display())
-    });
-    Some(path_error(format!(
-        "Cannot write \"{}\": it is a symbolic link{target}. Write to the link target instead.",
-        path.display()
-    )))
+    Some(symlink_write_error(path, symlink_target(policy, path)?))
 }
 
 fn symlink_target(policy: &CompiledPolicy, path: &Path) -> Option<Option<PathBuf>> {
@@ -2475,7 +2466,7 @@ mod tests {
         move_no_overwrite_bound_with_hooks(policy, from, to, None, &NATIVE_NO_REPLACE, || {}, || {})
     }
 
-    fn copy_fallback_policy(root: &Path) -> CompiledPolicy {
+    fn confined_to(root: &Path) -> CompiledPolicy {
         PathPolicy {
             allowed_roots: vec![root.to_path_buf()],
             ..PathPolicy::default()
@@ -2833,7 +2824,7 @@ mod tests {
         fs::write(&destination, b"before").unwrap();
         fs::set_permissions(&destination, fs::Permissions::from_mode(0o640)).unwrap();
         let access = Access::of(&File::open(&destination).unwrap()).unwrap();
-        let policy = copy_fallback_policy(&root);
+        let policy = confined_to(&root);
         let parent = capability::verified_parent(&policy, &destination, true).unwrap();
         let capture = BeforeWriteModeCapture::new(&root);
 
@@ -2975,7 +2966,7 @@ mod tests {
     fn write_policies(root: &Path) -> [(&'static str, CompiledPolicy); 2] {
         [
             ("unrestricted", unrestricted()),
-            ("restricted", copy_fallback_policy(root)),
+            ("restricted", confined_to(root)),
         ]
     }
 
@@ -3010,12 +3001,7 @@ mod tests {
         let root = scratch_dir("fs-io-read-directory");
         let directory = root.join("directory");
         fs::create_dir(&directory).unwrap();
-        let restricted = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let restricted = confined_to(&root);
         let expected = format!(
             "Cannot read \"{}\": it is not a regular file.",
             directory.display()
@@ -3037,12 +3023,7 @@ mod tests {
         let root = scratch_dir("fs-io-create-over-directory");
         let directory = root.join("directory");
         fs::create_dir(&directory).unwrap();
-        let restricted = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let restricted = confined_to(&root);
 
         for (label, policy) in [("unrestricted", unrestricted()), ("restricted", restricted)] {
             let error = create_new(&policy, &directory, b"content")
@@ -3098,12 +3079,7 @@ mod tests {
         let directory = root.join("directory");
         fs::write(&file, b"content").unwrap();
         fs::create_dir(&directory).unwrap();
-        let policy = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let policy = confined_to(&root);
 
         assert!(path_is_file(&policy, &file).unwrap());
         assert!(!path_is_file(&policy, &directory).unwrap());
@@ -3120,12 +3096,7 @@ mod tests {
         let outside = root.join("outside");
         std::fs::write(&path, b"inside").unwrap();
         std::fs::write(&outside, b"outside").unwrap();
-        let policy = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let policy = confined_to(&root);
 
         let parent = capability::verified_parent(&policy, &path, false).unwrap();
         let error = inspect_destination_bound_after_metadata(&parent, &path, || {
@@ -3159,12 +3130,7 @@ mod tests {
         let source = root.join("source");
         let destination = root.join("destination");
         std::fs::write(&source, b"content").unwrap();
-        let policy = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let policy = confined_to(&root);
 
         let committed_hash = move_no_overwrite(&policy, &source, &destination).unwrap();
 
@@ -3183,12 +3149,7 @@ mod tests {
         let source = root.join("source");
         let destination = root.join("destination");
         std::fs::write(&source, b"before").unwrap();
-        let policy = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let policy = confined_to(&root);
         let error = move_no_overwrite_bound_with_hooks(
             &policy,
             &source,
@@ -3218,12 +3179,7 @@ mod tests {
         let source = root.join("source");
         let destination = root.join("destination");
         std::fs::write(&source, b"before").unwrap();
-        let policy = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let policy = confined_to(&root);
 
         let result = move_no_overwrite_bound_with_hooks(
             &policy,
@@ -3265,12 +3221,7 @@ mod tests {
         let source = root.join("source");
         let destination = root.join("destination");
         std::fs::write(&source, b"before").unwrap();
-        let policy = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let policy = confined_to(&root);
 
         let error = move_no_overwrite_bound_with_hooks(
             &policy,
@@ -3300,12 +3251,7 @@ mod tests {
         let source = root.join("source");
         let destination = root.join("destination");
         std::fs::write(&source, b"before").unwrap();
-        let policy = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let policy = confined_to(&root);
 
         let error = move_no_overwrite_bound_with_hooks(
             &policy,
@@ -3335,12 +3281,7 @@ mod tests {
         let root = scratch_dir("fs-io-temp-replacement");
         let path = root.join("file");
         std::fs::write(&path, b"before").unwrap();
-        let policy = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let policy = confined_to(&root);
         let parent = capability::verified_parent(&policy, &path, true).unwrap();
 
         let error = parent
@@ -3380,12 +3321,7 @@ mod tests {
         let root = scratch_dir("fs-io-temp-publication-mutation");
         let path = root.join("file");
         std::fs::write(&path, b"before").unwrap();
-        let policy = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let policy = confined_to(&root);
         let parent = capability::verified_parent(&policy, &path, true).unwrap();
 
         let error = parent
@@ -3421,12 +3357,7 @@ mod tests {
         let root = scratch_dir("fs-io-conditional-replacement");
         let path = root.join("file");
         std::fs::write(&path, b"before").unwrap();
-        let policy = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let policy = confined_to(&root);
         let parent = capability::verified_parent(&policy, &path, false).unwrap();
 
         let error = parent
@@ -3467,12 +3398,7 @@ mod tests {
         let root = scratch_dir("fs-io-conditional-replacement-disappears");
         let path = root.join("file");
         std::fs::write(&path, b"before").unwrap();
-        let policy = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let policy = confined_to(&root);
         let parent = capability::verified_parent(&policy, &path, false).unwrap();
 
         let error = parent
@@ -3576,12 +3502,7 @@ mod tests {
         let link = root.join("link");
         std::fs::write(&target, b"target").unwrap();
         symlink(&target, &link).unwrap();
-        let policy = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let policy = confined_to(&root);
 
         let error = create_conflict_error(&policy, &link, "link");
         assert!(
@@ -3596,12 +3517,7 @@ mod tests {
     fn missing_files_keep_path_access_errors_for_restricted_and_unrestricted_policies() {
         let root = scratch_dir("fs-io-missing-path-access");
         let missing = root.join("missing");
-        let restricted = PathPolicy {
-            allowed_roots: vec![root.to_path_buf()],
-            ..PathPolicy::default()
-        }
-        .compile()
-        .unwrap();
+        let restricted = confined_to(&root);
 
         for (scope, policy) in [("restricted", restricted), ("unrestricted", unrestricted())] {
             for (operation, error) in [
@@ -4545,7 +4461,7 @@ mod tests {
     fn confined_restore_of_an_absent_file_checks_what_was_published() {
         let root = scratch_dir("fs-restore-absent-checked");
         let path = root.join("file");
-        let policy = copy_fallback_policy(&root);
+        let policy = confined_to(&root);
         let by_link = NoReplacePublication {
             rename: |_, _, _, _, _| Err(std::io::ErrorKind::Unsupported.into()),
             ..NATIVE_NO_REPLACE
@@ -5062,7 +4978,7 @@ mod tests {
     #[test]
     fn write_atomic_stream_writes_verified_bytes_under_a_policy() {
         let dir = scratch_dir("fs-io-stream-bound");
-        assert_stream_writes_verified_bytes(&copy_fallback_policy(&dir), &dir);
+        assert_stream_writes_verified_bytes(&confined_to(&dir), &dir);
     }
 
     #[test]
@@ -5074,6 +4990,6 @@ mod tests {
     #[test]
     fn write_atomic_stream_refuses_a_digest_mismatch_under_a_policy() {
         let dir = scratch_dir("fs-io-stream-bound-bad");
-        assert_stream_refuses_a_digest_mismatch(&copy_fallback_policy(&dir), &dir);
+        assert_stream_refuses_a_digest_mismatch(&confined_to(&dir), &dir);
     }
 }
