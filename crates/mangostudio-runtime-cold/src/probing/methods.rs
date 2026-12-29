@@ -28,7 +28,9 @@ use super::detection::agent_cli_definitions::{
     AGENT_CLI_DEFINITIONS, AgentAuthDefinition, AgentCliDefinition, AgentTargetId,
     ExternalAgentCliDefinition,
 };
-use super::detection::auth_signal::{self, AuthSignalResult, probe_auth_file, probe_config_key};
+use super::detection::auth_signal::{
+    self, AuthSignalResult, credentials_stored_elsewhere, probe_auth_file, probe_config_key,
+};
 use super::detection::binary_scan::{
     BinaryScanDeps, BinaryScanOptions, RuntimeDefinition, RuntimeScanResult, scan_runtime,
 };
@@ -663,6 +665,20 @@ fn probe_agent_auth(
     platform: &str,
 ) -> AuthSignalResult {
     match auth {
+        AgentAuthDefinition::FileUnlessStoredElsewhere {
+            file_name,
+            config_name,
+            store_key,
+        } => {
+            let fs = &host::RealAuthSignalFs;
+            let config = join_path(platform, &[config_home, config_name]);
+            let path = join_path(platform, &[config_home, file_name]);
+            probe_auth_file(
+                &path,
+                credentials_stored_elsewhere(&config, store_key, fs),
+                fs,
+            )
+        }
         AgentAuthDefinition::File {
             file_name,
             unknown_when_missing,

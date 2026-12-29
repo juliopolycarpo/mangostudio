@@ -122,6 +122,24 @@ pub fn probe_auth_file(
     }
 }
 
+/// Whether the TOML config at `path` keeps the credentials out of their file: the
+/// top-level `store_key` holds anything but `"file"`. A config that is not there
+/// leaves the default, the file. One that cannot be read or parsed says nothing, so
+/// it counts as elsewhere: a missing credential file is then no verdict.
+#[must_use]
+pub fn credentials_stored_elsewhere(path: &str, store_key: &str, fs: &dyn AuthSignalFs) -> bool {
+    let content = match fs.read_file(path, MAX_AUTH_CONFIG_BYTES) {
+        Ok(content) => content,
+        Err(error) => return !is_missing_path_error(&error),
+    };
+    match toml::from_str::<toml::Table>(&content) {
+        Ok(config) => config
+            .get(store_key)
+            .is_some_and(|store| store.as_str() != Some("file")),
+        Err(_) => true,
+    }
+}
+
 /// Cursor exposes sign-in state as a key in its ordinary CLI config. See
 /// the module docs for the privacy policy this function follows: it may
 /// read a bounded, non-secret config to test whether a key is present,
@@ -312,6 +330,44 @@ mod tests {
                 authenticated: false,
                 auth_signal: AgentAuthSignal::Unknown
             }
+        );
+    }
+
+    /// Regression: with the keyring as its store Codex writes no `auth.json`, and a
+    /// signed-in user was told that calls would be rejected.
+    #[test]
+    fn credentials_are_elsewhere_unless_the_config_leaves_them_in_the_file() {
+        let path = "/home/t/.codex/config.toml";
+        for (config, elsewhere) in [
+            (None, false),
+            (Some("model = \"gpt\"\n"), false),
+            (Some("cli_auth_credentials_store = \"file\"\n"), false),
+            (
+                Some("cli_auth_credentials_store = 'keyring' # mine\n"),
+                true,
+            ),
+            (Some("cli_auth_credentials_store = \"auto\"\n"), true),
+            (
+                Some("[profiles.a]\ncli_auth_credentials_store = \"keyring\"\n"),
+                false,
+            ),
+            (Some("not toml"), true),
+        ] {
+            let mut fs = FakeAuthSignalFs::default();
+            if let Some(config) = config {
+                fs.files.insert(path.to_string(), config.to_string());
+            }
+            assert_eq!(
+                credentials_stored_elsewhere(path, "cli_auth_credentials_store", &fs),
+                elsewhere,
+                "{config:?}"
+            );
+        }
+        let mut fs = FakeAuthSignalFs::default();
+        fs.permission_denied.insert(path.to_string());
+        assert!(
+            credentials_stored_elsewhere(path, "cli_auth_credentials_store", &fs),
+            "expected no verdict from a config this process cannot read"
         );
     }
 

@@ -828,6 +828,23 @@ it('rejects an already occupied destination before staging anything', async () =
   }
 });
 
+it('names the database that is not there yet', async () => {
+  const { config, output } = await capturePaths();
+
+  await expect(
+    captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
+  ).rejects.toThrow(`there is no database at ${config.database.path}`);
+});
+
+it('names the destination folder that is not there', async () => {
+  const { config, root } = await fixture();
+  const output = join(root, 'no-such-folder', 'backup.tar.gz');
+
+  await expect(
+    captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
+  ).rejects.toThrow(`Backup destination folder does not exist: ${dirname(output)}`);
+});
+
 it('preserves a destination that appears after the early availability check', async () => {
   const { config, output } = await fixture();
   const competingPublisher = {
