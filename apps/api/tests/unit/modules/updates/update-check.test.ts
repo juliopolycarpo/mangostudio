@@ -6,6 +6,9 @@
  */
 
 import { describe, expect, it } from 'bun:test';
+import { mkdir, mkdtemp, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import type { UpdateChannel, UpdateCheck } from '@mangostudio/shared/updates';
 
@@ -17,6 +20,7 @@ import {
   type UpdateCheckerDeps,
   updateCheckSkipReason,
 } from '../../../../src/modules/updates/application/update-check';
+import { removeFixtureDir } from '../../../support/remove-fixture-dir';
 import { FakeReleaseHost } from './support/fake-release-host';
 
 const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 as const };
@@ -284,6 +288,28 @@ describe('createUpdateChecker', () => {
       expect(fake.calls).toHaveLength(1);
       expect(result?.currentVersion).toBe('0.2.0');
       expect(result?.updateAvailable).toBe(false);
+    });
+
+    it('leaves no temp file behind when the cache cannot be written', async () => {
+      const directory = await mkdtemp(join(tmpdir(), 'update-check-'));
+      try {
+        const path = join(directory, 'update-check.json');
+        // A folder where the file belongs: the rename fails.
+        await mkdir(path);
+        const fake = new FakeFetch({});
+        // `undefined` takes the real writer.
+        const { deps } = harness({
+          fetch: fake.fetch,
+          cachePath: () => path,
+          writeCacheFile: undefined,
+        });
+
+        await createUpdateChecker(deps).check();
+
+        expect(await readdir(directory)).toEqual(['update-check.json']);
+      } finally {
+        await removeFixtureDir({ role: 'update-check', path: directory });
+      }
     });
 
     it('returns null and never fetches when skipped', async () => {

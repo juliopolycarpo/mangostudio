@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import {
@@ -21,6 +21,8 @@ export interface NodeReleaseCacheIo {
   readonly writeFile: (path: string, contents: string) => Promise<void>;
   readonly rename: (from: string, to: string) => Promise<void>;
   readonly mkdir: (path: string) => Promise<void>;
+  /** Removes a file; one that is not there is not an error. */
+  readonly remove: (path: string) => Promise<void>;
   readonly fetchIndex: () => Promise<unknown>;
 }
 
@@ -108,6 +110,7 @@ function createDefaultIo(): NodeReleaseCacheIo {
     writeFile: (path, contents) => writeFile(path, contents, 'utf8'),
     rename,
     mkdir: (path) => mkdir(path, { recursive: true }).then(() => undefined),
+    remove: (path) => rm(path, { force: true }),
     fetchIndex: async () => {
       const response = await fetch(NODE_RELEASE_INDEX_URL, {
         signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
@@ -144,7 +147,9 @@ async function writeCachedMetadata(
     await io.writeFile(temporaryFile, serializeMetadata(metadata));
     await io.rename(temporaryFile, cacheFile);
   } catch {
-    // Detection still benefits from the live result when the cache is unwritable.
+    // Detection still benefits from the live result when the cache is unwritable. Each write has
+    // a name of its own, so a partial one left here would stay for good.
+    await io.remove(temporaryFile).catch(() => undefined);
   }
 }
 
