@@ -8,7 +8,12 @@ import type {
   DeleteAgentProfileResponse,
   StoredAgentProfile,
 } from '@mangostudio/shared/agents';
-import { BUILT_IN_DEFAULT_AGENT, BUILT_IN_EXPLORE_AGENT } from '@mangostudio/shared/agents';
+import {
+  BUILT_IN_DEFAULT_AGENT,
+  BUILT_IN_EXPLORE_AGENT,
+  isBuiltInAgentId,
+  isUserAgentId,
+} from '@mangostudio/shared/agents';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
@@ -17,8 +22,6 @@ import { getAppSettings } from '../../app-settings/application/app-settings-serv
 import {
   AgentSettingsError,
   assertAgentId,
-  isBuiltInAgentId,
-  isUserAgentId,
   profileFromBody,
   slugFromName,
   userAgentIdFromSlug,
