@@ -24,7 +24,7 @@ import {
   resolveMcpToolExecution,
 } from '../../../services/mcp/tool-bridge';
 import { isAbortError } from '../../../services/runtime-client/remote-error-details';
-import { executeTool, getSafeEffectiveToolSettings, getTool } from '../../../services/tools';
+import { getSafeEffectiveToolSettings, getTool } from '../../../services/tools';
 import { getRequiredString } from '../../../services/tools/arg-parsing';
 import {
   ASK_USER_QUESTION_TOOL_NAME,
@@ -35,10 +35,7 @@ import {
   parseDelegateArgs,
 } from '../../../services/tools/builtin/delegate-to-agent';
 import { TODO_WRITE_TOOL_NAME, type TodoToolResult } from '../../../services/tools/builtin/todo';
-import {
-  resolveEffectiveToolTimeoutMs,
-  ToolExecutionTimedOutError,
-} from '../../../services/tools/execution-timeout';
+import { resolveEffectiveToolTimeoutMs } from '../../../services/tools/execution-timeout';
 import type {
   EffectiveToolSettings,
   GeneratedToolImage,
@@ -48,6 +45,7 @@ import type {
 import { noteUncheckpointedSource } from '../../file-checkpoints/application/note-uncheckpointed-source';
 import { setTurnWait } from './active-turn-registry';
 import { shouldExposeDelegateTool } from './delegate-tool-availability';
+import { executeBuiltinTool } from './execute-builtin-tool';
 import {
   type DelegateToSubagentRequest,
   runSubagentTurn,
@@ -281,42 +279,17 @@ async function executeStandardToolCall(
         prepared.runtime
       );
     } else {
-      const timeoutController = new AbortController();
-      const parentSignal = context.signal;
-      const onParentAbort = () => timeoutController.abort(parentSignal?.reason);
-      if (parentSignal) {
-        if (parentSignal.aborted) timeoutController.abort(parentSignal.reason);
-        else parentSignal.addEventListener('abort', onParentAbort, { once: true });
-      }
-
-      try {
-        const toolPromise = executeTool(
-          name,
-          args,
-          {
-            userId: context.userId,
-            chatId: context.chatId,
-            environmentId: context.environmentId,
-            assistantMessageId: context.assistantMessageId,
-            db: context.db,
-            workdir: context.workdir,
-            workdirPolicy: context.workdirPolicy,
-            parameters: {},
-            signal: timeoutController.signal,
-          },
-          prepared.effectiveSettings,
-          prepared
-        );
-
-        // Tools that enforce their own timeout (e.g. shells) are not wrapped,
-        // because a second, equally-long timer can win the race and reject
-        // before the tool has finished killing and reaping its child process.
-        result = prepared.tool.settings.managesOwnTimeout
-          ? await toolPromise
-          : await withToolTimeout(toolPromise, name, timeoutMs, timeoutController);
-      } finally {
-        parentSignal?.removeEventListener('abort', onParentAbort);
-      }
+      result = await executeBuiltinTool(prepared, args, {
+        userId: context.userId,
+        chatId: context.chatId,
+        environmentId: context.environmentId,
+        assistantMessageId: context.assistantMessageId,
+        db: context.db,
+        workdir: context.workdir,
+        workdirPolicy: context.workdirPolicy,
+        parameters: {},
+        signal: context.signal,
+      });
     }
     if (isSubagentRunResult(result)) {
       subagentTrace = createSubagentTraceForTool(callId, result);
@@ -812,23 +785,4 @@ function createAsyncQueue<T>(): AsyncIterable<T> & {
       };
     },
   };
-}
-
-function withToolTimeout<T>(
-  promise: Promise<T>,
-  name: string,
-  timeoutMs: number,
-  abortController?: AbortController
-): Promise<T> {
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(() => {
-      abortController?.abort();
-      reject(new ToolExecutionTimedOutError(`Tool "${name}" timed out after ${timeoutMs}ms`));
-    }, timeoutMs);
-  });
-
-  return Promise.race([promise, timeoutPromise]).finally(() => {
-    if (timeoutId) clearTimeout(timeoutId);
-  });
 }

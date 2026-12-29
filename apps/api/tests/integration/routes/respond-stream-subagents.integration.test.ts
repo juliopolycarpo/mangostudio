@@ -2,6 +2,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 
 import { respondStreamRoutes } from '../../../src/modules/generation/http/respond-stream-routes';
 import type { AgentTurnRequest } from '../../../src/services/providers/types';
+import type { RegisteredTool } from '../../../src/services/tools/types';
 import { insertTestUser, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
@@ -19,6 +20,7 @@ import {
   mockVerifiedChatOwnership,
   parsePersistedParts,
   parseSseEvents,
+  realGetTool,
   resetStreamTestState,
 } from './_respond-stream-helpers';
 
@@ -254,6 +256,75 @@ describe('POST /respond/stream — subagent delegation', () => {
       (part) => part.type === 'subagent_trace'
     );
     expect(trace).toMatchObject({ tools: [{ callId: 'image-1', isError: true }] });
+  });
+
+  it("ends a subagent's image call at the tool's configured time limit", async () => {
+    const childToolResults: AgentTurnRequest['toolResults'] = [];
+    let providerSignal: AbortSignal | undefined;
+    // The real tool with a limit below the 5s a user can save, so the test is quick.
+    const imageTool = realGetTool('generate_image') as RegisteredTool;
+
+    await mockVerifiedChatOwnership();
+    // Far longer than the tool's limit, so only that limit can end the call in time.
+    await mockMultiAgentAppSettings({ timeoutMs: 3_000 });
+    mockSubagentAgentSettings({
+      subagentOverrides: { toolNames: ['generate_image'], toolsEnabled: true },
+    });
+    await mockToolsModule([
+      {
+        ...imageTool,
+        settings: {
+          ...imageTool.settings,
+          defaultParameters: { ...imageTool.settings.defaultParameters, timeoutSeconds: 0.05 },
+          parameterDescriptors: imageTool.settings.parameterDescriptors.map((descriptor) =>
+            descriptor.name === 'timeoutSeconds' ? { ...descriptor, min: 0 } : descriptor
+          ),
+        },
+      },
+      makeRegisteredTool('delegate_to_agent', 'delegate', () => Promise.resolve({})),
+    ]);
+    await mockProviderRegistry(
+      async function* streamSlowSubagentImage(req: AgentTurnRequest) {
+        await Promise.resolve();
+        if (req.toolResults) {
+          if (req.agentId === 'user:explorer') childToolResults.push(...req.toolResults);
+          yield { type: 'assistant_text_delta', text: 'It took too long.' };
+          yield { type: 'turn_completed', providerState: null };
+          return;
+        }
+        const [callId, name, args] =
+          req.agentId === 'user:explorer'
+            ? ['image-1', 'generate_image', { prompt: 'A mango logo', model: 'test-image-model' }]
+            : ['delegate-1', 'delegate_to_agent', { agentId: 'user:explorer', task: 'Logo.' }];
+        yield { type: 'tool_call_completed', callId, name, arguments: JSON.stringify(args) };
+        yield { type: 'turn_completed', providerState: null };
+      },
+      {
+        generateImage: (request) => {
+          providerSignal = request.signal as AbortSignal;
+          return new Promise<never>(() => undefined);
+        },
+      }
+    );
+    const db = createTestStreamDb({ userId: TEST_USER.id, insertedMessages: [] });
+    await mockModule('../../../src/db/database', () => ({ getDb: () => db }));
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(
+      buildRespondStreamRequest({
+        chatId: 'test-chat',
+        prompt: 'Have a logo made.',
+        model: 'test-model',
+        agentMode: 'agent',
+        agentId: 'default',
+      })
+    );
+    await response.text();
+
+    expect(childToolResults).toMatchObject([{ callId: 'image-1', isError: true }]);
+    expect(childToolResults[0]?.result).toContain('timed out after 50ms');
+    expect(providerSignal?.aborted).toBe(true);
   });
 
   it('forces a summarize follow-up turn when the subagent runs tools but never streams text', async () => {
