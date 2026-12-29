@@ -563,3 +563,40 @@ describe('Runtime connection teardown ownership', () => {
     }
   );
 });
+
+describe('Releasing one held runtime connection', () => {
+  it('lists a connection while it opens and while it is live', async () => {
+    const connector = new DeferredConnector();
+    const manager = managerWith(connector);
+    const attempt = manager.connect('user-1', 'devbox');
+    await connector.started.promise;
+
+    expect(manager.heldConnections()).toEqual([
+      { userId: 'user-1', environmentId: 'devbox', revision: 1 },
+    ]);
+
+    connector.opening.resolve(closedConnection());
+    await attempt;
+    expect(manager.heldConnections()).toHaveLength(1);
+    await manager.closeAll();
+    expect(manager.heldConnections()).toEqual([]);
+  });
+
+  it('closes it once, and leaves the connection that replaced it alone', async () => {
+    const first = closedConnection();
+    const second = closedConnection();
+    const connector = new DeferredConnector();
+    connector.connections.push(first, second);
+    const manager = managerWith(connector);
+    await manager.connect('user-1', 'devbox');
+    const [lease] = manager.heldConnections();
+
+    await manager.releaseConnection(lease);
+    await manager.connect('user-1', 'devbox');
+    await manager.releaseConnection(lease);
+
+    expect({ first: first.closeCalls, second: second.closeCalls }).toEqual({ first: 1, second: 0 });
+    expect(manager.heldConnections()).toHaveLength(1);
+    await manager.closeAll();
+  });
+});

@@ -14,9 +14,11 @@
  *   6. The tool registry is put back to its startup contents after every test
  *      (tool-registry-baseline.ts), so a suite that clears it cannot hide a
  *      built-in tool from the next file.
- *   7. Every module a test faked through `mockModule()` (tests/support/mocks/
+ *   7. The runtime connections a test file opened are closed when the next file
+ *      starts, so runtime processes do not pile up (runtime-reaper.ts).
+ *   8. Every module a test faked through `mockModule()` (tests/support/mocks/
  *      module-mocks.ts) is re-registered as the real one after that test.
- *   8. An in-memory keychain stands where the OS one is, emptied after every
+ *   9. An in-memory keychain stands where the OS one is, emptied after every
  *      test (mocks/app-secret-store.ts).
  *
  * ## Bun preload await gotcha
@@ -47,9 +49,11 @@ import { setChatGptLoopbackPortForTest } from '../../../src/modules/connectors/i
 import { resetGitRealtimeInvalidationsForTests } from '../../../src/modules/git/application/git-realtime-service';
 import { setProviderSecretSyncTtlForTest } from '../../../src/services/providers/core/secret-service';
 import { registerApplicationServices } from '../../../src/services/register-application-services';
+import { getOwnRuntimeConnectionManager } from '../../../src/services/runtime-client/runtime-connection-manager';
 import { installEmptyTestKeychain } from '../mocks/app-secret-store';
 import { restoreMockedModules } from '../mocks/module-mocks';
 import { removeFixtureDirSync } from '../remove-fixture-dir';
+import { createRuntimeReaper } from './runtime-reaper';
 import { captureToolRegistryBaseline, restoreToolRegistryBaseline } from './tool-registry-baseline';
 
 /**
@@ -155,6 +159,8 @@ export function setupTestEnvironment(): Promise<void> {
   registerApplicationServices();
   const toolRegistryBaseline = captureToolRegistryBaseline();
   initialized = true;
+  // `Bun.main` is the test file that is running.
+  const runtimes = createRuntimeReaper(getOwnRuntimeConnectionManager, () => Bun.main);
 
   // Per-test isolation. beforeEach reinstalls the canonical config so no test
   // inherits another's overrides; afterEach clears the managed config file so
@@ -179,7 +185,9 @@ export function setupTestEnvironment(): Promise<void> {
   // inner→outer, then the file's own top-level hooks run, then the preload's.
   // Hooks that share one scope run in registration order.
   beforeEach(installBaseTestConfig);
+  beforeEach(() => runtimes.beforeTest());
   afterEach(async () => {
+    runtimes.afterTest();
     resetManagedConfigFile();
     installBaseTestConfig();
     installEmptyTestKeychain();
@@ -195,7 +203,11 @@ export function setupTestEnvironment(): Promise<void> {
     // leaking into the next file. A no-op unless a test faked a module.
     await restoreMockedModules();
   });
-  afterAll(removeManagedConfigDir);
+  // Once per isolate under `--isolate`, once per process without it.
+  afterAll(async () => {
+    await runtimes.releaseAll();
+    removeManagedConfigDir();
+  });
 
   setupPromise = migrateTestDatabase();
   return setupPromise;

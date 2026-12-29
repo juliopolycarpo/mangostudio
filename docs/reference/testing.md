@@ -1631,6 +1631,7 @@ API support lives in `apps/api/tests/support/`:
 - `setup/test-environment.ts` — single source of truth for the test bootstrap (config,
   registration, migrations, and per-test config-file reset); used by the preload and harness
 - `setup/preload.ts` — thin bunfig preload that delegates to `setupTestEnvironment()`
+- `setup/runtime-reaper.ts` — closes the runtime connections finished test files leave open
 - `harness/create-api-test-app.ts` — wraps route plugins in a minimal Elysia app for `app.handle()` testing
 - `harness/json-request.ts` — `jsonRequest(path, method, body?, headers?)` builds the request for `app.handle()`
 - `factories/` — DB row factories (`insertTestUser`, `insertTestChat`, `insertTestExternalChat`,
@@ -1652,6 +1653,12 @@ config file, never the developer's real `~/.mango`. The managed config file is w
 between every test, so a config-file connector written by one test cannot leak into
 another test's reads. Tests needing custom config call `loadConfigForTest({ ... })` in
 their own `beforeEach`; it defaults to `:memory:` and the managed path.
+
+The bootstrap also closes the runtime connections a test file opened, when the next file
+runs its first test (`setup/runtime-reaper.ts`). The manager keeps one per user for the life
+of the process, so without this the unisolated integration lane holds one runtime child per
+test user until it ends. A test therefore cannot rely on a runtime an earlier file left open.
+A manager installed with `setRuntimeConnectionManagerForTests` is the test's own to close.
 
 ### Frontend
 
