@@ -256,11 +256,24 @@ describe('protocol lane selection', () => {
       labels(protocolCheckTasks(['--rs-only'], probe)).filter((label) =>
         label.startsWith('protocol:feature-powerset')
       );
-    expect(powerset(INSTALLED)).toEqual([
-      'protocol:feature-powerset (1/2)',
-      'protocol:feature-powerset (2/2)',
-    ]);
+    expect(powerset(INSTALLED)).toEqual(['protocol:feature-powerset']);
     expect(powerset({ cargo: true, cargoHack: false })).toEqual([]);
+  });
+
+  test('the tokio feature enables the optional Windows bindings', () => {
+    const manifest = Bun.TOML.parse(readText('crates/mango-protocol/Cargo.toml')) as {
+      features: Record<string, string[]>;
+      target?: Record<string, { dependencies?: Record<string, { optional?: boolean }> }>;
+    };
+    const bindings = manifest.target?.['cfg(windows)']?.dependencies?.['windows-sys'];
+    expect(
+      bindings,
+      `(protocol Cargo.toml): expected optional Windows bindings | received: ${JSON.stringify(bindings)}`
+    ).toMatchObject({ optional: true });
+    expect(
+      manifest.features.tokio,
+      `(protocol Cargo.toml): expected tokio to enable dep:windows-sys | received: ${JSON.stringify(manifest.features.tokio)}`
+    ).toContain('dep:windows-sys');
   });
 
   // Where CI runs each local protocol check. Every entry of `shimWorkspace` is one
@@ -297,16 +310,9 @@ describe('protocol lane selection', () => {
       ...protocolCheckTasks(['--rs-only'], INSTALLED),
       ...protocolTestTasks(['--rs-only'], [], INSTALLED),
     ];
-    // The powerset runs as `<label> (<i>/<n>)` partitions: the same command plus
-    // `--partition <i>/<n>`, which protocol-powerset.unit.test.ts pins. CI is
-    // compared on the command itself.
-    const task = tasks.find(
-      (entry) => entry.label === label || entry.label.startsWith(`${label} (`)
-    );
+    const task = tasks.find((entry) => entry.label === label);
     expect(task, label).toBeDefined();
-    const whole = task?.cmd ?? [];
-    const slice = whole.indexOf('--partition');
-    const command = slice === -1 ? whole : [...whole.slice(0, slice), ...whole.slice(slice + 2)];
+    const command = task?.cmd ?? [];
     const packageIndex = command.indexOf('-p');
     expect(packageIndex, `${label}: missing package selection`).toBeGreaterThan(0);
     expect(command[packageIndex + 1]).toBe('mango-protocol');
