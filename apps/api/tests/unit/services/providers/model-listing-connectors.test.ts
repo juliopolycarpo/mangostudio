@@ -1,8 +1,9 @@
 /** A provider's model list covers every connector of the user, not only the first. */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 
 import { anthropicProvider } from '../../../../src/services/providers/anthropic';
+import { MODEL_LIST_RETRY_MS } from '../../../../src/services/providers/core/model-cache';
 import { environmentKeyVariable } from '../../../../src/services/providers/core/secret-service';
 import { deepSeekProvider } from '../../../../src/services/providers/deepseek';
 import { geminiProvider } from '../../../../src/services/providers/gemini';
@@ -11,6 +12,7 @@ import { openAICompatibleProvider } from '../../../../src/services/providers/ope
 import type { AIProvider } from '../../../../src/services/providers/types';
 import { upsertSecretMetadata } from '../../../../src/services/secret-store/metadata';
 import { insertTestUser } from '../../../support/factories';
+import { testKeychain } from '../../../support/mocks/app-secret-store';
 
 const COMPATIBLE_URL = 'https://compatible.example.test/v1';
 
@@ -219,5 +221,73 @@ describe('listModels with several connectors', () => {
 
     expect(await listedIds(openAICompatibleProvider, userId)).toEqual([]);
     expect(vendor.requestedKeys).toEqual([]);
+  });
+});
+
+/** Past the one-hour TTL of a good list. */
+const LIST_EXPIRED_MS = 3_660_000;
+
+async function insertKeychainConnector(userId: string, apiKey: string): Promise<void> {
+  const id = `keychain-${userId}`;
+  await upsertSecretMetadata({
+    id,
+    name: 'in-keychain',
+    provider: 'deepseek',
+    configured: true,
+    source: 'bun-secrets',
+    updatedAt: 1,
+    enabledModels: [],
+    userId,
+  });
+  await testKeychain().setSecret(
+    { service: 'mangostudio', name: `deepseek-api-key:${id}` },
+    apiKey
+  );
+}
+
+describe('listModels while the keychain is locked', () => {
+  const DEEPSEEK = PROVIDERS[3];
+
+  afterEach(() => {
+    setSystemTime();
+  });
+
+  it('keeps the models of the unread connector and lists again soon', async () => {
+    const catalog = { 'partly-env': ['of-env'], 'partly-keychain': ['of-keychain'] };
+    globalThis.fetch = createFakeKeyedVendor(catalog).fetch;
+    const userId = await insertConnectors(DEEPSEEK, { 'partly-env': 'partly-env' });
+    await insertKeychainConnector(userId, 'partly-keychain');
+
+    expect(await listedIds(deepSeekProvider, userId)).toEqual(['of-env', 'of-keychain']);
+
+    testKeychain().locked = true;
+    const expired = Date.now() + LIST_EXPIRED_MS;
+    setSystemTime(new Date(expired));
+
+    expect(await listedIds(deepSeekProvider, userId)).toEqual(['of-env', 'of-keychain']);
+    expect(deepSeekProvider.isModelListIncomplete?.(userId)).toBe(true);
+
+    testKeychain().locked = false;
+    catalog['partly-keychain'] = ['of-keychain-later'];
+    setSystemTime(new Date(expired + MODEL_LIST_RETRY_MS));
+
+    expect(await listedIds(deepSeekProvider, userId)).toEqual(['of-env', 'of-keychain-later']);
+    expect(deepSeekProvider.isModelListIncomplete?.(userId)).toBe(false);
+  });
+
+  it('lists soon after unlocking when the first listing could read no key', async () => {
+    globalThis.fetch = createFakeKeyedVendor({ 'first-locked': ['of-keychain'] }).fetch;
+    const { id: userId } = await insertTestUser();
+    await insertKeychainConnector(userId, 'first-locked');
+    testKeychain().locked = true;
+
+    expect(await listedIds(deepSeekProvider, userId)).toEqual([]);
+    expect(deepSeekProvider.isModelListIncomplete?.(userId)).toBe(true);
+
+    testKeychain().locked = false;
+    // Read after the listing, which is when the retry delay starts.
+    setSystemTime(new Date(Date.now() + MODEL_LIST_RETRY_MS));
+
+    expect(await listedIds(deepSeekProvider, userId)).toEqual(['of-keychain']);
   });
 });

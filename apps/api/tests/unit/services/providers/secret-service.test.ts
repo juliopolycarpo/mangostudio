@@ -9,10 +9,12 @@ import {
   createProviderSecretService,
   isPlaceholderConfigSecretValue,
   onConfigFileConnectorsChanged,
+  ProviderApiKeyMissingError,
   runExclusiveConfigFileWork,
   setProviderSecretSyncTtlForTest,
 } from '../../../../src/services/providers/core/secret-service';
 import { maskSecret } from '../../../../src/utils/secrets';
+import { RefusableSecretStore } from '../../../support/mocks/app-secret-store';
 import { InMemorySecretStore } from '../../../support/mocks/mock-secret-store';
 import { createMetadataHarness } from '../../../support/mocks/secret-metadata-harness';
 import { useFixtureDirs } from '../../../support/remove-fixture-dir';
@@ -129,6 +131,53 @@ describe('createProviderSecretService environment connectors', () => {
       expect(received, `key resolved for ${provider}`).toBe(expected);
     }
   );
+});
+
+describe('createProviderSecretService listUsableConnectors', () => {
+  const keychainRows = [
+    makeRow({ id: 'in-keychain', name: 'work', source: 'bun-secrets' }),
+    makeRow({ id: 'deleted-key', name: 'gone', source: 'bun-secrets' }),
+  ];
+
+  function serviceOver(secretStore: InMemorySecretStore) {
+    return createProviderSecretService(
+      { provider: 'openai', tomlSection: 'openai_api_keys', envVarPrefix: 'OPENAI_API_KEY' },
+      {
+        secretStore,
+        tomlFilePath: writeTempToml(''),
+        ...createMetadataHarness(keychainRows),
+      }
+    );
+  }
+
+  it('names apart the connectors the keychain fails to answer for', async () => {
+    const secretStore = new RefusableSecretStore();
+    secretStore.locked = true;
+
+    expect(await serviceOver(secretStore).listUsableConnectors('test-user')).toEqual({
+      sources: [],
+      unreadConnectorIds: ['in-keychain', 'deleted-key'],
+    });
+  });
+
+  it('skips a connector whose key is absent', async () => {
+    const secretStore = new InMemorySecretStore();
+    await secretStore.setSecret(
+      { service: 'mangostudio', name: 'openai-api-key:in-keychain' },
+      'sk-live-work-value'
+    );
+
+    const listed = await serviceOver(secretStore).listUsableConnectors('test-user');
+
+    expect(listed.sources.map(({ id }) => id)).toEqual(['in-keychain']);
+    expect(listed.unreadConnectorIds).toEqual([]);
+  });
+
+  it('rejects as unconfigured when every key is absent', async () => {
+    await expect(
+      serviceOver(new InMemorySecretStore()).listUsableConnectors('test-user')
+    ).rejects.toThrow(ProviderApiKeyMissingError);
+  });
 });
 
 describe('createProviderSecretService syncConfigFileConnectors', () => {

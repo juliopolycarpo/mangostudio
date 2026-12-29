@@ -32,6 +32,13 @@ export interface ModelListSource {
   readonly connectorIds: readonly string[];
 }
 
+/** The sources of one provider's list, and the connectors that could not become one. */
+export interface ModelListSources<S extends ModelListSource> {
+  readonly sources: readonly S[];
+  /** Counted as failed, so their earlier models stay and the list is read again soon. */
+  readonly unreadConnectorIds?: readonly string[];
+}
+
 /** A model with the connectors that list it; none named means all of the provider's do. */
 interface ListedModel {
   modelId: string;
@@ -51,16 +58,16 @@ function joinConnectorIds(
  * models sorted by name, the first source winning a repeated id and every
  * source that lists it named in `connectorIds`. When a source fails,
  * `onFailure` says what to show for it and the result is thrown as an
- * {@link IncompleteModelListError}.
+ * {@link IncompleteModelListError}, as it also is when a connector is unread.
  */
 export async function listModelsFromSources<S extends ModelListSource>(
-  sources: readonly S[],
+  { sources, unreadConnectorIds = [] }: ModelListSources<S>,
   listSource: (source: S) => Promise<ModelInfo[]>,
   onFailure: (source: S, error: unknown) => ModelInfo[]
 ): Promise<ModelInfo[]> {
   const results = await Promise.allSettled(sources.map(listSource));
   const models = new Map<string, ModelInfo>();
-  const failedConnectorIds: string[] = [];
+  const failedConnectorIds = [...unreadConnectorIds];
 
   results.forEach((result, index) => {
     const source = sources[index] as S;
@@ -76,7 +83,7 @@ export async function listModelsFromSources<S extends ModelListSource>(
   const sorted = Array.from(models.values()).sort((a, b) =>
     a.displayName.localeCompare(b.displayName)
   );
-  if (results.some((result) => result.status === 'rejected')) {
+  if (unreadConnectorIds.length > 0 || results.some((result) => result.status === 'rejected')) {
     throw new IncompleteModelListError(sorted, failedConnectorIds);
   }
   return sorted;

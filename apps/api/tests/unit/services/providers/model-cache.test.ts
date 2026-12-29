@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   IncompleteModelListError,
   listModelsFromSources,
+  MODEL_LIST_RETRY_MS,
   withModelCache,
 } from '../../../../src/services/providers/core/model-cache';
 import { ProviderApiKeyMissingError } from '../../../../src/services/providers/core/secret-service';
@@ -261,7 +262,7 @@ describe('listModelsFromSources', () => {
 
     expect(
       await listModelsFromSources(
-        [source('one'), source('two')],
+        { sources: [source('one'), source('two')] },
         ({ id }) => Promise.resolve(lists[id] ?? []),
         () => []
       )
@@ -275,7 +276,7 @@ describe('listModelsFromSources', () => {
     const list = withModelCache(
       () =>
         listModelsFromSources(
-          bothSources,
+          { sources: bothSources },
           ({ id }) =>
             id === 'two' && secondFails
               ? Promise.reject(new Error('down'))
@@ -292,12 +293,44 @@ describe('listModelsFromSources', () => {
     expect(await list('user-1')).toEqual([listedBy(model('shared'), 'one', 'two')]);
   });
 
+  it('keeps the earlier models of an unread connector and reads again soon', async () => {
+    let unread = false;
+    let time = 0;
+    const list = withModelCache(
+      () =>
+        listModelsFromSources(
+          {
+            sources: unread ? [source('one')] : [source('one'), source('two')],
+            unreadConnectorIds: unread ? ['two-connector'] : [],
+          },
+          ({ id }) => Promise.resolve([model('shared'), model(`of-${id}`)]),
+          () => []
+        ),
+      { ttl: 100_000, fallback: [], now: () => time }
+    );
+
+    await list('user-1');
+    unread = true;
+    time = 100_001;
+
+    expect(await list('user-1')).toEqual([
+      listedBy(model('of-one'), 'one'),
+      listedBy(model('shared'), 'one', 'two'),
+      listedBy(model('of-two'), 'two'),
+    ]);
+    expect(list.isIncomplete('user-1')).toBe(true);
+    unread = false;
+    time += MODEL_LIST_RETRY_MS;
+    await list('user-1');
+    expect(list.isIncomplete('user-1')).toBe(false);
+  });
+
   it('asks every source at once and reports what the failed one stands in for', async () => {
     const asked: string[] = [];
     let hangingTimedOut: (error: Error) => void = () => undefined;
 
     const listing = listModelsFromSources(
-      [source('hanging'), source('healthy')],
+      { sources: [source('hanging'), source('healthy')] },
       ({ id }) => {
         asked.push(id);
         return id === 'healthy'
