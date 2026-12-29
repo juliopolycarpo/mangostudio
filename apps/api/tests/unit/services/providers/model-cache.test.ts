@@ -325,6 +325,40 @@ describe('listModelsFromSources', () => {
     expect(list.isIncomplete('user-1')).toBe(false);
   });
 
+  it('keeps what a revoked key had listed and does not ask with it again soon', async () => {
+    let revoked = false;
+    let time = 0;
+    let asked = 0;
+    const list = withModelCache(
+      () =>
+        listModelsFromSources(
+          { sources: [source('one'), source('two')] },
+          ({ id }) => {
+            if (id === 'one') return Promise.resolve([model('alpha')]);
+            asked += 1;
+            return revoked
+              ? Promise.reject(Object.assign(new Error('Incorrect API key'), { status: 401 }))
+              : Promise.resolve([model('beta')]);
+          },
+          () => []
+        ),
+      { ttl: 100_000, fallback: [], now: () => time }
+    );
+
+    await list('user-1');
+    revoked = true;
+    time = 100_001;
+
+    expect((await list('user-1')).map(({ modelId }) => modelId)).toEqual(['alpha', 'beta']);
+    expect(list.isIncomplete('user-1')).toBe(false);
+    time += MODEL_LIST_RETRY_MS;
+    await list('user-1');
+    expect(asked).toBe(2);
+    time += 100_000;
+    await list('user-1');
+    expect(asked).toBe(3);
+  });
+
   it('asks every source at once and reports what the failed one stands in for', async () => {
     const asked: string[] = [];
     let hangingTimedOut: (error: Error) => void = () => undefined;

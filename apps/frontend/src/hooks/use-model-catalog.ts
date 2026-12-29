@@ -9,11 +9,16 @@ export const catalogKeys = {
   all: ['model-catalog'] as const,
 };
 
+/** The hub lists a failed provider again after this long. */
+const INCOMPLETE_CATALOG_POLL_MS = 30_000;
+
 export const catalogQueryOptions = () =>
   queryOptions({
     queryKey: catalogKeys.all,
     queryFn: () => unwrapApi(client.api.settings.models.get()),
     staleTime: 1000 * 60 * 55, // 55 minutes
+    // Until the hub could list every provider: the page is not told when it does.
+    refetchInterval: (query) => (query.state.data?.incomplete ? INCOMPLETE_CATALOG_POLL_MS : false),
     // A shell bootstrap query: once refused, it is asked again by the bootstrap
     // panel's retry, not by whichever component mounts next — that would retry
     // a rate-limited request on every mount. See `features/bootstrap`.

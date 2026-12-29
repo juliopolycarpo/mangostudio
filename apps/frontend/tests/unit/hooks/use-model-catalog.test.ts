@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { chatCapabilitiesQueryOptions } from '../../../src/features/chat/hooks/use-chat-capabilities';
 import { EMPTY_MODEL_CATALOG, LOADING_MODEL_CATALOG } from '../../../src/utils/model-utils';
 import { act, renderHook, waitFor } from '../../support/harness/render';
+import { advanceTimersByTimeAsync, useFakeTimers } from '../../support/harness/timers';
 
 // No Bun equivalent for `vi.mocked` — the `jest.fn()` handle created here is
 // what the factory below hands back, so keep it instead.
@@ -110,6 +111,27 @@ describe('useModelCatalog', () => {
     // received type, and the two `it.each` rows above answer with
     // provider-shaped catalogs the full `ModelCatalog` type does not list.
     expect<unknown>(result.current.catalog).toEqual(mockCatalog);
+  });
+
+  it('asks again every 30 seconds until the catalog is whole', async () => {
+    const whole = { ...EMPTY_MODEL_CATALOG, status: 'ready' as const, incomplete: false };
+    mockGet.mockResolvedValue(mockResult({ ...whole, incomplete: true }));
+    useFakeTimers();
+
+    const { result } = renderHook(() => useModelCatalog());
+    await advanceTimersByTimeAsync(0);
+    await advanceTimersByTimeAsync(29_000);
+    expect(mockGet).toHaveBeenCalledTimes(1);
+
+    mockGet.mockResolvedValue(mockResult(whole));
+    await advanceTimersByTimeAsync(1_000);
+    // React Query announces the answer on a zero-delay timer of its own.
+    await advanceTimersByTimeAsync(1);
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    expect(result.current.catalog.incomplete).toBe(false);
+
+    await advanceTimersByTimeAsync(10 * 60_000);
+    expect(mockGet).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the empty catalog when the initial fetch fails', async () => {

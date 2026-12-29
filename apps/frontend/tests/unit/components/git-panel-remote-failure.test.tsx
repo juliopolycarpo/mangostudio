@@ -44,10 +44,11 @@ async function refusedPull() {
   return { user, readAgain };
 }
 
-/** The callout in the panel; the toast says the same, with a role of its own. */
+/** The callout in the panel, not a toast that says the same. */
 const warning = () =>
-  screen.queryAllByText(en.git.remote.nonFastForward).find((element) => element.tagName === 'P') ??
-  null;
+  screen
+    .queryAllByText(en.git.remote.nonFastForward)
+    .find((element) => element.tagName === 'OUTPUT') ?? null;
 
 describe('GitPanel: a remote failure', () => {
   it('stays through the read that follows it, even one that moved the branch', async () => {
@@ -63,6 +64,14 @@ describe('GitPanel: a remote failure', () => {
     readAgain(2);
     readAgain(0);
     expect(warning()).toBeNull();
+  });
+
+  it('is said once, in the panel, with no toast over its buttons', async () => {
+    await refusedPull();
+
+    // An error toast is an alert; the panel's notice is not.
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(warning()).toBeInTheDocument();
   });
 
   it('goes on Refresh', async () => {

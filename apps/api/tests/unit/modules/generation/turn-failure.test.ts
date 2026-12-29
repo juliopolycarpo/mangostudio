@@ -26,6 +26,19 @@ describe('describeTurnFailure', () => {
     });
   });
 
+  it('says that the connection was lost instead of quoting the advice of Bun', () => {
+    // What Bun 1.4 and 1.5 throw when a socket drops under a streaming reply.
+    const raw =
+      'ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()';
+    const error = Object.assign(new TypeError(raw), { code: 'ECONNRESET' });
+
+    expect(describeTurnFailure(error)).toEqual({
+      rawMessage: raw,
+      message: 'The connection to the model provider was lost. Try again.',
+      code: 'ECONNRESET',
+    });
+  });
+
   it('says that the disk of the hub is full instead of quoting SQLite', () => {
     const error = Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' });
 

@@ -6,6 +6,7 @@
 import { setBounded } from '@mangostudio/shared/utils/bounded-map';
 
 import type { ModelInfo } from '../types';
+import { isCredentialRejection } from './provider-credential-rejected';
 import { ProviderApiKeyMissingError } from './secret-service';
 
 /** How long a failed or incomplete listing is served before the next attempt. */
@@ -13,14 +14,16 @@ export const MODEL_LIST_RETRY_MS = 30_000;
 
 /**
  * Thrown by a model fetcher that could not list everything but has something
- * to show. `withModelCache` serves `models` and lists again after
- * {@link MODEL_LIST_RETRY_MS} instead of the full TTL.
+ * to show. `withModelCache` serves `models` and, if `retrySoon`, lists again
+ * after {@link MODEL_LIST_RETRY_MS} instead of the full TTL.
  */
 export class IncompleteModelListError<T = ModelInfo> extends Error {
   constructor(
     readonly models: T[],
     /** The connectors whose list could not be read, whole or in part. */
-    readonly failedConnectorIds: readonly string[] = []
+    readonly failedConnectorIds: readonly string[] = [],
+    /** False when only the user can mend it, as with a revoked key. */
+    readonly retrySoon = true
   ) {
     super(`Model listing is incomplete: ${models.length} models available.`);
     this.name = 'IncompleteModelListError';
@@ -83,8 +86,12 @@ export async function listModelsFromSources<S extends ModelListSource>(
   const sorted = Array.from(models.values()).sort((a, b) =>
     a.displayName.localeCompare(b.displayName)
   );
-  if (unreadConnectorIds.length > 0 || results.some((result) => result.status === 'rejected')) {
-    throw new IncompleteModelListError(sorted, failedConnectorIds);
+  const failures = results.filter((result) => result.status === 'rejected');
+  if (unreadConnectorIds.length > 0 || failures.length > 0) {
+    const retrySoon =
+      unreadConnectorIds.length > 0 ||
+      failures.some((failure) => !isCredentialRejection(failure.reason));
+    throw new IncompleteModelListError(sorted, failedConnectorIds, retrySoon);
   }
   return sorted;
 }
@@ -103,7 +110,7 @@ export interface ModelCacheOptions<T> {
 export interface CachedModelFetcher<T> {
   (userId: string): Promise<T[]>;
   invalidate(userId?: string): void;
-  /** Whether the list last served to this user came from a failed or partial listing. */
+  /** Whether the list last served to this user lacks something another try may bring. */
   isIncomplete(userId: string): boolean;
 }
 
@@ -170,7 +177,12 @@ export function withModelCache<T extends ListedModel>(
           stale ?? [],
           incomplete?.failedConnectorIds ?? []
         );
-        return store(models.length > 0 ? models : opts.fallback, MODEL_LIST_RETRY_MS, true);
+        const retrySoon = incomplete?.retrySoon ?? true;
+        return store(
+          models.length > 0 ? models : opts.fallback,
+          retrySoon ? MODEL_LIST_RETRY_MS : opts.ttl,
+          retrySoon
+        );
       }
     };
 

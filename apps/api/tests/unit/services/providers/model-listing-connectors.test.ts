@@ -28,7 +28,16 @@ const PROVIDERS = [
   },
 ].map((entry) => ({ ...entry, type: entry.provider.providerType }));
 
-/** Named fake for vendor HTTP: lists the models of the key a request carries, or answers 401. */
+const GEMINI_INVALID_KEY_BODY = {
+  error: {
+    code: 400,
+    message: 'API key not valid. Please pass a valid API key.',
+    status: 'INVALID_ARGUMENT',
+    details: [{ reason: 'API_KEY_INVALID' }],
+  },
+};
+
+/** Named fake for vendor HTTP: lists the models of the key a request carries, or rejects it as that vendor does. */
 function createFakeKeyedVendor(modelsByKey: Record<string, string[]>) {
   const requestedKeys: string[] = [];
   return {
@@ -49,7 +58,9 @@ function createFakeKeyedVendor(modelsByKey: Record<string, string[]>) {
               models: models.map((id) => ({ name: `models/${id}` })),
               has_more: false,
             })
-          : new Response('invalid key', { status: 401 })
+          : headers.has('x-goog-api-key')
+            ? Response.json(GEMINI_INVALID_KEY_BODY, { status: 400 })
+            : new Response('invalid key', { status: 401 })
       );
     }) as typeof fetch,
   };
@@ -107,8 +118,8 @@ describe('listModels with several connectors', () => {
       });
 
       expect(await listedIds(entry.provider, userId)).toContain('listed-for-new-key');
-      // The revoked key may come back, so the list is read again soon.
-      expect(entry.provider.isModelListIncomplete?.(userId)).toBe(true);
+      // Only the user can mend a revoked key, and that reads the list again.
+      expect(entry.provider.isModelListIncomplete?.(userId)).toBe(false);
     }
   );
 

@@ -109,8 +109,9 @@ export function createUnifiedModelCatalogService(
   const snapshots = deps.snapshotStore ?? new Map<string, ModelCatalogResponse>();
   const refreshPromises = new Map<string, Promise<ModelCatalogResponse>>();
   const dirtySnapshots = new Set<string>();
-  // Users whose last refresh missed a provider, with the time to try again.
-  const retryAt = new Map<string, number>();
+  // Users whose last refresh could not read a provider's whole list: which
+  // providers, and the time to try again.
+  const missed = new Map<string, { providers: ReadonlySet<ProviderType>; retryAt: number }>();
 
   // Invalidation generations. An operation captures `epoch` when it starts and
   // may only write cache state while no invalidation of its user happened since.
@@ -163,7 +164,7 @@ export function createUnifiedModelCatalogService(
     const full = fullCatalogs.get(userId);
     if (!full || full.length === 0) return true;
     if (!snap.lastSyncedAt) return true;
-    if (now() >= (retryAt.get(userId) ?? Number.POSITIVE_INFINITY)) return true;
+    if (now() >= (missed.get(userId)?.retryAt ?? Number.POSITIVE_INFINITY)) return true;
     return now() - snap.lastSyncedAt > TTL_MS;
   }
 
@@ -193,11 +194,14 @@ export function createUnifiedModelCatalogService(
    * Enabled models their own provider no longer lists. Without them a chat on a
    * retired model would move to another one, maybe of another provider, with
    * nothing said; kept, the vendor either still serves it or says why not.
-   * A provider that lists nothing has no working connector and keeps nothing.
+   * A provider whose list could not be read keeps them too: it may well answer
+   * the send. One that lists nothing otherwise, as after a rejected sign-in,
+   * has no working connector and keeps nothing.
    */
   function describeUnlistedModels(
     enabled: ReadonlyMap<string, ReadonlySet<ProviderType>>,
-    fullCatalog: readonly ModelOption[]
+    fullCatalog: readonly ModelOption[],
+    unreadProviders: ReadonlySet<ProviderType>
   ): ModelOption[] {
     const listedBy = new Map<ProviderType, Set<string>>();
     for (const { provider, modelId } of fullCatalog) {
@@ -208,7 +212,9 @@ export function createUnifiedModelCatalogService(
     const unlisted: ModelOption[] = [];
     for (const [modelId, providers] of enabled) {
       if ([...providers].some((provider) => listedBy.get(provider)?.has(modelId))) continue;
-      const owner = [...providers].find((provider) => listedBy.has(provider));
+      const owner = [...providers].find(
+        (provider) => listedBy.has(provider) || unreadProviders.has(provider)
+      );
       const info = owner && getProviderFn(owner).describeUnlistedModel?.(modelId);
       if (info) unlisted.push(modelInfoToOption(info));
     }
@@ -216,8 +222,11 @@ export function createUnifiedModelCatalogService(
   }
 
   interface RecalculateOptions {
-    /** Catalog to filter; defaults to the user's cached catalog read after the metadata await. */
-    catalog?: ModelOption[];
+    /**
+     * A refresh's own result. Without it, the user's cached one is read after the
+     * metadata await.
+     */
+    listing?: { catalog: ModelOption[]; unreadProviders: ReadonlySet<ProviderType> };
     /** Stamp the snapshot as freshly synced, after the metadata read completes. */
     markSynced?: boolean;
   }
@@ -233,12 +242,14 @@ export function createUnifiedModelCatalogService(
     options: RecalculateOptions = {}
   ): Promise<ModelCatalogResponse> {
     const enabled = await getEnabledModels(userId);
-    const fullCatalog = options.catalog ?? fullCatalogs.get(userId) ?? [];
+    const fullCatalog = options.listing?.catalog ?? fullCatalogs.get(userId) ?? [];
+    const unreadProviders =
+      options.listing?.unreadProviders ?? missed.get(userId)?.providers ?? new Set<ProviderType>();
     const snap = snapshots.get(userId) ?? createEmptySnapshot();
 
     // Last, so that a turn without a chosen model does not start on one. An
     // unlisted model replaces its namesake of a provider it is not enabled for.
-    const unlisted = describeUnlistedModels(enabled, fullCatalog);
+    const unlisted = describeUnlistedModels(enabled, fullCatalog, unreadProviders);
     const unlistedIds = new Set(unlisted.map((m) => m.modelId));
     const allModels = [...fullCatalog.filter((m) => !unlistedIds.has(m.modelId)), ...unlisted];
     // By provider too: another one can list the same id with the model switched off.
@@ -251,6 +262,7 @@ export function createUnifiedModelCatalogService(
       configured: true,
       status: 'ready',
       lastSyncedAt: options.markSynced ? now() : snap.lastSyncedAt,
+      incomplete: unreadProviders.size > 0,
       allModels,
       discoveredTextModels: fullCatalog.filter((m) => m.capabilities?.text),
       discoveredImageModels: fullCatalog.filter((m) => m.capabilities?.image),
@@ -292,7 +304,7 @@ export function createUnifiedModelCatalogService(
         // producing chats that can only be refused.
         const providerTypes = listProviders().filter((pt) => !isDeprecatedProvider(pt));
 
-        let needsRetry = false;
+        const unreadProviders = new Set<ProviderType>();
         const results = await Promise.allSettled(
           // Migrated from ESLint
           providerTypes.map(async (pt) => {
@@ -302,7 +314,7 @@ export function createUnifiedModelCatalogService(
               `Provider ${pt} timed out`,
               PROVIDER_TIMEOUT_MS
             );
-            if (provider.isModelListIncomplete?.(userId)) needsRetry = true;
+            if (provider.isModelListIncomplete?.(userId)) unreadProviders.add(pt);
             return models;
           })
         );
@@ -312,20 +324,27 @@ export function createUnifiedModelCatalogService(
           if (result.status === 'fulfilled') return result.value.map(modelInfoToOption);
           // No connector: the provider has nothing to offer and nothing to retry.
           if (result.reason instanceof ProviderApiKeyMissingError) return [];
-          needsRetry = true;
-          return previousModels.filter((model) => model.provider === providerTypes[index]);
+          const providerType = providerTypes[index] as ProviderType;
+          unreadProviders.add(providerType);
+          return previousModels.filter((model) => model.provider === providerType);
         });
 
         if (isCurrent(userId, startedAt)) {
           setBounded(fullCatalogs, userId, allModels, MAX_CATALOG_ENTRIES);
-          if (needsRetry) {
-            setBounded(retryAt, userId, now() + MODEL_LIST_RETRY_MS, MAX_CATALOG_ENTRIES);
+          if (unreadProviders.size > 0) {
+            const retryAt = now() + MODEL_LIST_RETRY_MS;
+            setBounded(
+              missed,
+              userId,
+              { providers: unreadProviders, retryAt },
+              MAX_CATALOG_ENTRIES
+            );
           } else {
-            retryAt.delete(userId);
+            missed.delete(userId);
           }
         }
         return await recalculateSnapshot(userId, startedAt, {
-          catalog: allModels,
+          listing: { catalog: allModels, unreadProviders },
           markSynced: true,
         });
       } catch (error) {
@@ -432,14 +451,14 @@ export function createUnifiedModelCatalogService(
     invalidate(userId?: string): void {
       markInvalidated(userId);
       if (userId === undefined) {
-        for (const cache of [fullCatalogs, snapshots, retryAt, refreshPromises, dirtySnapshots]) {
+        for (const cache of [fullCatalogs, snapshots, missed, refreshPromises, dirtySnapshots]) {
           cache.clear();
         }
         return;
       }
       fullCatalogs.delete(userId);
       snapshots.delete(userId);
-      retryAt.delete(userId);
+      missed.delete(userId);
       refreshPromises.delete(userId);
       dirtySnapshots.delete(userId);
     },

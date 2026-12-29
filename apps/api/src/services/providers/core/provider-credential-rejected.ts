@@ -13,7 +13,7 @@
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type { ProviderType } from '@mangostudio/shared/types';
 
-type CredentialRejectionStatus = 401 | 403;
+type CredentialRejectionStatus = 400 | 401 | 403;
 
 export class ProviderCredentialRejectedError extends Error {
   readonly code = ERROR_CODES.PROVIDER_CREDENTIAL_REJECTED;
@@ -62,20 +62,32 @@ function readVendorReasons(error: unknown, depth = 0): string[] {
   return [...own, ...readVendorReasons(nested, depth + 1)];
 }
 
+const GEMINI_INVALID_KEY = /API_KEY_INVALID|API key not valid/;
+
 function readRejectionStatus(error: unknown): CredentialRejectionStatus | undefined {
   // Every vendor SDK error (OpenAI, Anthropic, Google GenAI) is an `Error` with a
   // numeric HTTP `status`; matching the field keeps this module free of the SDKs.
   if (!(error instanceof Error)) return undefined;
   const status = (error as { status?: unknown }).status;
   if (status === 401) return status;
+  // Gemini answers 400, not 401, to a key that is not one; its SDK keeps the
+  // reason only in the message.
+  if (status === 400) return GEMINI_INVALID_KEY.test(error.message) ? status : undefined;
   if (status !== 403) return undefined;
   return readVendorReasons(error).some((reason) => NON_CREDENTIAL_403_REASONS.has(reason))
     ? undefined
     : status;
 }
 
+/** Whether asking again with the same key would get the same refusal. */
+export function isCredentialRejection(error: unknown): boolean {
+  return (
+    error instanceof ProviderCredentialRejectedError || readRejectionStatus(error) !== undefined
+  );
+}
+
 /**
- * Returns the shared error when `error` is a provider answering 401, or 403 for
+ * Returns the shared error when `error` is a provider answering 401 (Gemini: 400), or 403 for
  * a reason that is not in {@link NON_CREDENTIAL_403_REASONS}, and `undefined`
  * for anything else, so a caller keeps its own handling for the rest.
  * // Usage: const rejection = asCredentialRejection('anthropic', err); if (rejection) throw rejection;
