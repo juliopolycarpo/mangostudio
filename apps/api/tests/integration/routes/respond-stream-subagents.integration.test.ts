@@ -192,6 +192,70 @@ describe('POST /respond/stream — subagent delegation', () => {
     ]);
   });
 
+  it("tells the subagent's model and trace that its image call missed an image", async () => {
+    let providerCalls = 0;
+    const childToolResults: AgentTurnRequest['toolResults'] = [];
+    const insertedMessages: Array<Record<string, unknown>> = [];
+
+    await mockVerifiedChatOwnership();
+    mockSubagentAgentSettings({
+      subagentOverrides: { toolNames: ['generate_image'], toolsEnabled: true },
+    });
+    await mockProviderRegistry(
+      async function* streamFailedSubagentImage(req: AgentTurnRequest) {
+        await Promise.resolve();
+        if (req.toolResults) {
+          if (req.agentId === 'user:explorer') childToolResults.push(...req.toolResults);
+          yield { type: 'assistant_text_delta', text: 'No logo.' };
+          yield { type: 'turn_completed', providerState: null };
+          return;
+        }
+        const [callId, name, args] =
+          req.agentId === 'user:explorer'
+            ? [
+                'image-1',
+                'generate_image',
+                { prompt: 'A mango logo', model: 'test-image-model', count: 2 },
+              ]
+            : ['delegate-1', 'delegate_to_agent', { agentId: 'user:explorer', task: 'Logo.' }];
+        yield { type: 'tool_call_completed', callId, name, arguments: JSON.stringify(args) };
+        yield { type: 'turn_completed', providerState: null };
+      },
+      {
+        generateImage: () => {
+          providerCalls += 1;
+          return providerCalls === 1
+            ? Promise.resolve({ imageUrl: '/images/subagent-logo.png' })
+            : Promise.reject(new Error('image quota exhausted'));
+        },
+      }
+    );
+    const db = createTestStreamDb({ userId: TEST_USER.id, insertedMessages });
+    await mockModule('../../../src/db/database', () => ({ getDb: () => db }));
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(
+      buildRespondStreamRequest({
+        chatId: 'test-chat',
+        prompt: 'Have a logo made.',
+        model: 'test-model',
+        agentMode: 'agent',
+        agentId: 'default',
+      })
+    );
+    await response.text();
+
+    expect(childToolResults).toMatchObject([{ callId: 'image-1', isError: true }]);
+    expect(childToolResults[0]?.result).toContain('image quota exhausted');
+    expect(childToolResults[0]?.result).toContain('Made 1 of 2 images');
+    const aiMessage = insertedMessages.find((message) => message.role === 'ai');
+    const trace = parsePersistedParts(aiMessage?.parts).find(
+      (part) => part.type === 'subagent_trace'
+    );
+    expect(trace).toMatchObject({ tools: [{ callId: 'image-1', isError: true }] });
+  });
+
   it('forces a summarize follow-up turn when the subagent runs tools but never streams text', async () => {
     const parentToolResults: string[] = [];
     let summarizeTurnCount = 0;

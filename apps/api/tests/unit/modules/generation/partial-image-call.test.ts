@@ -3,7 +3,6 @@ import { beforeAll, describe, expect, it } from 'bun:test';
 
 import type { MessagePart } from '@mangostudio/shared/types';
 
-import { executeStandardToolCallsWithProgress } from '../../../../src/modules/generation/application/standard-tool-execution';
 import { executeImageGenerationCall } from '../../../../src/modules/generation/application/stream-text-turn-helpers';
 import type {
   AgentTurnRequest,
@@ -92,31 +91,6 @@ describe('a generate_image call that made only some images', () => {
     expect(allParts.find((part) => part.type === 'tool_call')).toMatchObject({
       execution: { status: 'failed', reasonCode: 'execution_error' },
     });
-  });
-
-  it('is a failed call for a sub-agent', async () => {
-    installProvider(new RateLimitedImageProvider());
-    const outcomes: unknown[] = [];
-    for await (const item of executeStandardToolCallsWithProgress(
-      [['partial-image-call', { name: 'generate_image', argsStr: JSON.stringify(ARGS) }]],
-      {
-        userId: USER_ID,
-        chatId: 'partial-image-chat',
-        environmentId: 'local',
-        allowedToolNames: new Set(['generate_image']),
-        settingsByToolName: new Map(),
-      }
-    )) {
-      if (item.kind === 'execution') outcomes.push(item.execution);
-    }
-
-    expect(outcomes).toEqual([
-      expect.objectContaining({
-        result: expect.objectContaining(PARTIAL_RESULT),
-        isError: true,
-        execution: expect.objectContaining({ status: 'failed', reasonCode: 'execution_error' }),
-      }),
-    ]);
   });
 });
 

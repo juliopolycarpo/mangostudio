@@ -20,6 +20,11 @@ import { getRuntimeClient } from '../../../services/runtime-client/runtime-conne
 import { executeTool, getSafeEffectiveToolSettings, getTool } from '../../../services/tools';
 import { ASK_USER_QUESTION_TOOL_NAME } from '../../../services/tools/builtin/ask-user-question';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
+import {
+  GENERATE_IMAGE_TOOL_NAME,
+  type GenerateImageToolResult,
+  hasFailedImages,
+} from '../../../services/tools/builtin/generate-image';
 import { TODO_READ_TOOL_NAME, TODO_WRITE_TOOL_NAME } from '../../../services/tools/builtin/todo';
 import type {
   EffectiveToolSettings,
@@ -736,6 +741,11 @@ async function executeSubagentTools(input: {
             },
             getSafeEffectiveToolSettings(tool, input.settingsByToolName.get(call.name))
           );
+          // The image tool reports missing images in its result, not by throwing, because
+          // the images it did make have to reach the model too.
+          if (call.name === GENERATE_IMAGE_TOOL_NAME) {
+            isError = hasFailedImages(result as GenerateImageToolResult);
+          }
         }
       } catch (error) {
         result = toolFailureResult(error);
