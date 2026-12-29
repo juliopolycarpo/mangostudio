@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'bun:test';
+import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
 
+import Anthropic from '@anthropic-ai/sdk';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
+import OpenAI from 'openai';
 
 import { DISK_FULL_MESSAGE } from '../../../../src/lib/disk-full';
 import {
@@ -14,6 +18,29 @@ import {
   ProviderReplyError,
 } from '../../../../src/modules/generation/application/turn-failure';
 import { GenerationDeadlineError } from '../../../../src/services/providers/core/generation-deadline';
+import { describeProviderFailure } from '../../../../src/services/providers/core/model-not-offered';
+
+/** A local provider that reads the request and hangs up without answering. */
+async function withHangingUpProvider(run: (baseURL: string) => Promise<void>): Promise<void> {
+  const server = createServer((socket) => socket.once('data', () => socket.destroy()));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  } finally {
+    server.close();
+  }
+}
+
+const SDK_REQUESTS = [
+  [
+    'OpenAI',
+    (baseURL: string) => new OpenAI({ apiKey: 'test', baseURL, maxRetries: 0 }).models.list(),
+  ],
+  [
+    'Anthropic',
+    (baseURL: string) => new Anthropic({ apiKey: 'test', baseURL, maxRetries: 0 }).models.list(),
+  ],
+] as const;
 
 describe('describeTurnFailure', () => {
   it('uses the error message and its code for an ordinary failure', () => {
@@ -36,6 +63,36 @@ describe('describeTurnFailure', () => {
     expect(describeTurnFailure(error)).toEqual({ rawMessage: raw, message, code: 'ECONNRESET' });
     // As a turn_error event leaves it, for every provider but the Responses ones.
     expect(describeTurnFailure(new Error(raw))).toEqual({ rawMessage: raw, message });
+  });
+
+  it.each(SDK_REQUESTS)(
+    'says that the connection was lost when it drops before the %s reply starts',
+    async (_sdk, request) => {
+      await withHangingUpProvider(async (baseURL) => {
+        const error: unknown = await request(baseURL).then(
+          () => undefined,
+          (failure: unknown) => failure
+        );
+        const message = 'The connection to the model provider was lost. Try again.';
+
+        expect(describeTurnFailure(error).message).toBe(message);
+        // As a turn_error event leaves it: the text alone.
+        const event = describeProviderFailure('a-model', error, 'Request failed');
+        expect(describeTurnFailure(new Error(event)).message).toBe(message);
+      });
+    }
+  );
+
+  it('keeps the SDK text when the provider could not be reached at all', () => {
+    const cause = Object.assign(
+      new Error('Unable to connect. Is the computer able to access the url?'),
+      {
+        code: 'ConnectionRefused',
+      }
+    );
+    const error = new OpenAI.APIConnectionError({ cause });
+
+    expect(describeTurnFailure(error).message).toBe('Connection error.');
   });
 
   it('says that the disk of the hub is full instead of quoting SQLite', () => {
