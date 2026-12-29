@@ -11,6 +11,7 @@ import { CLOSE_CODES, type RemoteError } from '@mangostudio/protocol';
 import type { LaunchedPeer, SpawnOptions } from '@mangostudio/protocol/spawn';
 import { HUB_WORKSPACE_AUTHORIZE_METHOD } from '@mangostudio/shared/runtime-contract';
 
+import { buildDetachedEnv } from '../../../src/cli/detach';
 import type { HubWorkspaceBinding } from '../../../src/services/runtime-client/hub-workspace-authority';
 import type { RuntimeClient } from '../../../src/services/runtime-client/runtime-client';
 import {
@@ -147,6 +148,51 @@ describe('spawnRuntimeChild — incomplete termination', () => {
       await fake.manager.shutdown().catch(() => undefined);
       warnings.restore();
     }
+  });
+
+  it("starts the runtime without the hub's own port, log and service unit", async () => {
+    // Regression: a second hub started in a terminal took the first one's log for its own.
+    const launchEnv: Record<string, string> = {
+      ...buildDetachedEnv('127.0.0.1', 4555, '/logs/first-hub.log', { waitForPid: 77 }),
+      MANGOSTUDIO_SERVICE_UNIT: 'mangostudio.service',
+    };
+    const previous = { ...process.env };
+    const peer = new DeferredSpawnPort();
+    let env: SpawnOptions['env'];
+    try {
+      Object.assign(process.env, launchEnv, { MANGO_HOME: '/home/me/.mango' });
+      const controller = new AbortController();
+      const attempt = spawnRuntimeChild(
+        {
+          environmentId: 'local',
+          launch: { command: 'fake-runtime', args: [] },
+          workspaceBinding: null,
+          hubVersion: 'hub-test',
+          onClosed: () => undefined,
+          signal: controller.signal,
+        },
+        {
+          spawnPort: (options) => {
+            env = options.env;
+            return peer.spawnPort();
+          },
+        }
+      );
+      controller.abort();
+      await expect(attempt).rejects.toThrow();
+    } finally {
+      for (const name of Object.keys(process.env)) {
+        if (!(name in previous)) delete process.env[name];
+      }
+      Object.assign(process.env, previous);
+    }
+
+    const passedOn = Object.keys(env ?? {}).filter((name) =>
+      ['API_HOST', 'API_PORT', 'MANGO_LOG_FILE', 'MANGO_RESTART_WAIT_PID'].includes(name)
+    );
+    expect(passedOn).toEqual([]);
+    expect(env).not.toHaveProperty('MANGOSTUDIO_SERVICE_UNIT');
+    expect(env).toHaveProperty('MANGO_HOME', '/home/me/.mango');
   });
 
   it('reports incomplete termination when a handshake is cancelled', async () => {

@@ -11,6 +11,7 @@ import { dirname } from 'node:path';
 import { HIDDEN_WINDOW } from '@mangostudio/shared/process';
 
 import { RUNTIME_CONFIG_ENV_KEYS } from '../lib/config';
+import { HUB_LOG_FILE_ENV, RESTART_WAIT_PID_ENV } from '../lib/hub-launch-env';
 import { ensureRuntimeDirs, getServerLogPath } from '../lib/mango-paths';
 import { isStandaloneExecutable } from '../lib/runtime-paths';
 import { PRIVATE_DIR_MODE, SECRET_FILE_MODE } from '../lib/safe-file';
@@ -20,7 +21,7 @@ import { isUpdatingDatabase, refusalInLog } from '../server/start-log-markers';
 import { CliError } from './errors';
 import { confirmsHealthy } from './health';
 import { createProcessController, type ProcessController } from './process-control';
-import { RESTART_WAIT_PID_ENV, RESTART_WAIT_TIMEOUT_MS } from './restart-handshake';
+import { RESTART_WAIT_TIMEOUT_MS } from './restart-handshake';
 import { sleep } from './sleep';
 
 export interface DetachResult {
@@ -312,7 +313,7 @@ export const DETACH_ENV_ALLOWLIST = new Set<string>([
   // new keys reach detached children without editing two lists.
   ...RUNTIME_CONFIG_ENV_KEYS,
   ...BACKGROUND_HUB_ENV_KEYS,
-  'MANGO_LOG_FILE',
+  HUB_LOG_FILE_ENV,
   // Who launched this hub, so a `serve -d` child still knows how it was
   // installed — detectInstallOrigin reads these, and an upgrade started from
   // the detached child needs the same answer the foreground process had.
@@ -394,7 +395,7 @@ export function buildDetachedEnv(
   // Always apply the explicit spawn parameters as overrides.
   env.API_HOST = host;
   env.API_PORT = String(port);
-  env.MANGO_LOG_FILE = logFile;
+  env[HUB_LOG_FILE_ENV] = logFile;
   if (options.waitForPid !== undefined) {
     env[RESTART_WAIT_PID_ENV] = String(options.waitForPid);
   }

@@ -6,11 +6,9 @@
  * file deleted by the parent's own cleanup.
  */
 
+import { RESTART_WAIT_PID_ENV } from '../lib/hub-launch-env';
 import { createProcessController, type ProcessController, waitForExit } from './process-control';
 import { sleep } from './sleep';
-
-/** Env key carrying the pid a `__serve` child waits on before starting. */
-export const RESTART_WAIT_PID_ENV = 'MANGO_RESTART_WAIT_PID';
 
 /** Longer than any stop command's own budget, so a slow graceful stop still wins. */
 export const RESTART_WAIT_TIMEOUT_MS = 20_000;
