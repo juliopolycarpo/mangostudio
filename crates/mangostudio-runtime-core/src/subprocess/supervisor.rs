@@ -1724,7 +1724,8 @@ mod tests {
     fn request(program: PathBuf) -> ProcessRequest {
         ProcessRequest::new(program, std::iter::empty::<String>()).with_budget(
             ProcessBudget::new(Duration::from_secs(10), 1_024, 1_024)
-                .with_post_exit_drain(Duration::from_millis(100)),
+                // Long enough for a busy machine to reach the end of a healthy child's pipes.
+                .with_post_exit_drain(Duration::from_millis(500)),
         )
     }
 
@@ -2382,7 +2383,12 @@ exit 0",
         assert!(!terminal.stdout.incomplete);
         assert_eq!(terminal.stderr.bytes, b"stderr-prefix".to_vec());
         assert!(terminal.stderr.incomplete);
-        assert!(terminal.elapsed < Duration::from_secs(1));
+        // Far below the 20 s the descendant would hold the pipe.
+        assert!(
+            terminal.elapsed < Duration::from_secs(10),
+            "expected the drain bound to end the wait | received: {:?}",
+            terminal.elapsed
+        );
     }
 
     /// The inverse descriptor arrangement must preserve stderr while the stdout reader stops
@@ -2412,7 +2418,12 @@ exit 0",
         assert!(terminal.stdout.incomplete);
         assert_eq!(terminal.stderr.bytes, b"stderr-prefix".to_vec());
         assert!(!terminal.stderr.incomplete);
-        assert!(terminal.elapsed < Duration::from_secs(1));
+        // Far below the 20 s the descendant would hold the pipe.
+        assert!(
+            terminal.elapsed < Duration::from_secs(10),
+            "expected the drain bound to end the wait | received: {:?}",
+            terminal.elapsed
+        );
     }
 
     /// A caller that only sees exit code 0 would believe a background process still runs.

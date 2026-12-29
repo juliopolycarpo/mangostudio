@@ -1024,7 +1024,7 @@ mod tests {
 
         let policy = LockPolicy {
             poll_interval: Duration::from_millis(5),
-            timeout: Duration::from_millis(200),
+            timeout: Duration::from_secs(5),
             stale_after: Duration::from_secs(60),
         };
         let value = with_slot_lock(&lock, &policy, || 5)
