@@ -133,6 +133,43 @@ describe('McpComposerMenu', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
+  it('inserts nothing when the argument form is cancelled before the answer', async () => {
+    scenario
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [BASE_SERVER] } })
+      .respondWithJson('GET', '/api/mcp/servers/srv-1/prompts', {
+        body: { prompts: [{ name: 'summarize', arguments: [{ name: 'topic' }] }] },
+      })
+      .respondWithJson('GET', '/api/mcp/servers/srv-1/resources', UNSUPPORTED)
+      .respondWithJson('POST', '/api/mcp/servers/srv-1/prompts/resolve', {
+        body: { messages: [{ role: 'user', text: 'late text' }] },
+      });
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+    const answer = scenario.fetchMock.getMockImplementation();
+    const answered = jest.fn();
+    scenario.fetchMock.mockImplementation(async (input, init) => {
+      const isPrompt = new Request(input, init).method === 'POST';
+      if (isPrompt) await gate;
+      const response = (await answer?.(input, init)) as Response;
+      if (isPrompt) answered();
+      return response;
+    });
+    const onInsertPrompt = jest.fn();
+    render(
+      <McpComposerMenu chatId="chat-1" onInsertPrompt={onInsertPrompt} onAttach={jest.fn()} />
+    );
+    const user = await openMenu();
+    await user.click(await screen.findByText('summarize'));
+    await user.type(await screen.findByLabelText(/topic/), 'mangoes');
+    await user.click(screen.getByRole('button', { name: 'Insert' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    release();
+    await waitFor(() => expect(answered).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(onInsertPrompt).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('says the server list failed rather than that it holds nothing', async () => {
     scenario.respondWithJson('GET', '/api/mcp/servers', {
       status: 500,

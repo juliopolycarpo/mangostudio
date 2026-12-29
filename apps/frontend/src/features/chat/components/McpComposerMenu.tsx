@@ -12,7 +12,7 @@
 import type { ChatAttachment } from '@mangostudio/shared/chat';
 import type { McpPromptDescriptor } from '@mangostudio/shared/mcp';
 import { Plug } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { createLazyOverlay } from '@/components/layout/LazyOverlay';
 import { Callout } from '@/components/ui/Callout';
@@ -65,12 +65,16 @@ export function McpComposerMenu({
   const [argumentForm, setArgumentForm] = useState<ArgumentFormState | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Counts the prompts asked for; cancelling the form moves it on, so a late answer is dropped. */
+  const latestInsert = useRef(0);
 
   const insertResolvedPrompt = async (
     serverId: string,
     prompt: McpPromptDescriptor,
     values: Record<string, string>
   ) => {
+    const insert = ++latestInsert.current;
+    const isCurrent = () => insert === latestInsert.current;
     setBusy(true);
     setErrorText(null);
     try {
@@ -78,13 +82,14 @@ export function McpComposerMenu({
         name: prompt.name,
         arguments: serializeMcpPromptArguments(prompt.arguments, values),
       });
+      if (!isCurrent()) return;
       onInsertPrompt(flattenMcpPromptText(response));
       setArgumentForm(null);
       setOpen(false);
     } catch (error) {
-      setErrorText(resolveApiErrorMessage(error, labels.mcpInsertFailed));
+      if (isCurrent()) setErrorText(resolveApiErrorMessage(error, labels.mcpInsertFailed));
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   };
 
@@ -168,6 +173,8 @@ export function McpComposerMenu({
           // have nowhere to say so but here.
           errorText={errorText}
           onCancel={() => {
+            latestInsert.current += 1;
+            setBusy(false);
             setArgumentForm(null);
             setErrorText(null);
           }}
