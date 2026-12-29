@@ -10,6 +10,7 @@ import { snapshotCaptureParams, withMutationPersistence } from '../file-mutation
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
 import {
+  fileToolPolicy,
   openFsCall,
   pathPolicyParameterDescriptors,
   resolveAndValidatePath,
@@ -189,8 +190,7 @@ export function register(): void {
       category: 'system',
       enabledByDefault: true,
       canDisable: true,
-      retrySafety: 'confirmation_required',
-      requiredCapabilities: ['fsWrite'],
+      ...fileToolPolicy('write'),
       defaultParameters: {
         allowedPaths: [],
         deniedPaths: [],

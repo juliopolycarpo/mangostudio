@@ -21,7 +21,7 @@ import {
   withMutationPersistence,
 } from '../file-mutation-snapshot';
 import { normalizePathList, normalizeStringList } from '../list-normalization';
-import type { ToolContext, WorkdirPolicy } from '../types';
+import type { RegisteredTool, ToolContext, WorkdirPolicy } from '../types';
 
 export { normalizePathList, normalizeStringList, PathAccessError };
 
@@ -37,6 +37,21 @@ export function normalizePathValidationSettings(
     allowedPaths: normalizePathList(parameters.allowedPaths),
     deniedPaths: normalizePathList(parameters.deniedPaths),
   };
+}
+
+/**
+ * The retry and consent policy of a filesystem builtin. Fresh arrays per call,
+ * so no two registrations share one.
+ */
+export function fileToolPolicy(
+  access: 'read' | 'write'
+): Pick<RegisteredTool['settings'], 'retrySafety' | 'requiredCapabilities'> {
+  return access === 'read'
+    ? { retrySafety: 'safe_read', requiredCapabilities: ['fsRead'] }
+    : {
+        retrySafety: 'confirmation_required',
+        requiredCapabilities: ['fsWrite'],
+      };
 }
 
 export function pathPolicyParameterDescriptors(

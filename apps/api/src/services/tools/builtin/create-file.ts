@@ -6,7 +6,12 @@
 import { getRequiredTextArg } from '../arg-parsing';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
-import { getRequiredPathArg, mutateSinglePath, pathPolicyParameterDescriptors } from './_fs-utils';
+import {
+  fileToolPolicy,
+  getRequiredPathArg,
+  mutateSinglePath,
+  pathPolicyParameterDescriptors,
+} from './_fs-utils';
 
 const CREATE_FILE_TOOL_NAME = 'create_file';
 
@@ -79,8 +84,7 @@ export function register(): void {
       category: 'system',
       enabledByDefault: true,
       canDisable: true,
-      retrySafety: 'confirmation_required',
-      requiredCapabilities: ['fsWrite'],
+      ...fileToolPolicy('write'),
       defaultParameters: {
         allowedPaths: [],
         deniedPaths: [],
