@@ -223,7 +223,8 @@ describe('retention', () => {
     created.push(blobPath);
 
     await enforceChatRetention(getDb(), chat.id, () => false);
-    expect(existsSync(blobPath), `expected the removal to fail | path: ${blobPath}`).toBe(true);
+    const pending = await getDb().selectFrom('pending_removals').select('leftoversJson').execute();
+    expect(JSON.stringify(pending), 'names still to remove').toContain(oldest);
 
     await removeFixtureDir({ role: 'blob-in-the-way', path: blobPath });
     await writeFile(blobPath, 'old contents');
