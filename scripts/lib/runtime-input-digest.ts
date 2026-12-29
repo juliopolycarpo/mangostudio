@@ -2,8 +2,8 @@
 // binary of one release platform (issue #2698, stage 2). Since the release
 // version is stamped after the link (`runtime-stamp.ts`), cargo's output
 // depends only on what is hashed here, never on the commit it was built at.
-// Nothing consumes the digest yet: the runtime build job publishes the
-// unstamped binary under it, and a later stage may reuse it.
+// The runtime build job publishes the unstamped binary under it, and with
+// `RUNTIME_REUSE=true` a main push ships an earlier binary that has the same digest.
 //
 // Pure and dependency-free (node builtins only): it runs before `bun install`.
 // Git and tool execution come in through parameters, so tests drive it with
@@ -676,7 +676,7 @@ export function renderDeterminismSummary(receipt: RuntimeInputReceipt): string {
     '| --- | --- | ---: |',
     `| \`${receipt.digest}\` | \`${receipt.binary.sha256}\` | ${receipt.binary.bytes} |`,
     '',
-    'Determinism evidence only: two main runs with the same input digest should print the same SHA-256. Nothing reuses or gates on it yet.',
+    'Two main runs with the same input digest should print the same SHA-256. With `RUNTIME_REUSE=true` a main push may ship the binary of an earlier run with this digest.',
     '',
   ].join('\n');
 }
