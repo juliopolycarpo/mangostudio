@@ -19,17 +19,6 @@ export function runtimeTokenDescriptor(userId: string, environmentId: string): S
   return { service: 'mangostudio', name: `runtime-token:${userId}:${environmentId}` };
 }
 
-let storeForTests: SecretStore | undefined;
-
-/** Test-only override so dial-out uses the same in-memory store the service wrote. */
-export function setRuntimeTokenStoreForTests(store: SecretStore | undefined): void {
-  storeForTests = store;
-}
-
-function resolveStore(store?: SecretStore): SecretStore {
-  return store ?? storeForTests ?? bunSecretStore;
-}
-
 function unavailableStore(cause: unknown): RemoteError {
   const detail =
     cause instanceof Error && cause.message.trim().length > 0
@@ -58,7 +47,7 @@ export async function persistRuntimeToken(
   userId: string,
   environmentId: string,
   token: string,
-  store: SecretStore = resolveStore()
+  store: SecretStore = bunSecretStore
 ): Promise<void> {
   await requireAvailable(store);
   try {
@@ -76,7 +65,7 @@ export async function persistRuntimeToken(
 export async function readRuntimeToken(
   userId: string,
   environmentId: string,
-  store: SecretStore = resolveStore()
+  store: SecretStore = bunSecretStore
 ): Promise<string> {
   await requireAvailable(store);
   let raw: string | null;
@@ -97,7 +86,7 @@ export async function readRuntimeToken(
 export function removeRuntimeToken(
   userId: string,
   environmentId: string,
-  store: SecretStore = resolveStore()
+  store: SecretStore = bunSecretStore
 ): Promise<StoredSecretsLeft | undefined> {
   return removeStoredSecrets(
     [{ ...runtimeTokenDescriptor(userId, environmentId), recorded: 'unknown' }],
@@ -108,7 +97,7 @@ export function removeRuntimeToken(
 export async function hasRuntimeToken(
   userId: string,
   environmentId: string,
-  store: SecretStore = resolveStore()
+  store: SecretStore = bunSecretStore
 ): Promise<boolean> {
   if (!(await store.isAvailable())) return false;
   try {

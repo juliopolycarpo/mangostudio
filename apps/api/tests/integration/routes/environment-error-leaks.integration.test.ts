@@ -27,7 +27,6 @@ import type { RuntimeCommandResult } from '../../../src/modules/environments/dom
 import { createEnvironmentEntityRoutes } from '../../../src/modules/environments/http/environment-entity-routes';
 import { createEnvironmentRepository } from '../../../src/modules/environments/infrastructure/environment-repository';
 import { RuntimeConnectionManager } from '../../../src/services/runtime-client/runtime-connection-manager';
-import { setRuntimeTokenStoreForTests } from '../../../src/services/runtime-client/runtime-token-secrets';
 import {
   SecretStorageUnavailableError,
   type SecretStore,
@@ -61,7 +60,6 @@ let restoreAuth: (() => void) | null = null;
 afterEach(async () => {
   restoreAuth?.();
   restoreAuth = null;
-  setRuntimeTokenStoreForTests(undefined);
   await getDb().deleteFrom('environments').where('userId', '=', TEST_USER.id).execute();
   await getDb().deleteFrom('environment_toolchains').where('userId', '=', TEST_USER.id).execute();
 });

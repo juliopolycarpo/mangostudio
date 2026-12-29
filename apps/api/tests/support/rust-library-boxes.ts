@@ -31,9 +31,7 @@ import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../src/services/runtime-client/runtime-connection-manager';
-import { setRuntimeTokenStoreForTests } from '../../src/services/runtime-client/runtime-token-secrets';
 import { insertTestUser } from './factories';
-import { InMemorySecretStore } from './mocks/mock-secret-store';
 import { cleanupMangoHome, type RustRuntimeBinary, scratchMangoHome } from './rust-runtime-binary';
 import { connectUntilListening, reserveEphemeralPort } from './rust-serve-dial';
 
@@ -93,15 +91,13 @@ export async function openLibraryFleet(
   user: LibraryFleetUser
 ): Promise<LibraryFleet> {
   await insertTestUser(user);
-  const store = new InMemorySecretStore();
-  setRuntimeTokenStoreForTests(store);
   const repository = createEnvironmentRepository(getDb());
   const manager = new RuntimeConnectionManager({
     resolveEnvironment: async (userId, environmentId) => repository.find(userId, environmentId),
     connectors: { http: connectHttpRuntime },
   });
   setRuntimeConnectionManagerForTests(manager);
-  const service = createEnvironmentService(repository, manager, () => undefined, store);
+  const service = createEnvironmentService(repository, manager, () => undefined);
   const children: ReturnType<typeof Bun.spawn>[] = [];
   const scratch: string[] = [];
 
@@ -182,7 +178,6 @@ export async function openLibraryFleet(
         await child.exited;
       }
       setRuntimeConnectionManagerForTests(undefined);
-      setRuntimeTokenStoreForTests(undefined);
       setLibraryLocationDefaultsForTest(null);
       for (const path of scratch) await cleanupMangoHome(path);
       await getDb().deleteFrom('activity_events').where('userId', '=', user.id).execute();

@@ -24,9 +24,7 @@ import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
-import { setRuntimeTokenStoreForTests } from '../../../src/services/runtime-client/runtime-token-secrets';
 import { insertTestUser } from '../../support/factories';
-import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 import {
   cleanupMangoHome,
   resolveRustRuntimeBinary,
@@ -74,7 +72,6 @@ describe('Real Rust serve runtime shared by two environment records', () => {
       child = undefined;
     }
     setRuntimeConnectionManagerForTests(undefined);
-    setRuntimeTokenStoreForTests(undefined);
     if (mangoHome) await cleanupMangoHome(mangoHome);
     mangoHome = undefined;
     await getDb().deleteFrom('environments').where('userId', '=', TEST_USER.id).execute();
@@ -85,8 +82,6 @@ describe('Real Rust serve runtime shared by two environment records', () => {
     'keeps the first record connected and reports the second as bound elsewhere, without flapping',
     async () => {
       await insertTestUser(TEST_USER);
-      const store = new InMemorySecretStore();
-      setRuntimeTokenStoreForTests(store);
       const token = 'rust-serve-binding-token';
       mangoHome = await scratchMangoHome('serve-binding');
       const port = reserveEphemeralPort();
@@ -111,7 +106,7 @@ describe('Real Rust serve runtime shared by two environment records', () => {
         recordTransition: () => undefined,
       });
       setRuntimeConnectionManagerForTests(manager);
-      const service = createEnvironmentService(repository, manager, () => undefined, store);
+      const service = createEnvironmentService(repository, manager, () => undefined);
 
       for (const id of [OWNER, DUPLICATE]) {
         await service.create(TEST_USER.id, {
