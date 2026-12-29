@@ -143,11 +143,21 @@ Esta é uma configuração local única. O template está em `.gitmessage` na ra
 
 ## Migrações de Banco de Dados
 
+Se sua mudança exigir uma migração de schema, adicione o arquivo de migração em `apps/api/src/db/migrations/`, importe e liste-o no `index.ts` dessa pasta e verifique que ele é aplicado corretamente:
+
 ```bash
-bun run --filter @mangostudio/api migrate
+DATABASE_PATH=:memory: bun run --filter @mangostudio/api migrate
 ```
 
-Se sua mudança exigir uma migração de schema, adicione o arquivo de migração em `apps/api/src/db/migrations/`, importe e liste-o no `index.ts` dessa pasta e execute o comando acima localmente para verificar que ele é aplicado corretamente.
+No PowerShell:
+
+```powershell
+$env:DATABASE_PATH = ':memory:'
+bun run --filter @mangostudio/api migrate
+Remove-Item Env:DATABASE_PATH
+```
+
+`:memory:` aplica todas as migrações a um banco vazio e não guarda nada. Sem `DATABASE_PATH`, o comando migra o seu próprio banco, por padrão `~/.mango/database.sqlite`, que um código mais antigo passa a recusar.
 
 ## Segurança
 
