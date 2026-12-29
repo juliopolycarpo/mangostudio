@@ -152,7 +152,8 @@ banco (`~/.mango/database-copies` por padrão):
 O MangoStudio nunca restaura uma cópia sozinho, porque o banco atual pode ter conversas mais
 novas. Para voltar a uma cópia manualmente:
 
-1. Pare o Hub com `mangostudio stop`, ou `mangostudio service stop` se for um serviço.
+1. Pare o Hub com `mangostudio stop`, ou `mangostudio service stop` se for um serviço. Para a
+   [unit de sistema](deployment.md#serviço-systemd), use `sudo systemctl stop mangostudio`.
 2. Mova `database.sqlite`, `database.sqlite-wal` e `database.sqlite-shm` (os dois últimos podem
    não existir) para outra pasta. Mova os três juntos: um `-wal` esquecido não pertence à cópia
    e pode danificá-la. Guarde-os, pois contêm tudo o que foi salvo depois da atualização.

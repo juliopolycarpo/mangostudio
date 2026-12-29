@@ -8,11 +8,19 @@ Release images are published to GitHub Container Registry. The default image is
 Debian Bookworm; Alpine images use the `-alpine` version suffix:
 
 ```bash
-docker run -p 3001:3001 \
+# Once. Keep this file: the container does not start without the secret, and a new one signs
+# everyone out.
+(umask 077 && echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" > mangostudio.env)
+
+docker run -d --name mangostudio \
+  -p 3001:3001 \
   -v mango-data:/data \
-  -e BETTER_AUTH_SECRET="$(openssl rand -base64 32)" \
+  --env-file mangostudio.env \
   -e GEMINI_API_KEY="your-key" \
   ghcr.io/juliopolycarpo/mangostudio:0.1.0
+
+# Stop. The extra seconds let a running reply finish.
+docker stop -t 20 mangostudio
 ```
 
 The image sets `HOME=/data`, so the default runtime files live under the mounted
@@ -61,25 +69,50 @@ from, which is what a single-origin install and the standalone binary both want.
 `MANGO_API_URL` sets the same value at build time, for anyone building the bundle themselves.
 See `docs/architecture/frontend-build.md`.
 
+The two names must belong to the same site, such as `studio.example.com` and `api.example.com`:
+the session cookie is `SameSite=Lax`, so a browser does not send it from another site. The static
+host must answer `index.html` for a path that is not a file, or reloading a page fails.
+
 Compose example:
 
 ```yaml
 services:
   mangostudio:
     image: ghcr.io/juliopolycarpo/mangostudio:0.1.0
+    stop_grace_period: 20s
     ports:
       - "3001:3001"
     volumes:
       - mango-data:/data
     environment:
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
-      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?put it in .env beside this file}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       API_PORT: "3001"
       DATABASE_PATH: /data/.mango/database.sqlite
 
 volumes:
   mango-data:
 ```
+
+Compose reads `.env` beside the file. Write `BETTER_AUTH_SECRET=<value>` there once, and keep it.
+
+### Upgrade and roll back
+
+To upgrade, pull the new image, then stop and remove the container and run it again with the same
+volume and the same secret:
+
+```bash
+docker pull ghcr.io/juliopolycarpo/mangostudio:<version>
+docker stop -t 20 mangostudio
+docker rm mangostudio
+```
+
+With Compose, change the tag and run `docker compose up -d`.
+
+A new version can change the database when it starts, and an older one cannot open the changed
+database. Going back to an older tag then also means putting back the copy the hub saved before the
+change, in `/data/.mango/database-copies`. See
+[Database copies made before an update](backup.md#database-copies-made-before-an-update).
 
 ### Process model
 
@@ -452,6 +485,12 @@ The runtime treats `audit.log` and the logs of installs the same way on every ma
 ### nginx
 
 ```nginx
+# Outside the server block, in the http context. A file in conf.d/ is already there.
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl;
     server_name your-domain.com;
@@ -465,15 +504,23 @@ server {
     gzip_vary on;
     gzip_types text/css text/javascript application/javascript application/json image/svg+xml;
 
+    # nginx refuses more than 1 MB by default. Attachments go up to 20 MB.
+    client_max_body_size 25m;
+
     location / {
         proxy_pass http://127.0.0.1:3001;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
+
+        # The app, its terminals and paired runtimes use WebSockets.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
 
-        # Required for SSE streaming
+        # Required for SSE streaming. The timeout also covers a quiet WebSocket.
         proxy_buffering off;
         proxy_cache off;
         proxy_read_timeout 3600s;
@@ -635,6 +682,26 @@ the hub's own port are refused with it, and the CLI (`mangostudio restart`,
 
 ## Systemd Service
 
+A system unit for a server, with the binaries of [Manual binary deploy](#manual-binary-deploy) in
+`/opt/mangostudio`. For a hub under your own account, `mangostudio service install` writes a user
+unit instead. Create the account the hub runs as:
+
+```bash
+sudo useradd --system --create-home --home-dir /var/lib/mangostudio --shell /usr/sbin/nologin mangostudio
+sudo install -d -o mangostudio -g mangostudio -m 0700 /var/lib/mangostudio/.mango
+```
+
+Give it an auth secret, once. A unit has no terminal to generate one in, so without it the hub
+exits at once:
+
+```bash
+echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" |
+  sudo -u mangostudio tee /var/lib/mangostudio/.mango/.env > /dev/null
+```
+
+The hub reads `/var/lib/mangostudio/.mango/config.toml` and `.env`. Save the unit as
+`/etc/systemd/system/mangostudio.service`:
+
 ```ini
 [Unit]
 Description=MangoStudio
@@ -652,6 +719,26 @@ Environment="HOME=/var/lib/mangostudio"
 [Install]
 WantedBy=multi-user.target
 ```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now mangostudio
+```
+
+### Upgrade a manual install
+
+`mangostudio upgrade` does not replace binaries that were extracted by hand. Verify the new archive as
+above, then:
+
+```bash
+sudo systemctl stop mangostudio
+sudo tar -xzf "mangostudio-${VERSION}-${PLATFORM}.tar.gz" -C /opt/mangostudio
+sudo systemctl start mangostudio
+```
+
+To roll back, do the same with the older archive. A new version can change the database when it
+starts, and an older one cannot open the changed database: put back the copy from before the change
+first, as in [Database copies made before an update](backup.md#database-copies-made-before-an-update).
 
 ## Smoke Testing
 

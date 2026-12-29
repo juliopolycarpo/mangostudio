@@ -22,14 +22,20 @@ Execute o MangoStudio sem clonar o repositório. Cada canal distribui o mesmo
 binário pré-compilado e verifica
 downloads contra `SHA256SUMS` quando aplicável.
 
-| Canal                  | Comando                                                                                                                |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| npm / bun              | `npm i -g mangostudio` / `bun add -g mangostudio`                                                                      |
-| Homebrew (macOS/Linux) | `brew install juliopolycarpo/tap/mangostudio`                                                                          |
-| Scoop (Windows)        | `scoop bucket add juliopolycarpo https://github.com/juliopolycarpo/scoop-bucket` e depois `scoop install mangostudio`  |
-| Cargo                  | `cargo install mangostudio` (app completo; veja [detalhes do launcher](../../crates/mangostudio-launcher/README.md))   |
-| Docker                 | `docker run -p 3001:3001 -v mango-data:/data ghcr.io/juliopolycarpo/mangostudio`                                       |
-| Manual                 | Baixe em [GitHub Releases](https://github.com/juliopolycarpo/mangostudio/releases/latest) e verifique com `SHA256SUMS` |
+| Canal                  | Comando                                                                                                                                  |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| npm / bun              | `npm i -g mangostudio` / `bun add -g mangostudio`                                                                                        |
+| Homebrew (macOS/Linux) | `brew install juliopolycarpo/tap/mangostudio`                                                                                            |
+| Scoop (Windows)        | `scoop bucket add juliopolycarpo https://github.com/juliopolycarpo/scoop-bucket` e depois `scoop install mangostudio`                    |
+| Cargo                  | `cargo install mangostudio` (app completo; veja [detalhes do launcher](../../crates/mangostudio-launcher/README.md))                     |
+| Docker                 | `docker run -d --name mangostudio -p 3001:3001 -v mango-data:/data -e BETTER_AUTH_SECRET="<segredo>" ghcr.io/juliopolycarpo/mangostudio` |
+| Manual                 | Baixe em [GitHub Releases](https://github.com/juliopolycarpo/mangostudio/releases/latest) e verifique com `SHA256SUMS`                   |
+
+No Docker, troque `<segredo>` por pelo menos 32 caracteres aleatórios, por exemplo os de
+`openssl rand -base64 32`, e guarde o valor: o container não inicia sem ele, e um valor novo desconecta
+todos. Os dados ficam no volume `mango-data`. Pare com `docker stop -t 20 mangostudio`, para que as
+respostas em andamento possam terminar. Veja o
+[deploy com Docker](operations/deployment.md#docker).
 
 O app pré-compilado não precisa de um compilador Rust local. `cargo install mangostudio` compila
 o launcher e exige Rust 1.100.0 ou mais recente. Veja a
