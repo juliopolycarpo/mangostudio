@@ -150,9 +150,9 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
   staleTurnReconcileSweep = startStaleTurnReconcileSweep(() =>
     reconcileStaleTurns({ reasonCode: 'unknown', isActive: isActiveTurn }, getDb())
   );
-  housekeepingSweep = startHousekeepingSweep(getDb(), process.env.MANGO_LOG_FILE ?? '');
+  housekeepingSweep = startHousekeepingSweep(getDb(), process.env[HUB_LOG_FILE_ENV] ?? '');
   void housekeepingSweep.run();
-  void pruneServerLogs(getLogsDir(), process.env.MANGO_LOG_FILE ?? '');
+  void pruneServerLogs(getLogsDir(), process.env[HUB_LOG_FILE_ENV] ?? '');
   // What a chat or account deletion could not remove before the hub stopped.
   void finishPendingRemovals(getDb()).then(() => eraseDeletedText(getDb()));
   stopTerminalIdleReaper = terminalSessionService.startIdleReaper();
