@@ -257,10 +257,12 @@ pub fn default_probe_timeout_ms(platform: &str) -> u64 {
     if platform == "win32" { 5_000 } else { 2_000 }
 }
 
-/// The binary names [`scan_runtime`] searches for, including every
-/// win32 `PATHEXT` extension a definition's bare names could carry, and
-/// `<name>.ps1` after them for each name listed in
-/// [`RuntimeDefinition::windows_powershell_script_names`].
+/// The binary names [`scan_runtime`] searches for. On win32 these are each
+/// bare name under every executable `PATHEXT` extension, with `<name>.ps1`
+/// after them for each name listed in
+/// [`RuntimeDefinition::windows_powershell_script_names`]. The bare name is
+/// not one of them: Windows does not run it, and npm puts a shell script
+/// there beside its `.cmd` shim.
 #[must_use]
 pub fn binary_candidate_names(
     definition: &RuntimeDefinition,
@@ -304,7 +306,6 @@ pub fn binary_candidate_names(
         {
             names.push(script_name);
         }
-        names.push((*binary_name).to_string());
     }
     names
 }
@@ -1512,6 +1513,33 @@ mod tests {
         assert_eq!(result.installations[0].raw_path, "C:\\tools\\node.cmd");
     }
 
+    /// Regression: npm writes a `.cmd` shim and, beside it, a shell script
+    /// with no extension. Windows cannot run the second, so probing it warned
+    /// that every npm-installed CLI did not answer.
+    #[tokio::test]
+    async fn skips_the_shell_script_npm_writes_beside_its_windows_shim() {
+        let shim = "C:\\npm\\node.cmd";
+        let deps = Arc::new(FakeBinaryScanDeps {
+            path_env: PathEnv {
+                platform: "win32".to_string(),
+                home_dir: "C:\\Users\\tester".to_string(),
+                env: env(&[("PATH", "C:\\npm"), ("PATHEXT", ".COM;.EXE;.BAT;.CMD")]),
+            },
+            existing: HashSet::from([shim.to_string(), "C:\\npm\\node".to_string()]),
+            responses: HashMap::from([(shim.to_string(), "v22.13.0".to_string())]),
+            ..Default::default()
+        });
+
+        let result = scan_runtime(&node_definition(), deps, BinaryScanOptions::default()).await;
+
+        assert_eq!(result.installations[0].raw_path, shim);
+        assert!(
+            result.failures.is_empty(),
+            "expected no failure for C:\\npm\\node | received: {:?}",
+            result.failures
+        );
+    }
+
     #[test]
     fn only_an_opted_in_definition_searches_powershell_scripts_after_pathext() {
         let pathext = env(&[("PATHEXT", ".EXE;.CMD;.PS1")]);
@@ -1521,11 +1549,9 @@ mod tests {
             [
                 "agent.exe",
                 "agent.cmd",
-                "agent",
                 "cursor-agent.exe",
                 "cursor-agent.cmd",
-                "cursor-agent.ps1",
-                "cursor-agent"
+                "cursor-agent.ps1"
             ],
             "expected .ps1 after the PATHEXT names | received: {names:?}"
         );
