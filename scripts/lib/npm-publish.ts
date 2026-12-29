@@ -456,7 +456,13 @@ function isTransientNpmFailure(result: NpmCommandResult): boolean {
 }
 
 function matchesAny(result: NpmCommandResult, patterns: readonly RegExp[]): boolean {
-  const output = commandOutput(result);
+  // `npm notice` lines report progress, not why npm failed. A `--provenance` publish prints
+  // "Signed provenance statement" and the transparency log URL before the upload, so a later
+  // 503 would read as a provenance failure. `publishError` still shows them.
+  const output = commandOutput(result)
+    .split('\n')
+    .filter((line) => !/^npm notice(?:\s|$)/.test(line))
+    .join('\n');
   return patterns.some((pattern) => pattern.test(output));
 }
 
