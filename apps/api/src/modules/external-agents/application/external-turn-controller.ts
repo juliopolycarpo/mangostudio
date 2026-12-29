@@ -81,6 +81,7 @@ import {
 } from '../../generation/infrastructure/conversation-persistence';
 import { publishGitTurnCompletionInvalidation } from '../../git/application/git-realtime-service';
 import { isExpectedTailOfEndedTurn } from '../domain/external-event-sequencer';
+import { restateOnHubClock } from '../domain/external-hub-clock';
 import {
   openFailureCodeFor,
   openRefusalFor,
@@ -1177,7 +1178,10 @@ export function createExternalTurnController(
 
         // Any event the hub understands shows the vendor is still working.
         disarmUnrecognizedEventWatchdog();
-        applyVendorEvent(envelope.event, envelope.sequence);
+        applyVendorEvent(
+          restateOnHubClock(envelope.event, envelope.emittedAtMs, now()),
+          envelope.sequence
+        );
       },
 
       onTeardown(reason) {

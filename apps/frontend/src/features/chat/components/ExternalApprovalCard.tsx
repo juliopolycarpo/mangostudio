@@ -12,7 +12,7 @@
  * "Approve for this session" is telling the user how long it lasts, and a
  * MangoStudio-supplied "Allow" would quietly widen that.
  *
- * An approval that outlived its turn renders **expired**: a dead card is honest,
+ * An approval that outlived its turn or its deadline renders **expired**: a dead card is honest,
  * a live control that will never resolve is not.
  *
  * Once an option has been chosen the card becomes a record of it: the chosen
@@ -26,7 +26,7 @@ import type { ExternalApprovalOption } from '@mangostudio/shared/external-agents
 import { EXTERNAL_QUESTION_CHOICE_LABEL_KEY } from '@mangostudio/shared/external-agents/values';
 import type { ExternalApprovalPart } from '@mangostudio/shared/types';
 import { AlertTriangle, Check } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -53,7 +53,10 @@ export function ExternalApprovalCard({ part, chatId = null }: ExternalApprovalCa
   const [optimisticDecision, setOptimisticDecision] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const expired = useApprovalExpiry(part) && optimisticDecision === null;
+  // Set by the hub's refusal, never by this browser's clock, which may be nowhere near the
+  // clock the deadline was stamped with. The hub also reports a lapsed approval on the stream.
+  const [refusedAsExpired, setRefusedAsExpired] = useState(false);
+  const expired = refusedAsExpired && part.decisionSource === undefined;
 
   // The part is authoritative, with one exception: the end of the turn marks an approval as
   // unanswered when no answer was echoed to this page, and the hub's acceptance of this card's
@@ -84,7 +87,8 @@ export function ExternalApprovalCard({ part, chatId = null }: ExternalApprovalCa
       // authorization. Recording it optimistically would show the option as
       // chosen, disable every button, and leave the user with no way to retry.
       if (result.status === 'rejected') {
-        setError(labels.submitError);
+        if (result.reason === 'expired') setRefusedAsExpired(true);
+        else setError(labels.submitError);
         return;
       }
       setOptimisticDecision(result.optionId ?? optionId);
@@ -152,33 +156,6 @@ export function ExternalApprovalCard({ part, chatId = null }: ExternalApprovalCa
       ) : null}
     </SectionCard>
   );
-}
-
-/**
- * Whether this approval has outlived its own deadline.
- *
- * The server seals an abandoned approval when the turn ends, which is the
- * durable answer. But a turn can outlive an approval's expiry — the vendor stops
- * waiting and carries on — and until the turn ends nothing tells the card, so
- * its buttons would stay live long after pressing one could do anything. The
- * timer is local and advisory; `decisionSource` still wins when it arrives.
- */
-function useApprovalExpiry(part: ExternalApprovalPart): boolean {
-  const [expired, setExpired] = useState(() => Date.now() >= part.expiresAtMs);
-
-  useEffect(() => {
-    if (part.decisionSource !== undefined) return;
-    const remaining = part.expiresAtMs - Date.now();
-    if (remaining <= 0) {
-      setExpired(true);
-      return;
-    }
-    setExpired(false);
-    const timer = setTimeout(() => setExpired(true), remaining);
-    return () => clearTimeout(timer);
-  }, [part.expiresAtMs, part.decisionSource]);
-
-  return expired && part.decisionSource === undefined;
 }
 
 function OptionButton({
