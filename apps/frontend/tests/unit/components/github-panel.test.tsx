@@ -692,6 +692,37 @@ describe('GithubPanel', () => {
     }
   });
 
+  it('names the Git operation that stops a pull request checkout', async () => {
+    const user = userEvent.setup();
+    const { scenario } = await renderPanel({ prs: OK_PRS_WRITABLE });
+    const answer = scenario.fetchMock.getMockImplementation();
+    if (!answer) throw new Error('(github-panel): expected an installed fetch scenario');
+    scenario.fetchMock.mockImplementation((input, init) =>
+      new Request(input, init).url.includes('/api/github/pr/checkout')
+        ? Promise.resolve(
+            Response.json(
+              {
+                error: 'The sentence of the hub.',
+                code: 'GIT_OPERATION_UNFINISHED',
+                details: { operation: 'rebase' },
+              },
+              { status: 409 }
+            )
+          )
+        : answer(input, init)
+    );
+    try {
+      const repo = within(screen.getByTestId('github-repo-section'));
+      await repo.findByText('Build the GitHub rail panel');
+      await user.click(repo.getByRole('button', { name: 'Open menu' }));
+      await user.click(await screen.findByText('Check out this branch'));
+
+      await screen.findByText(/^Branches cannot be switched during a rebase\./);
+    } finally {
+      scenario.restore();
+    }
+  });
+
   /**
    * "The list has not answered" and "the machine refuses writes" are different
    * facts. Only the second may take the create control away, and a palette

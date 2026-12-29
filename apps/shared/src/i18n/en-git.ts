@@ -198,7 +198,7 @@ export const messages: FeatureMessages<'git'> = {
       deleted: 'Untracked files deleted.',
     },
     conflicts: {
-      hint: 'Resolve conflict markers in the working tree, then stage the fixed files. Merge and rebase stay in the terminal for now.',
+      hint: 'Resolve conflict markers in the working tree, then stage the fixed files.',
       markersTitle: 'Conflict markers are still there',
       markersHint:
         'These files still have lines such as <<<<<<< or =======. Staging marks the conflict as resolved, and a commit would include those lines.',
@@ -300,7 +300,7 @@ export const messages: FeatureMessages<'git'> = {
       nothingSavedTracked:
         'Nothing was stashed: tracked files have no changes. To stash new files, turn on "{option}".',
       operationUnfinished:
-        'Nothing was stashed: a {operation} is not finished, and a stash would drop it. Commit to finish it, or give it up with "git {operation} --abort" in a terminal.',
+        'Nothing was stashed: a {operation} is not finished, and a stash would drop it. Finish it first, or give it up with "git {operation} --abort" in a terminal.',
       operationReplaying:
         'Nothing was stashed: a {operation} is applying a commit, and a stash would leave it out. Run "git {operation} --continue" or "git {operation} --abort" in a terminal first.',
       conflictsUnresolved:

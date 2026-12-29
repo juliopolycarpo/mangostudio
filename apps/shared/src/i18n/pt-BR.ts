@@ -2192,7 +2192,7 @@ export const messages = {
       deleted: 'Arquivos não rastreados excluídos.',
     },
     conflicts: {
-      hint: 'Resolva os marcadores de conflito na árvore de trabalho e prepare os arquivos corrigidos. Merge e rebase continuam no terminal por enquanto.',
+      hint: 'Resolva os marcadores de conflito na árvore de trabalho e prepare os arquivos corrigidos.',
       markersTitle: 'Ainda há marcadores de conflito',
       markersHint:
         'Estes arquivos ainda têm linhas como <<<<<<< ou =======. Preparar marca o conflito como resolvido, e um commit incluiria essas linhas.',
@@ -2296,7 +2296,7 @@ export const messages = {
       nothingSavedTracked:
         'Nada foi salvo no stash: os arquivos rastreados não têm alterações. Para salvar arquivos novos, ative "{option}".',
       operationUnfinished:
-        'Nada foi salvo no stash: há um {operation} não concluído, e o stash o descartaria. Faça o commit para concluí-lo ou desista dele com "git {operation} --abort" no terminal.',
+        'Nada foi salvo no stash: há um {operation} não concluído, e o stash o descartaria. Conclua-o antes ou desista dele com "git {operation} --abort" no terminal.',
       operationReplaying:
         'Nada foi salvo no stash: um {operation} está aplicando um commit, e o stash o deixaria de fora. Antes, execute "git {operation} --continue" ou "git {operation} --abort" no terminal.',
       conflictsUnresolved:

@@ -110,7 +110,7 @@ export async function getWorktreeStatus(
   selection: GitRuntimeSelection
 ): Promise<GitStatus> {
   const listed = await getRepoStatus(root, signal, selection);
-  const [status, operation] = await Promise.all([
+  const [status, { operation }] = await Promise.all([
     withPushTarget(listed, root, signal, selection),
     readGitOperation(gitDir, selection, signal),
   ]);
