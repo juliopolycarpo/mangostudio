@@ -11,12 +11,13 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import userEvent from '@testing-library/user-event';
 
 import { ExternalWorkspaceTrustGate } from '@/features/external-agents/ExternalWorkspaceTrustGate';
+import { useExternalWorkspaceTrust } from '@/features/external-agents/useExternalWorkspaceTrust';
 import {
   promptExternalWorkspaceTrust,
   settleExternalWorkspaceTrust,
 } from '@/features/external-agents/workspace-trust-prompt';
 
-import { act, render, screen } from '../../../support/harness/render';
+import { act, flushAsyncRender, render, screen, waitFor } from '../../../support/harness/render';
 import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const HOOKS_AND_PLUGINS = /hook commands in this folder/i;
@@ -62,6 +63,49 @@ describe('ExternalWorkspaceTrustGate', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Trust this folder' }));
 
       expect(await screen.findByText(reason)).toBeInTheDocument();
+    } finally {
+      scenario.restore();
+    }
+  });
+
+  it('rereads the trusted folders once trust is given from a chat', async () => {
+    const scenario = createFetchScenario();
+    scenario
+      .respondWithJson('GET', '/api/external-agents/workspace-trust', { body: { grants: [] } })
+      .respondWithJson('POST', '/api/chats/chat-1/external-agent/trust-workspace', {
+        body: { workspacePath: '/home/someone/repo' },
+      })
+      .install();
+    const listReads = () =>
+      scenario.fetchMock.mock.calls.filter(([url]) =>
+        String(url as string | URL).endsWith('/workspace-trust')
+      ).length;
+    // Stands in for the Settings list, read before the grant existed.
+    function TrustList() {
+      useExternalWorkspaceTrust();
+      return null;
+    }
+    try {
+      render(
+        <>
+          <TrustList />
+          <ExternalWorkspaceTrustGate />
+        </>
+      );
+      await flushAsyncRender();
+      expect(listReads()).toBe(1);
+
+      act(() => {
+        void promptExternalWorkspaceTrust({
+          chatId: 'chat-1',
+          workspacePath: '/home/someone/repo',
+          targetId: 'cursor',
+          environmentId: 'local',
+        });
+      });
+      await userEvent.click(screen.getByRole('button', { name: 'Trust this folder' }));
+
+      await waitFor(() => expect(listReads()).toBe(2));
     } finally {
       scenario.restore();
     }

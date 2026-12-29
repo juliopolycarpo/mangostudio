@@ -19,7 +19,7 @@ import {
   revokeExternalWorkspaceTrust,
 } from '@/services/external-agent-service';
 
-const WORKSPACE_TRUST_KEY = ['external-workspace-trust'] as const;
+export const WORKSPACE_TRUST_KEY = ['external-workspace-trust'] as const;
 
 export interface ExternalWorkspaceTrustView {
   readonly grants: readonly ExternalWorkspaceTrust[];
