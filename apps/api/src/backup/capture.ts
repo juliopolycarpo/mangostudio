@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { constants } from 'node:fs';
 import {
+  chmod,
   link,
   lstat,
   mkdtemp,
@@ -306,9 +307,8 @@ async function stageDatabase(
 ): Promise<string> {
   const rawPath = join(staging, 'database-unredacted.sqlite');
   const redactedPath = join(staging, 'database.sqlite');
-  // SQLite accepts an empty target, so neither file is ever readable by others.
-  await writeFile(rawPath, '', { mode: 0o600, flag: 'wx' });
-  await writeFile(redactedPath, '', { mode: 0o600, flag: 'wx' });
+  // SQLite creates both files: the one macOS ships refuses even an empty target. Until
+  // they get their mode, the staging folder keeps other accounts out.
   try {
     // A second connection: the one that holds the write reservation is inside a transaction,
     // where SQLite refuses VACUUM. The copy includes the committed write-ahead log.
@@ -318,6 +318,7 @@ async function stageDatabase(
     } finally {
       reader.close();
     }
+    await chmod(rawPath, 0o600);
     const raw = new Database(rawPath, { create: false });
     try {
       // This file is thrown away whatever happens, so it needs neither a journal nor a sync.
@@ -328,6 +329,7 @@ async function stageDatabase(
     } finally {
       raw.close();
     }
+    await chmod(redactedPath, 0o600);
   } catch (error) {
     if ((error as { code?: unknown }).code === 'SQLITE_FULL') {
       throw refusal('database.sqlite', 'the disk is full.', FREE_SPACE);

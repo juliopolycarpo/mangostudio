@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, expect, it, spyOn } from 'bun:test';
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import {
   lstat,
@@ -136,6 +136,36 @@ async function fixture() {
   `);
   return { ...paths, db };
 }
+
+it('gives VACUUM INTO only targets that do not exist, as the SQLite of macOS demands', async () => {
+  const { config, output } = await fixture();
+  const targets: { name: string; exists: boolean }[] = [];
+  const { query } = Database.prototype;
+  const observed = spyOn(Database.prototype, 'query').mockImplementation(function (
+    this: Database,
+    sql: string
+  ) {
+    const statement = query.call(this, sql);
+    if (!sql.startsWith('VACUUM INTO')) return statement;
+    const run = statement.run.bind(statement);
+    statement.run = (target) => {
+      const path = target as string;
+      targets.push({ name: basename(path), exists: existsSync(path) });
+      return run(target);
+    };
+    return statement;
+  } as typeof query);
+  try {
+    await captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test');
+  } finally {
+    observed.mockRestore();
+  }
+
+  expect(targets).toEqual([
+    { name: 'database-unredacted.sqlite', exists: false },
+    { name: 'database.sqlite', exists: false },
+  ]);
+});
 
 it('captures configured data, hashes, WAL contents and a redacted intact database', async () => {
   const { config, db, output } = await fixture();
