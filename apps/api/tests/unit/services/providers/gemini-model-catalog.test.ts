@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'bun:test';
 
+import { GoogleGenAI } from '@google/genai/web';
+
 import { geminiProvider } from '../../../../src/services/providers/gemini';
-import { toGeminiModelInfo } from '../../../../src/services/providers/gemini/model-catalog';
+import { GEMINI_API_VERSION } from '../../../../src/services/providers/gemini/client';
+import {
+  listGeminiKeyModels,
+  toGeminiModelInfo,
+} from '../../../../src/services/providers/gemini/model-catalog';
 import { insertTestUser } from '../../../support/factories';
 import { createMockModel } from '../../../support/mocks/mock-gemini-client';
+import { FakeGeminiHttp } from '../../../support/providers/fake-gemini-http';
 
 describe('toGeminiModelInfo', () => {
   it('takes the model id from the resource name', () => {
@@ -44,6 +51,27 @@ describe('toGeminiModelInfo', () => {
     );
 
     expect(capabilities).toMatchObject({ text, image, tools: text, imageInput: text });
+  });
+});
+
+describe('listGeminiKeyModels', () => {
+  it.each([
+    { behavior: 'stall', page: 'first', requests: 1 },
+    { behavior: 'stall-next-page', page: 'next', requests: 2 },
+  ] as const)('aborts the $page page request at the time limit', async ({ behavior, requests }) => {
+    const peer = new FakeGeminiHttp(behavior);
+    const client = new GoogleGenAI({
+      apiKey: 'test',
+      apiVersion: GEMINI_API_VERSION,
+      httpOptions: { fetch: peer.fetch },
+    });
+
+    await expect(listGeminiKeyModels(client, 50)).rejects.toThrow(
+      'Gemini model listing timed out.'
+    );
+
+    expect(peer.invocations).toBe(requests);
+    expect(peer.signal?.aborted).toBe(true);
   });
 });
 

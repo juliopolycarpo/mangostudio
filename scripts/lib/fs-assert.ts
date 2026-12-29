@@ -1,9 +1,11 @@
-// Filesystem assertions for the release scripts — node:fs only, framework-agnostic.
+// Filesystem assertions for the release scripts — Node only, framework-agnostic.
 // Keeps the "Missing <label>: <path>" wording consistent across the asset,
 // Docker-staging, and npm-distribution validators.
 
 import { existsSync, statSync } from 'node:fs';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { resolve } from 'node:path';
+
+import { isInside } from './path-containment';
 
 export interface SafeDeleteOptions {
   /** Workspace/repo root — this path and its ancestors must not be deleted. */
@@ -95,8 +97,8 @@ function isFilesystemRoot(path: string): boolean {
 }
 
 function isStrictAncestor(ancestor: string, descendant: string): boolean {
-  const rel = relative(ancestor, descendant);
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+  // Only the same path counts as inside in both directions.
+  return isInside(ancestor, descendant) && !isInside(descendant, ancestor);
 }
 
 function isStrictDescendant(descendant: string, ancestor: string): boolean {

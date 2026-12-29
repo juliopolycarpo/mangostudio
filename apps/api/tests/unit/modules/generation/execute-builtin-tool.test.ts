@@ -10,7 +10,8 @@ class FakeSlowTool {
 
   constructor(
     private readonly name: string,
-    private readonly work: (signal: AbortSignal) => Promise<unknown>
+    private readonly work: (signal: AbortSignal) => Promise<unknown>,
+    private readonly managesOwnTimeout = false
   ) {}
 
   run(timeoutSeconds: number, context: Partial<ToolContext> = {}): Promise<unknown> {
@@ -22,6 +23,7 @@ class FakeSlowTool {
         category: 'system',
         enabledByDefault: true,
         canDisable: true,
+        managesOwnTimeout: this.managesOwnTimeout,
         defaultParameters: {},
         parameterDescriptors: [
           {
@@ -72,6 +74,38 @@ describe('executeBuiltinTool', () => {
     const result = (await tool.run(0.02)) as { reason: unknown };
 
     expect(result.reason).toBeInstanceOf(ToolExecutionTimedOutError);
+  });
+
+  it('sets no deadline of its own for a tool that manages one', async () => {
+    const parent = new AbortController();
+    const tool = new FakeSlowTool(
+      'shell_tool',
+      // Settles after the configured limit, as a shell does while it reaps its child.
+      () => new Promise((resolve) => setTimeout(() => resolve('reaped'), 30)),
+      true
+    );
+
+    await expect(tool.run(0.01, { signal: parent.signal })).resolves.toBe('reaped');
+    expect(tool.signal).toBe(parent.signal);
+  });
+
+  it('aborts a running tool when the caller stops, with the caller reason', async () => {
+    const parent = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const tool = new FakeSlowTool(
+      'slow_tool',
+      (signal) =>
+        new Promise((resolve) => {
+          signal.addEventListener('abort', () => resolve(signal.reason));
+          started.resolve();
+        })
+    );
+    const running = tool.run(5, { signal: parent.signal });
+    await started.promise;
+
+    parent.abort('stopped');
+
+    await expect(running).resolves.toBe('stopped');
   });
 
   it("passes the caller's abort on to the tool", async () => {

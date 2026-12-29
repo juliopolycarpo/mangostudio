@@ -20,13 +20,19 @@ export function readBrowserStorage(area: BrowserStorageArea, key: string): strin
 }
 
 /**
- * Stores the value when the browser allows it, and otherwise does nothing.
+ * Stores the value, or removes the key for null, when the browser allows it, and
+ * otherwise does nothing.
  *
  * Usage: `writeBrowserStorage('sessionStorage', AMEND_CONFIRMED_KEY, 'true')`
  */
-export function writeBrowserStorage(area: BrowserStorageArea, key: string, value: string): void {
+export function writeBrowserStorage(
+  area: BrowserStorageArea,
+  key: string,
+  value: string | null
+): void {
   try {
-    window[area].setItem(key, value);
+    if (value === null) window[area].removeItem(key);
+    else window[area].setItem(key, value);
   } catch {
     // The choice then lasts only as long as the page holds it in memory.
   }

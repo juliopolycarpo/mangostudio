@@ -43,6 +43,13 @@ describe('rotateLogFile', () => {
     expect(readFileSync(log, 'utf8')).toBe('ab');
   });
 
+  // A Windows task's `Out-File` refuses a second writer; a read-only file does the same here.
+  it('leaves a small log it may not write alone, without an error', () => {
+    writeFileSync(log, 'ab', { mode: 0o444 });
+
+    expect(rotateLogFile(log, 4)).toBe(false);
+  });
+
   it('is followed by `logs -f` from its new start', async () => {
     writeFileSync(log, 'first line\n');
     const printed: string[] = [];

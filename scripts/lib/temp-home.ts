@@ -16,8 +16,9 @@
 
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
+import { isInside } from './path-containment';
 import { removeTreeWithRetry } from './remove-tree';
 
 /** Names one kind of temporary home: how it is spelled on disk and in errors. */
@@ -49,11 +50,6 @@ function canonical(path: string): string {
   } catch {
     return resolve(path);
   }
-}
-
-function isInside(parent: string, child: string): boolean {
-  const rel = relative(parent, child);
-  return rel === '' || !(rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel));
 }
 
 /**

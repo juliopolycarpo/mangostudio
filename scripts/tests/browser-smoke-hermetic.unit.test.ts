@@ -16,9 +16,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { removeSmokeHome, SMOKE_HOME_ENV } from '../../tests/browser-smoke/support/smoke-home';
+import { isInside } from '../lib/path-containment';
 import { canonicalPath as canonical } from './support/canonical-path';
 import { useScratchDirs } from './support/scratch-dirs';
 
@@ -74,11 +75,6 @@ function webServers(declared = config.webServer): WebServer[] {
 function effectiveEnv(server: WebServer, key: string): string {
   const override = server.env?.[key];
   return override ?? process.env[key] ?? '';
-}
-
-function isInside(parent: string, child: string): boolean {
-  const rel = relative(resolve(parent), resolve(child));
-  return rel === '' || !(rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel));
 }
 
 describe('browser smoke lane hermeticity', () => {

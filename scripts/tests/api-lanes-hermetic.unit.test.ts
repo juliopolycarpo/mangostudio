@@ -22,8 +22,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+import { dirname, join, posix, relative } from 'node:path';
 
+import { isInside } from '../lib/path-containment';
 import { assertTemporaryHome } from '../lib/temp-home';
 import { REAL_HOME_ENV, TEST_HOME_KIND, TEST_HOME_PREFIX, testHomeEnv } from '../lib/test-home';
 import { laneById, type TestLaneId } from '../lib/test-lanes';
@@ -65,11 +66,6 @@ function listFiles(dir: string, pattern: RegExp): string[] {
 
 /** The developer's real home: the one an outer launcher recorded, else this process's own. */
 const realHome = process.env[REAL_HOME_ENV]?.trim() || homedir();
-
-function isInside(parent: string, child: string): boolean {
-  const rel = relative(resolve(parent), resolve(child));
-  return rel === '' || !(rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel));
-}
 
 /** The worker runner's call in a lane script: the lane it splits and the serial command it is given. */
 function runnerCall(script: string): { laneId: TestLaneId; command: string[] } | null {
@@ -344,12 +340,13 @@ describe('Turbo task definitions of the API lanes', () => {
     }
   }
 
-  test('the test:unit closure is the fifteen files the cache key names', () => {
+  test('the test:unit closure is the sixteen files the cache key names', () => {
     expect(launcherFiles().sort()).toEqual([
       'scripts/lib/config.ts',
       'scripts/lib/junit-report.ts',
       'scripts/lib/log.ts',
       'scripts/lib/newline-splitter.ts',
+      'scripts/lib/path-containment.ts',
       'scripts/lib/remove-tree.ts',
       'scripts/lib/runner-guardian.ts',
       'scripts/lib/temp-home.ts',

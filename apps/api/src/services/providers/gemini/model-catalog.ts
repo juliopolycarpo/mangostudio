@@ -2,12 +2,11 @@
  * Gemini model listing with TTL cache.
  */
 
-import type { Model } from '@google/genai/web';
+import type { GoogleGenAI, Model } from '@google/genai/web';
 import { isImageModelId, isReasoningModel } from '@mangostudio/shared/utils/model-detection';
 
 import { listModelsFromSources, withModelCache } from '../core/model-cache';
-import { withPromiseTimeout } from '../core/probe-timeout';
-import { recordProviderProbeTimeout } from '../core/provider-observability';
+import { withProviderProbe } from '../core/probe-timeout';
 import type { ModelInfo } from '../types';
 import { createGeminiClient } from './client';
 import { listUsableGeminiConnectors } from './secret';
@@ -48,7 +47,7 @@ export const listModelsWithCache = withModelCache(
   async (userId: string): Promise<ModelInfo[]> =>
     listModelsFromSources(
       await listUsableGeminiConnectors(userId),
-      ({ apiKey }) => listKeyModels(apiKey),
+      ({ apiKey }) => listGeminiKeyModels(createGeminiClient(apiKey)),
       ({ name }, err) => {
         console.warn(`[gemini] Failed to list models of connector "${name}":`, err);
         return [];
@@ -57,23 +56,26 @@ export const listModelsWithCache = withModelCache(
   { ttl: 3_600_000, fallback: [] }
 );
 
-function listKeyModels(apiKey: string): Promise<ModelInfo[]> {
-  const client = createGeminiClient(apiKey);
-  return withPromiseTimeout(
-    async () => {
+/**
+ * Every model one key can list. The signal aborts the page in flight at the time limit,
+ * and the SDK passes it on to each later page.
+ *
+ * // Usage: await listGeminiKeyModels(createGeminiClient(apiKey))
+ */
+export function listGeminiKeyModels(client: GoogleGenAI, timeoutMs?: number): Promise<ModelInfo[]> {
+  return withProviderProbe(
+    {
+      provider: 'gemini',
+      operation: 'model-list',
+      message: 'Gemini model listing timed out.',
+      timeoutMs,
+    },
+    async (abortSignal) => {
       const listed: ModelInfo[] = [];
-      for await (const model of await client.models.list()) {
+      for await (const model of await client.models.list({ config: { abortSignal } })) {
         listed.push(toGeminiModelInfo(model));
       }
       return listed;
-    },
-    'Gemini model listing timed out.',
-    undefined,
-    () =>
-      recordProviderProbeTimeout({
-        provider: 'gemini',
-        operation: 'model-list',
-        message: 'Gemini model listing timed out.',
-      })
+    }
   );
 }

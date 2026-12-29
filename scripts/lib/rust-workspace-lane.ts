@@ -18,11 +18,12 @@
  * if (plan.run) tasks.push(...chainRustTasks(RUST_CHECK_TASKS, runRustTask));
  */
 
-import { isAbsolute, relative } from 'node:path';
+import { relative } from 'node:path';
 
 import { scanCrateInputs } from './crate-inputs';
 import { captureCommand, type CaptureResult, type RunResult } from './exec';
 import { listCheckoutFiles } from './git';
+import { isInside } from './path-containment';
 import { cargoTargetDir } from './runtime-build';
 import { classifyChangedPaths, RUST_WORKSPACE_PATHS } from './rust-lanes';
 import { toPosixPath } from './script-guards';
@@ -211,8 +212,9 @@ export function rustCleanPaths(
   rootDir: string,
   env: Readonly<Record<string, string | undefined>> = process.env
 ): string[] {
-  const inRepository = relative(rootDir, cargoTargetDir(rootDir, env));
-  if (inRepository === '' || inRepository.startsWith('..') || isAbsolute(inRepository)) {
+  const targetDir = cargoTargetDir(rootDir, env);
+  const inRepository = relative(rootDir, targetDir);
+  if (inRepository === '' || !isInside(rootDir, targetDir)) {
     throw new Error(
       `(clean --rust): expected CARGO_TARGET_DIR inside the repository | received: ${env.CARGO_TARGET_DIR}; ` +
         'remove it with "cargo clean"'

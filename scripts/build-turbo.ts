@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
 import { realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { resolve } from 'node:path';
 
 import { frontendBuildCacheArguments } from '@mangostudio/shared/frontend-build/host';
 
 import { ROOT_DIR, WORKSPACES } from './lib/config';
 import { captureCommand, runCommand } from './lib/exec';
 import { buildWithCleanFrontendOutputs } from './lib/frontend-workspace-outputs';
+import { isInside } from './lib/path-containment';
 
 function targetsThisCheckout(options: readonly string[]): boolean {
   const index = options.findIndex((option) => option === '--cwd' || option.startsWith('--cwd='));
@@ -16,8 +17,7 @@ function targetsThisCheckout(options: readonly string[]): boolean {
   try {
     const root = realpathSync.native(ROOT_DIR);
     const cwd = realpathSync.native(resolve(root, value));
-    const path = relative(root, cwd);
-    return path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+    return isInside(root, cwd);
   } catch {
     return false;
   }

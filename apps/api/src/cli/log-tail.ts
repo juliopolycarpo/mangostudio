@@ -27,9 +27,9 @@ export function tailLines(content: string, count: number): { lines: string[]; tr
 }
 
 /**
- * Bytes read for each line asked for. `service.log` is append-only and nothing
- * rotates it, so a hub that has supervised itself for months owns a file no
- * caller should pull into memory whole just to see the end of it \u2014 and the
+ * Bytes read for each line asked for. A hub log is rotated only once it passes
+ * 10 MiB, and a Windows scheduled task rotates it only at start, so no caller
+ * should pull the whole file into memory just to see the end of it, and the
  * machine page reads it on every visit.
  *
  * Four kilobytes is generous per line: the JSON logger writes a few hundred

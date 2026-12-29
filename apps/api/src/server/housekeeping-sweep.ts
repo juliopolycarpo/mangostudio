@@ -11,7 +11,7 @@ import { createDiagnosticLogger } from '../lib/logger';
 import { rotateLogFile } from './hub-log-rotation';
 import { type PeriodicSweep, startPeriodicSweep } from './periodic-sweep';
 
-export const HOUSEKEEPING_INTERVAL_MS = 60_000;
+const HOUSEKEEPING_INTERVAL_MS = 60_000;
 
 /**
  * `logFile` is the file this hub's output goes to, empty for a foreground `serve`.

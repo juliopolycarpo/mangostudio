@@ -31,6 +31,13 @@ describe('unwritable storage', () => {
     expect(unwritableStorageMessage(fault(code, '/data/db/x'), storage)).toContain('/data/db/x');
   });
 
+  // Regression: a name that starts with two dots read as the way out of the folder.
+  it('owns a folder whose name starts with two dots', () => {
+    expect(unwritableStorageMessage(fault('EACCES', '/srv/u/.mango/..old/b'), storage)).toContain(
+      'could not write /srv/u/.mango/..old/b.'
+    );
+  });
+
   it.each([
     ['a path the hub does not own', fault('EACCES', '/usr/lib/thing')],
     ['a denial without a path', fault('EACCES')],

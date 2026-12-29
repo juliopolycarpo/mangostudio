@@ -64,6 +64,7 @@ importing the specific module in new code:
 | `fs.ts`                    | Cross-platform `removePaths` (no spawned `rm`)                                                           |
 | `clean-paths.ts`           | Per-workspace directories `clean` removes, read from the root manifest's `workspaces`                    |
 | `fs-assert.ts`             | `assertFile`/`assertDirectory` (throw) + `fileError` (collect)                                           |
+| `path-containment.ts`      | `isInside(parent, child)`, the one lexical containment check; Node only                                  |
 | `script-guards.ts`         | Dependency-free JSON, integer, repository and commit guards, SHA-256 digests, `toPosixPath`              |
 | `config.ts`                | Workspace definitions + root lint/format path lists                                                      |
 | `import-cycles.ts`         | TypeScript-resolved JS/TS graph scan shared by workspace checks and QA                                   |

@@ -1,8 +1,9 @@
-import { isAbsolute, relative, resolve, sep, win32 } from 'node:path';
+import { isAbsolute, resolve, win32 } from 'node:path';
 
 import { RemoteError } from '@mangostudio/protocol';
 
 import { getRuntimeClient } from '../../../services/runtime-client';
+import { isInside } from '../../../utils/paths';
 import type { GitRuntimeSelection } from '../infrastructure/git-cli';
 
 export class GitPathValidationError extends Error {
@@ -35,8 +36,7 @@ export function validateRepoPaths(root: string, paths: readonly string[]): strin
     // Unix and Windows, even when a foreign-style path reaches the API.
     const portablePath = path.replaceAll('\\', '/');
     const resolvedPath = resolve(resolvedRoot, portablePath);
-    const relativePath = relative(resolvedRoot, resolvedPath);
-    if (relativePath === '..' || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath)) {
+    if (!isInside(resolvedRoot, resolvedPath)) {
       throw new GitPathValidationError(path);
     }
 

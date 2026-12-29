@@ -13,6 +13,8 @@
 
 import type { GithubIssueFilter, GithubPrFilter } from '@mangostudio/shared/github';
 
+import { writeBrowserStorage } from '@/lib/browser-storage';
+
 const GITHUB_PANEL_PREFS_KEY = 'mangostudio:github-panel-prefs';
 
 export interface GithubPanelPrefs {
@@ -61,11 +63,7 @@ export function readGithubPanelPrefs(): GithubPanelPrefs {
 }
 
 export function writeGithubPanelPrefs(prefs: GithubPanelPrefs): void {
-  try {
-    window.localStorage.setItem(GITHUB_PANEL_PREFS_KEY, JSON.stringify(prefs));
-  } catch {
-    // Panel preferences are best-effort when storage is unavailable.
-  }
+  writeBrowserStorage('localStorage', GITHUB_PANEL_PREFS_KEY, JSON.stringify(prefs));
 }
 
 function fromRecord(record: Record<string, unknown>): GithubPanelPrefs {

@@ -3138,28 +3138,6 @@ mod tests {
         );
     }
 
-    /// Fails exactly the calls whose arguments include `failing`.
-    #[cfg(target_os = "linux")]
-    struct FailingVerbExec {
-        failing: &'static str,
-        calls: Mutex<Vec<String>>,
-    }
-    #[cfg(target_os = "linux")]
-    impl Exec for FailingVerbExec {
-        fn run_within(
-            &self,
-            _timeout: Duration,
-            program: &str,
-            args: &[&str],
-        ) -> io::Result<ExecOutput> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("{program} {}", args.join(" ")));
-            answered(i32::from(args.contains(&self.failing)), "", "")
-        }
-    }
-
     #[cfg(target_os = "linux")]
     #[test]
     fn install_reports_a_failed_enable() {
@@ -3169,17 +3147,14 @@ mod tests {
             &[("pairingToken", Some(json!("pairing")))],
             true,
         );
-        let exec = FailingVerbExec {
-            failing: "enable",
-            calls: Mutex::new(Vec::new()),
-        };
+        let exec = ScriptedExec::new(&[("enable", 1, "")]);
         let error = operate(ServiceAction::Install, None, false, &home, &home, &exec)
             .expect_err("a failed enable must fail the install");
         assert!(
             error.to_string().contains("enable"),
             "expected an error naming enable | received: {error}"
         );
-        let calls = exec.calls.lock().unwrap();
+        let calls = exec.calls();
         assert!(
             calls.last().map(String::as_str)
                 == Some("systemctl --user enable --now mangostudio-runtime.service"),
@@ -3205,7 +3180,7 @@ mod tests {
                 ],
                 true,
             );
-            let install = |mode, exec: &FailingVerbExec| {
+            let install = |mode, exec: &ScriptedExec| {
                 operate(
                     ServiceAction::Install,
                     Some(mode),
@@ -3215,18 +3190,14 @@ mod tests {
                     exec,
                 )
             };
-            let answering = |failing| FailingVerbExec {
-                failing,
-                calls: Mutex::new(Vec::new()),
-            };
-            install(ServiceMode::Connect, &answering("nothing")).unwrap();
-            install(ServiceMode::Serve, &answering(failing))
+            install(ServiceMode::Connect, &ScriptedExec::new(&[])).unwrap();
+            install(ServiceMode::Serve, &ScriptedExec::new(&[(failing, 1, "")]))
                 .expect_err("the manager refused a step of the change");
 
             for (attempt, restarts) in [("the next install", 1), ("the one after it", 0)] {
-                let exec = answering("nothing");
+                let exec = ScriptedExec::new(&[]);
                 install(ServiceMode::Serve, &exec).unwrap();
-                let calls = exec.calls.lock().unwrap();
+                let calls = exec.calls();
                 let received = calls
                     .iter()
                     .filter(|call| call.contains(" restart "))

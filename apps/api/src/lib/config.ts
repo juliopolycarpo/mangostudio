@@ -94,15 +94,6 @@ export interface MangoConfig {
      */
     allowedOrigins: string[];
   };
-  /**
-   * @deprecated The API serves the frontend itself, so there is no second
-   * origin to allow. Still parsed so an existing config.toml keeps booting,
-   * but nothing reads these values.
-   */
-  frontend: {
-    host: string;
-    port: number;
-  };
   database: {
     path: string;
   };
@@ -235,7 +226,6 @@ export interface MangoConfig {
 
 const DEFAULT_CONFIG: Omit<MangoConfig, 'corsOrigins' | 'configFilePath' | 'configWarnings'> = {
   server: { host: 'localhost', port: 3001, publicUrl: '', allowedOrigins: [] },
-  frontend: { host: 'localhost', port: 5173 },
   database: { path: '' },
   uploads: { dir: '' },
   images: { dir: '' },
@@ -324,10 +314,9 @@ const ENV_KEY_MAP: Record<string, (cfg: MangoConfig, value: string) => void> = {
   ALLOWED_ORIGINS: (cfg, v) => {
     cfg.server.allowedOrigins = parseOriginList(v);
   },
-  // Deprecated and ignored; still parsed so an existing .env keeps booting.
-  FRONTEND_PORT: (cfg, v) => {
-    cfg.frontend.port = Number(v) || cfg.frontend.port;
-  },
+  // Deprecated and ignored. Still listed so that a detached start forwards it,
+  // and the child reports the deprecation too.
+  FRONTEND_PORT: () => {},
   DATABASE_PATH: (cfg, v) => {
     cfg.database.path = v;
   },
@@ -709,9 +698,8 @@ let warnedFrontendPortDeprecated = false;
 
 /**
  * Reports `frontend.host` / `frontend.port` / `FRONTEND_PORT` once per
- * process, and only when the user actually set one of them — the resolved
- * config cannot answer "was it set?", because the fields still carry their
- * Vite-era defaults.
+ * process, and only when the user actually set one of them. The resolved config
+ * keeps none of these, so the caller asks the sources.
  */
 function warnFrontendPortDeprecated(serverPort: number): void {
   if (warnedFrontendPortDeprecated) return;
@@ -1148,8 +1136,6 @@ export function loadConfig(overridePath?: string): MangoConfig {
     // Either key: host is as deprecated (and as ignored) as port.
     const frontend = isTomlTable(parsed.frontend) ? parsed.frontend : {};
     frontendPortInToml = frontend.port !== undefined || frontend.host !== undefined;
-    if (typeof frontend.host === 'string') cfg.frontend.host = frontend.host;
-    if (typeof frontend.port === 'number') cfg.frontend.port = frontend.port;
     applyToml(cfg, parsed, tomlPath);
   }
 
@@ -1163,9 +1149,7 @@ export function loadConfig(overridePath?: string): MangoConfig {
   // 4. Compute derived values
   computeDerived(cfg, tomlPath);
 
-  // 5. Report a setting that still parses but no longer does anything. Asked
-  // of the sources rather than of cfg, which cannot distinguish an explicit
-  // 5173 from the default one.
+  // 5. Report a setting that no longer does anything.
   if (frontendPortInToml || envOverrides.FRONTEND_PORT || process.env.FRONTEND_PORT) {
     warnFrontendPortDeprecated(cfg.server.port);
   }
