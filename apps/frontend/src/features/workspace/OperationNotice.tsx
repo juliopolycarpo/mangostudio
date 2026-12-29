@@ -28,6 +28,9 @@ export function OperationNotice({ status }: { readonly status: GitStatus }) {
 
   const nothingStaged = staged.length === 0 && conflicted.length === 0;
   const hint = () => {
+    if (operation.betweenCommits) {
+      return formatMessage(labels.betweenCommits, { operation: operation.kind });
+    }
     switch (operation.kind) {
       case 'merge':
         return labels.merge;

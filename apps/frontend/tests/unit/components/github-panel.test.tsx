@@ -717,7 +717,7 @@ describe('GithubPanel', () => {
       await user.click(repo.getByRole('button', { name: 'Open menu' }));
       await user.click(await screen.findByText('Check out this branch'));
 
-      await screen.findByText(/^Branches cannot be switched during a rebase\./);
+      await screen.findByText(/^Branches cannot be switched while "git rebase" is in progress\./);
     } finally {
       scenario.restore();
     }

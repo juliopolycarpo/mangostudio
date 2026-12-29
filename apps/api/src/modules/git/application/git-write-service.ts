@@ -174,7 +174,7 @@ async function readHeadHash(repo: LockedRepo): Promise<string | undefined> {
  * `abandonCommit` is the commit the user agreed to lose.
  */
 export async function refuseToLoseCommit(
-  git: LockedRepo['git'],
+  git: GitInRepository,
   commit: string,
   abandonCommit: string | undefined
 ): Promise<void> {
@@ -204,7 +204,7 @@ export async function refuseToLoseCommit(
  * nowhere. Then {@link refuseToLoseCommit} for the commit a detached HEAD leaves.
  */
 async function refuseUnsafeSwitch(
-  git: LockedRepo['git'],
+  git: GitInRepository,
   { operation }: GitOperationState,
   abandonCommit: string | undefined
 ): Promise<void> {
@@ -236,7 +236,7 @@ function refuseSwitchDuringOperation(operation: GitOperation | undefined): void 
   if (!operation) return;
   const { kind } = operation;
   throw new GitWriteError(
-    `Branches cannot be switched while a ${kind} is in progress. Run "git ${kind} --continue" or "git ${kind} --abort" first.`,
+    `Branches cannot be switched while "git ${kind}" is in progress. Run "git ${kind} --continue" or "git ${kind} --abort" first.`,
     409,
     ERROR_CODES.GIT_OPERATION_UNFINISHED,
     { operation: kind }
@@ -283,6 +283,12 @@ function mapCommitFailure(error: unknown, operation: string): never {
   return mapWriteFailure(error, operation);
 }
 
+/** Runs Git in one repository, on the machine that has it. */
+export type GitInRepository = (
+  args: readonly string[],
+  options?: Pick<RunGitOptions, 'timeoutMs' | 'acceptedExitCodes'>
+) => Promise<GitCommandResult>;
+
 /** The repository one mutation holds the lock on, and Git bound to it. */
 interface LockedRepo {
   readonly root: string;
@@ -291,10 +297,7 @@ interface LockedRepo {
    * `GIT_MUTATION_TIMEOUT_MS`. Not under the request's signal: a client that
    * goes away must not stop a write halfway.
    */
-  readonly git: (
-    args: readonly string[],
-    options?: Pick<RunGitOptions, 'timeoutMs' | 'acceptedExitCodes'>
-  ) => Promise<GitCommandResult>;
+  readonly git: GitInRepository;
   readonly status: () => Promise<GitStatus>;
   readonly operation: () => Promise<GitOperationState>;
   readonly state: () => Promise<Extract<GitRepoState, { state: 'repo' }>>;
@@ -597,7 +600,7 @@ export function commitChanges(
       if (operation?.replaying) {
         const { kind } = operation;
         throw new GitWriteError(
-          `Nothing was committed: a ${kind} is replaying a commit. Stage the resolved files, then run "git ${kind} --continue", which keeps its author and message.`,
+          `Nothing was committed: "git ${kind}" is replaying a commit. Stage the resolved files, then run "git ${kind} --continue", which keeps its author and message.`,
           409,
           ERROR_CODES.GIT_OPERATION_UNFINISHED,
           { operation: kind }
@@ -650,8 +653,8 @@ async function refuseUnsafeStash(repo: LockedRepo, selection: GitRuntimeSelectio
   if (kind) {
     throw new GitWriteError(
       operation?.replaying
-        ? `Nothing was stashed: a ${kind} is replaying a commit, and would leave it out. Run "git ${kind} --continue" or "git ${kind} --abort" first.`
-        : `Nothing was stashed: the ${kind} in progress would be lost. Finish it or abort it first.`,
+        ? `Nothing was stashed: "git ${kind}" is replaying a commit, and would leave it out. Run "git ${kind} --continue" or "git ${kind} --abort" first.`
+        : `Nothing was stashed: the "git ${kind}" in progress would be lost. Finish it or abort it first.`,
       409,
       ERROR_CODES.GIT_OPERATION_UNFINISHED,
       { operation: kind }
@@ -986,7 +989,7 @@ export function checkoutRemoteBranch(
 
       await refuseUnsafeSwitch(repo.git, await repo.operation(), abandonCommit);
       try {
-        if (await hasLocalBranch(repo, localName)) {
+        if (await hasLocalBranch(repo.git, localName)) {
           await repo.git(['switch', '--', localName]);
         } else {
           await repo.git(['switch', '--track', '-c', localName, `refs/remotes/${remoteRef}`]);
@@ -999,8 +1002,9 @@ export function checkoutRemoteBranch(
   );
 }
 
-async function hasLocalBranch(repo: LockedRepo, name: string): Promise<boolean> {
-  const result = await repo.git(['show-ref', '--verify', '--quiet', `refs/heads/${name}`], {
+/** Whether `refs/heads/<name>` exists; `git` runs in the repository. */
+export async function hasLocalBranch(git: GitInRepository, name: string): Promise<boolean> {
+  const result = await git(['show-ref', '--verify', '--quiet', `refs/heads/${name}`], {
     acceptedExitCodes: [1],
   });
   return result.exitCode === 0;

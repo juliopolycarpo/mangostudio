@@ -289,6 +289,31 @@ describe('Git worktree routes', () => {
       code: ERROR_CODES.CONFLICT,
       error: 'That path already exists and is not an empty folder. Choose another path.',
     });
+
+    const retry = await sendJson(app, 'POST', {
+      chatId,
+      path: join(parent, 'other'),
+      mode: 'new-branch',
+      branch: 'feat/other',
+    });
+
+    expect(retry.status, 'a second try with the same new branch and a free path').toBe(200);
+  });
+
+  it.skipIf(!hasGit)('keeps a branch that was there before a refused new one', async () => {
+    const { root, parent } = await createTempRepo();
+    await runFixtureGit(root, ['branch', 'feat/panel']);
+    const { app, chatId } = await createChatFixture(root);
+
+    const response = await sendJson(app, 'POST', {
+      chatId,
+      path: join(parent, 'feature'),
+      mode: 'new-branch',
+      branch: 'feat/panel',
+    });
+
+    expect(response.status).toBe(409);
+    await runFixtureGit(root, ['rev-parse', '--verify', 'refs/heads/feat/panel']);
   });
 
   it.skipIf(!hasGit)(

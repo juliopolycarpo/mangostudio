@@ -79,7 +79,9 @@ export async function readGitOperation(
     '--',
     'sequencer/todo',
   ]);
-  return { operation: { kind: reverting.stdout ? 'revert' : 'cherry-pick' } };
+  return {
+    operation: { kind: reverting.stdout ? 'revert' : 'cherry-pick', betweenCommits: true },
+  };
 
   async function readUncommitted(): Promise<UncommittedOperation | undefined> {
     if (has('MERGE_HEAD')) return 'merge';

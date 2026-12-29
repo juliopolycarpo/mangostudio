@@ -2023,8 +2023,10 @@ export const messages = {
         'Resolva e prepare os conflitos, se houver, e execute "git {operation} --continue" no terminal. Ele mantém o autor e a mensagem do commit que está sendo aplicado, por isso não há caixa de commit aqui. "git {operation} --abort" desiste.',
       paused:
         'O Git parou aqui para você fazer mudanças. Faça os commits necessários e execute "git rebase --continue" no terminal. "git rebase --abort" volta ao ponto de partida.',
+      betweenCommits:
+        'Esta etapa já tem commit, e há mais commits na fila. Execute "git {operation} --continue" no terminal para seguir ou "git {operation} --abort" para desistir do restante.',
       switchRefused:
-        'Não é possível mudar de branch durante um {operation}. Antes, execute "git {operation} --continue" ou "git {operation} --abort" no terminal.',
+        'Não é possível mudar de branch com um "git {operation}" em andamento. Antes, execute "git {operation} --continue" ou "git {operation} --abort" no terminal.',
     },
     detachedAt: 'HEAD destacado em {commit}',
     navigation: {
@@ -2214,7 +2216,7 @@ export const messages = {
       amendHint: 'Substitui o commit local mais recente.',
       amendExit: 'Sair do modo de alteração',
       replaying:
-        'Nada foi commitado: um {operation} está aplicando um commit. Prepare os arquivos resolvidos e execute "git {operation} --continue" no terminal.',
+        'Nada foi commitado: um "git {operation}" está aplicando um commit. Prepare os arquivos resolvidos e execute "git {operation} --continue" no terminal.',
       amendTargetChanged:
         'Nada foi alterado: o commit mais recente mudou desde que você começou. Comece de novo para vê-lo.',
       submit: 'Criar commit',
@@ -2296,9 +2298,9 @@ export const messages = {
       nothingSavedTracked:
         'Nada foi salvo no stash: os arquivos rastreados não têm alterações. Para salvar arquivos novos, ative "{option}".',
       operationUnfinished:
-        'Nada foi salvo no stash: há um {operation} não concluído, e o stash o descartaria. Conclua-o antes ou desista dele com "git {operation} --abort" no terminal.',
+        'Nada foi salvo no stash: há um "git {operation}" não concluído, e o stash o descartaria. Conclua-o antes ou desista dele com "git {operation} --abort" no terminal.',
       operationReplaying:
-        'Nada foi salvo no stash: um {operation} está aplicando um commit, e o stash o deixaria de fora. Antes, execute "git {operation} --continue" ou "git {operation} --abort" no terminal.',
+        'Nada foi salvo no stash: um "git {operation}" está aplicando um commit, e o stash o deixaria de fora. Antes, execute "git {operation} --continue" ou "git {operation} --abort" no terminal.',
       conflictsUnresolved:
         'Nada foi salvo no stash: ainda há arquivos em conflito. Resolva e prepare-os antes.',
       popSuccess: 'Stash restaurado e removido.',

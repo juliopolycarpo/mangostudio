@@ -1505,7 +1505,7 @@ describe('GitPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Save stash' }));
 
     expect(
-      await screen.findByText(/a cherry-pick is not finished, .*"git cherry-pick --abort"/)
+      await screen.findByText(/"git cherry-pick" is not finished, .*"git cherry-pick --abort"/)
     ).toBeInTheDocument();
   });
 
