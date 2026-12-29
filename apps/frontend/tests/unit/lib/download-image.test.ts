@@ -22,6 +22,8 @@ describe('triggerImageDownload', () => {
 
     expect(createElement).toHaveBeenCalledWith('a');
     expect(link.href).toBe('/images/generated-1.jpg');
+    // For a hub on another origin, where a browser opens the file instead of saving it.
+    expect(link.target).toBe('_blank');
     expect(link.download).toMatch(/^mangostudio-art-.*\.jpg$/);
     expect(appendChild).toHaveBeenCalledWith(link);
     expect(click).toHaveBeenCalledTimes(1);

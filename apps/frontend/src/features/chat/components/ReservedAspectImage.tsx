@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { Skeleton } from '@/components/ui/Skeleton';
+import { hubFileUrl } from '@/lib/api-base-url';
 import { cn } from '@/lib/utils';
 
 const DEFAULT_RESERVED_ASPECT_RATIO = '1 / 1';
@@ -38,7 +39,7 @@ export function ReservedAspectImage({
   return (
     <div className={cn('relative overflow-hidden', className)} style={{ aspectRatio }}>
       <img
-        src={src}
+        src={hubFileUrl(src)}
         alt={alt}
         className={cn(
           'absolute inset-0 size-full transition-opacity duration-(--duration-slow)',
