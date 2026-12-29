@@ -730,7 +730,7 @@ MangoStudio code involved. That is a connection-teardown problem to understand b
 Windows goes wide. `resolveWorkerCount` carries the `win32` branch to lift, and
 `MANGO_TEST_WORKERS=6` overrides it meanwhile. The root scripts lane is the one exception:
 its `workers.windowsWidth` is two, because served serially it took 560 to 660 s of the
-native qualification's 900 s `bun run test` deadline (115 passing Windows runs between
+native qualification's 900 s `bun run test --unit` deadline (115 passing Windows runs between
 2026-11-06 and 2026-11-19: median 774 s, 90th percentile 842 s, worst 907 s). Bun's workers
 have not been timed there: that lane used to split by a Windows weight table.
 

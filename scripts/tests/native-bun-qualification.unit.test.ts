@@ -158,6 +158,10 @@ async function checkout(
   return { root, out: join(base, 'receipts'), sha: git(root, ['rev-parse', 'HEAD']) };
 }
 
+function isTestCall(call: { readonly label: string }): boolean {
+  return call.label.startsWith('test-');
+}
+
 async function emptyNativeCensus(): Promise<NativeProcess[]> {
   await Promise.resolve();
   return [];
@@ -167,6 +171,8 @@ class FakeNativeCommands {
   readonly calls: NativeCommandOptions[] = [];
   bunRevision = '1.4.2+744846f84';
   checkExit = 0;
+  unitExit = 0;
+  integrationExit = 0;
   installExit = 0;
   omitIntegration = false;
   mutateSource = false;
@@ -228,16 +234,20 @@ class FakeNativeCommands {
         join(options.root, 'scripts/root.test.ts'),
         '// mutation hidden from command exit\n'
       );
-    if (options.label === 'test') {
+    if (options.label === 'test-unit' || options.label === 'test-integration') {
       const seal = await sealNativeSource(options.root);
       const lanes = await nativeTestInventory(
         options.root,
         seal.files.map((entry) => entry.path)
       );
-      content = testLog(lanes, this.omitIntegration);
+      const integration = options.label === 'test-integration';
+      const ran = ranLanes(lanes, this.omitIntegration).filter(
+        (lane) => lane.id.endsWith('-integration') === integration
+      );
+      content = testLog(ran);
       // `scripts/test.ts` creates this directory; only the coverage lanes write reports into it.
       await mkdir(join(options.root, '.mango/artifacts/junit'), { recursive: true });
-      for (const lane of ranLanes(lanes, this.omitIntegration))
+      for (const lane of ran)
         if (lane.report) await file(join(options.root, lane.report), workerReport(lane));
       if (this.mutateArtifact && options.env.MANGOSTUDIO_RUNTIME_BINARY)
         await file(options.env.MANGOSTUDIO_RUNTIME_BINARY, 'changed runtime bytes');
@@ -252,11 +262,12 @@ class FakeNativeCommands {
       finishedAt: new Date().toISOString(),
       durationMs: 0,
       exitCode:
-        options.label === 'check'
-          ? this.checkExit
-          : options.label === 'install'
-            ? this.installExit
-            : 0,
+        {
+          check: this.checkExit,
+          install: this.installExit,
+          'test-unit': this.unitExit,
+          'test-integration': this.integrationExit,
+        }[options.label] ?? 0,
       signal: null,
       timedOut: false,
       timeoutSeconds: options.timeoutSeconds,
@@ -286,8 +297,8 @@ function workerReport(lane: NativeTestLane): string {
 }
 
 /** One passing case per file, with the task prefix Turbo gives each lane's lines. */
-function testLog(lanes: readonly NativeTestLane[], omitIntegration: boolean): string {
-  return ranLanes(lanes, omitIntegration)
+function testLog(lanes: readonly NativeTestLane[]): string {
+  return lanes
     .flatMap((lane) => {
       const count = lane.files.length;
       const cases = lane.files.flatMap((path) => [
@@ -674,9 +685,7 @@ describe('full qualification receipts', () => {
         expect(receipt.status).toBe('setup-failed');
         expect(receipt.setupErrors.join('\n')).toContain('features');
         expect(receipt.setupErrors.join('\n')).toContain('different');
-        expect(fake.calls.some((call) => call.label === 'check' || call.label === 'test')).toBe(
-          false
-        );
+        expect(fake.calls.some((call) => call.label === 'check' || isTestCall(call))).toBe(false);
       });
     }
   }
@@ -750,11 +759,17 @@ describe('full qualification receipts', () => {
     expect(receipt.terminal.empty).toBe(true);
     expect(
       fake.calls
-        .filter((call) => ['check', 'test'].includes(call.label))
+        .filter((call) => call.label === 'check' || isTestCall(call))
         .map((call) => call.command)
     ).toEqual([
       ['bun', 'run', 'check'],
-      ['bun', 'run', 'test'],
+      ['bun', 'run', 'test', '--unit'],
+      ['bun', 'run', 'test', '--integration'],
+    ]);
+    expect(receipt.commandPolicy.fullCommands).toEqual([
+      'bun run check',
+      'bun run test --unit',
+      'bun run test --integration',
     ]);
     const targets = fake.calls
       .filter((call) => call.label.startsWith('build-'))
@@ -762,7 +777,7 @@ describe('full qualification receipts', () => {
     expect(new Set(targets).size).toBe(2);
     const physicalTargets = join(await realpath(source.out), 'targets');
     expect(targets.every((target) => target?.startsWith(physicalTargets))).toBe(true);
-    const testCall = fake.calls.find((call) => call.label === 'test');
+    const testCall = fake.calls.find(isTestCall);
     expect(fake.calls.find((call) => call.label === 'rustc-version')?.timeoutSeconds).toBe(180);
     // Both builds draw on one 900 s budget: the runtime's own cap, then whatever is left.
     const fakeBuildTimeout =
@@ -791,7 +806,7 @@ describe('full qualification receipts', () => {
       snapshotProcesses: emptyNativeCensus,
     });
     expect(receipt.status).toBe('qualified');
-    const env = fake.calls.find((call) => call.label === 'test')?.env;
+    const env = fake.calls.find(isTestCall)?.env;
     expect(env).toBeDefined();
     const fixture = join(source.out, 'nested-cache-probe');
     await file(
@@ -857,9 +872,54 @@ describe('full qualification receipts', () => {
       snapshotProcesses: emptyNativeCensus,
     });
     expect(receipt.status).toBe('validation-failed');
-    expect(fake.calls.filter((call) => call.label === 'test')).toHaveLength(1);
+    expect(fake.calls.filter(isTestCall)).toHaveLength(2);
     expect(receipt.tests?.complete).toBe(true);
     expect(receipt.validationErrors.join('\n')).toContain('check: exit 1');
+  });
+
+  // #3832: a failed unit phase of one `bun run test` hid every integration file.
+  test('runs and records integration after a failed unit command, and stays unqualified', async () => {
+    const source = await checkout();
+    const fake = new FakeNativeCommands();
+    fake.unitExit = 1;
+    const receipt = await runNativeQualification(source, {
+      runCommand: fake.run,
+      snapshotProcesses: emptyNativeCensus,
+    });
+    expect(receipt.status).toBe('validation-failed');
+    expect(receipt.validationErrors).toEqual(['test-unit: exit 1, signal null']);
+    expect(fake.calls.filter(isTestCall).map((call) => call.timeoutSeconds)).toEqual([900, 600]);
+    expect(receipt.tests?.lanes.filter((lane) => lane.id.endsWith('-integration'))).toMatchObject([
+      { id: 'api-integration', summary: { tests: 1, files: 1 }, errors: [] },
+      { id: 'frontend-integration', summary: { tests: 1, files: 1 }, errors: [] },
+    ]);
+  });
+
+  test('stays unqualified when only the integration command fails', async () => {
+    const source = await checkout();
+    const fake = new FakeNativeCommands();
+    fake.integrationExit = 1;
+    const receipt = await runNativeQualification(source, {
+      runCommand: fake.run,
+      snapshotProcesses: emptyNativeCensus,
+    });
+    expect(receipt.status).toBe('validation-failed');
+    expect(receipt.validationErrors).toEqual(['test-integration: exit 1, signal null']);
+  });
+
+  test('runs integration after a unit command that left no receipt, as on Windows', async () => {
+    const source = await checkout();
+    const fake = new FakeNativeCommands();
+    fake.receiptlessLabel = 'test-unit';
+    const receipt = await runNativeQualification(source, {
+      runCommand: fake.run,
+      snapshotProcesses: emptyNativeCensus,
+    });
+    expect(receipt.status).toBe('validation-failed');
+    expect(receipt.commands.map((command) => command.label)).toContain('test-integration');
+    expect(receipt.terminal.errors).toEqual([
+      'test-unit: no command receipt; expected observed terminal settlement',
+    ]);
   });
 
   test('never reports an empty terminal census for a command that left no receipt', async () => {
@@ -872,7 +932,7 @@ describe('full qualification receipts', () => {
     });
     expect(receipt.status).toBe('validation-failed');
     expect(receipt.commands.some((command) => command.label === 'check')).toBe(false);
-    expect(fake.calls.filter((call) => call.label === 'test')).toHaveLength(1);
+    expect(fake.calls.filter(isTestCall)).toHaveLength(2);
     expect(
       receipt.terminal.empty,
       `expected terminal census empty: false | received: ${receipt.terminal.empty} with errors ${JSON.stringify(receipt.terminal.errors)}`
@@ -892,7 +952,7 @@ describe('full qualification receipts', () => {
     });
     expect(receipt.status).toBe('validation-failed');
     expect(receipt.validationErrors.join('\n')).toContain('check: command root was never observed');
-    expect(fake.calls.filter((call) => call.label === 'test')).toHaveLength(1);
+    expect(fake.calls.filter(isTestCall)).toHaveLength(2);
     const metadataSource = await checkout();
     const metadata = new FakeNativeCommands();
     metadata.unobservedLabel = 'rustc-version';
@@ -915,7 +975,9 @@ describe('full qualification receipts', () => {
       runCommand: fake.run,
       snapshotProcesses: emptyNativeCensus,
     });
-    expect(receipt.commands.find((command) => command.label === 'test')?.exitCode).toBe(0);
+    expect(receipt.commands.find((command) => command.label === 'test-integration')?.exitCode).toBe(
+      0
+    );
     expect(receipt.status).toBe('validation-failed');
     expect(receipt.tests?.complete).toBe(false);
     expect(receipt.validationErrors.join('\n')).toContain(
@@ -936,7 +998,7 @@ describe('full qualification receipts', () => {
     });
     expect(receipt.status).toBe('setup-failed');
     expect(receipt.setupErrors.join('\n')).toContain('install: exit 1');
-    expect(fake.calls.some((call) => call.label === 'test')).toBe(false);
+    expect(fake.calls.some(isTestCall)).toBe(false);
     expect(
       JSON.parse(await readFile(join(source.out, 'receipt.json'), 'utf8')).sourceAfter.head
     ).toBe(source.sha);

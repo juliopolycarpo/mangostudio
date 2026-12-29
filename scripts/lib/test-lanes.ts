@@ -167,7 +167,7 @@ export const TEST_LANES: readonly TestLane[] = [
     // matches disagree.
     //
     // `windowsWidth`: the Windows runner is serial by default and this lane then took 560 to
-    // 660 s of the native qualification's 900 s `bun run test` deadline (the 907 s worst of
+    // 660 s of the native qualification's 900 s unit phase deadline (the 907 s worst of
     // 115 passing runs). Two workers halve the critical path; the loopback `ECONNRESET` that
     // keeps the other lanes serial was measured in the api-unit lane only.
     workers: {

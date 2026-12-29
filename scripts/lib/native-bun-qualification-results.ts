@@ -61,6 +61,26 @@ const EXPECTED_LANES = [
   ],
 ] as const;
 
+/**
+ * The test commands the producer runs, in order. They are separate so that a failed unit phase,
+ * which stops `bun run test` before integration, cannot hide the integration results.
+ */
+export const NATIVE_TEST_COMMANDS = [
+  { label: 'test-unit', command: ['bun', 'run', 'test', '--unit'], timeoutSeconds: 900 },
+  {
+    label: 'test-integration',
+    command: ['bun', 'run', 'test', '--integration'],
+    timeoutSeconds: 600,
+  },
+] as const;
+
+type NativeTestLabel = (typeof NATIVE_TEST_COMMANDS)[number]['label'];
+
+/** The command whose log holds a lane's output. */
+function laneCommand(lane: NativeTestLane): NativeTestLabel {
+  return lane.id.endsWith('-integration') ? 'test-integration' : 'test-unit';
+}
+
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, 'g');
 
@@ -313,7 +333,7 @@ export function isLaneErrorLine(body: string): boolean {
  * Preserve case/file records and reject a missing, truncated, or narrowed lane.
  * Worker lanes count from their merged JUnit report, retaining lane overlap and case
  * outcomes: root tooling tests print reporter fixtures into the log.
- * @example parseNativeTestLog(await Bun.file('/out/logs/test.log').text(), inventory, { root });
+ * @example parseNativeTestLog(await Bun.file('/out/logs/test-unit.log').text(), inventory, { root });
  */
 export function parseNativeTestLog(
   log: string,
@@ -484,13 +504,19 @@ export async function collectNativeTestEvidence(
       errors.push(`Worker JUnit evidence unavailable for ${lane.id}: ${String(error)}`);
     }
   }
-  let log = '';
-  try {
-    log = await readFile(join(out, 'logs/test.log'), 'utf8');
-  } catch (error) {
-    errors.push(`Test log unavailable: ${String(error)}`);
+  const parsed = new Map<string, NativeLaneResult>();
+  for (const { label } of NATIVE_TEST_COMMANDS) {
+    const selected = inventory.filter((lane) => laneCommand(lane) === label);
+    if (!selected.length) continue;
+    let log = '';
+    try {
+      log = await readFile(join(out, `logs/${label}.log`), 'utf8');
+    } catch (error) {
+      errors.push(`Test log unavailable for ${label}: ${String(error)}`);
+    }
+    for (const lane of parseNativeTestLog(log, selected, workerJunit)) parsed.set(lane.id, lane);
   }
-  const lanes = parseNativeTestLog(log, inventory, workerJunit);
+  const lanes = inventory.flatMap((lane) => parsed.get(lane.id) ?? []);
   errors.push(...lanes.flatMap((lane) => lane.errors.map((error) => `${lane.id}: ${error}`)));
   return { inventory, lanes, junit, errors, complete: errors.length === 0 };
 }

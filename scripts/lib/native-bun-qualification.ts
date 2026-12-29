@@ -19,6 +19,7 @@ import {
 } from './native-bun-qualification-process';
 import {
   collectNativeTestEvidence,
+  NATIVE_TEST_COMMANDS,
   type NativeTestEvidence,
   nativeTestInventory,
   type NativeTestLane,
@@ -209,7 +210,13 @@ async function requireFreshSource(root: string): Promise<void> {
 function commandFailures(receipt: NativeCommandReceipt): string[] {
   const errors = [...receipt.errors];
   if (
-    ['install', 'build-runtime', 'build-fake-agent', 'check', 'test'].includes(receipt.label) &&
+    [
+      'install',
+      'build-runtime',
+      'build-fake-agent',
+      'check',
+      ...NATIVE_TEST_COMMANDS.map((test) => test.label),
+    ].includes(receipt.label) &&
     !receipt.settlement.rootObserved
   )
     errors.push('command root was never observed; expected positive ownership during execution');
@@ -326,7 +333,8 @@ async function runSetup(
 
 /**
  * Qualify an immutable fresh source checkout with full default check/test commands.
- * A failing check still runs test; setup/identity failures remain distinct and retain receipts.
+ * A failing check or unit phase still runs what follows; setup/identity failures remain distinct
+ * and retain receipts.
  * @example await runNativeQualification({ root: '/source', out: '/receipts', sha });
  */
 export async function runNativeQualification(
@@ -365,7 +373,10 @@ export async function runNativeQualification(
     },
     commandPolicy: {
       attempts: 1,
-      fullCommands: ['bun run check', 'bun run test'],
+      fullCommands: [
+        'bun run check',
+        ...NATIVE_TEST_COMMANDS.map((test) => test.command.join(' ')),
+      ],
       totalTimeoutSeconds: NATIVE_QUALIFICATION_TIMEOUT_SECONDS,
       inheritedSelectorsCleared: true,
     },
@@ -521,12 +532,14 @@ export async function runNativeQualification(
     } catch (error) {
       receipt.validationErrors.push(`check: ${String(error)}`);
     }
-    try {
-      receipt.validationErrors.push(
-        ...commandFailures(await run('test', ['bun', 'run', 'test'], 900))
-      );
-    } catch (error) {
-      receipt.validationErrors.push(`test: ${String(error)}`);
+    for (const { label, command, timeoutSeconds } of NATIVE_TEST_COMMANDS) {
+      try {
+        receipt.validationErrors.push(
+          ...commandFailures(await run(label, command, timeoutSeconds))
+        );
+      } catch (error) {
+        receipt.validationErrors.push(`${label}: ${String(error)}`);
+      }
     }
     try {
       receipt.tests = await collectNativeTestEvidence(root, out, inventory);

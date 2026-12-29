@@ -523,7 +523,7 @@ describe('authoritative worker evidence', () => {
       'temporary report'
     );
     await fixtureFile(source.root, '.turbo/turbo-test-workers.log', 'raw worker output');
-    await fixtureFile(out, 'logs/test.log', workerLog());
+    await fixtureFile(out, 'logs/test-unit.log', workerLog());
     const evidence = await collectNativeTestEvidence(source.root, out, workerInventory);
     expect(evidence.complete).toBe(true);
     expect(evidence.lanes[0].files).not.toContain('scripts/coverage-only.test.ts');
