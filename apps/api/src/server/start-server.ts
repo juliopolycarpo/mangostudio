@@ -36,6 +36,7 @@ import {
   writeState,
 } from '../lib/server-state';
 import { unclaimedHubWarning } from '../lib/unclaimed-hub';
+import { storageRefusal } from '../lib/unwritable-storage';
 import { warmUpLibraryLocationDefaults } from '../modules/app-settings/application/app-settings-service';
 import { markPrivateConfigFileKeys } from '../modules/connectors/infrastructure/secret-persistence';
 import { onEnvironmentWithdrawn } from '../modules/environments/application/environment-service';
@@ -96,10 +97,10 @@ export async function startServer(options: StartOptions = {}): Promise<ServerHan
   // Before anything opens the database: see the note on locks there.
   closePrivateDataToOtherAccounts(getConfig());
   const path = getConfig().database.path;
-  if (path !== ':memory:') {
-    releaseCaptureLock = await acquireCaptureLock(path);
-  }
   try {
+    if (path !== ':memory:') {
+      releaseCaptureLock = await acquireCaptureLock(path);
+    }
     return await startServerWithLock(options);
   } catch (error) {
     // Once listening began, in-flight writes may still be settling. Keep the
@@ -108,7 +109,7 @@ export async function startServer(options: StartOptions = {}): Promise<ServerHan
       await releaseCaptureLock?.();
       releaseCaptureLock = undefined;
     }
-    throw error;
+    throw storageRefusal(error, path);
   }
 }
 

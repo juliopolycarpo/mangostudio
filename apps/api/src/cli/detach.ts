@@ -11,12 +11,14 @@ import { dirname } from 'node:path';
 import { HIDDEN_WINDOW } from '@mangostudio/shared/process';
 
 import { RUNTIME_CONFIG_ENV_KEYS } from '../lib/config';
+import { getConfig, RUNTIME_CONFIG_ENV_KEYS } from '../lib/config';
 import { HUB_LOG_FILE_ENV, RESTART_WAIT_PID_ENV } from '../lib/hub-launch-env';
 import { listenTarget } from '../lib/ip-address';
 import { ensureRuntimeDirs, getServerLogPath } from '../lib/mango-paths';
 import { isStandaloneExecutable } from '../lib/runtime-paths';
 import { PRIVATE_DIR_MODE, SECRET_FILE_MODE } from '../lib/safe-file';
 import { readState, type ServerState } from '../lib/server-state';
+import { storageRefusal } from '../lib/unwritable-storage';
 import type { HubExecutable } from '../modules/machine/domain/hub-executable';
 import { isUpdatingDatabase, refusalInLog } from '../server/start-log-markers';
 import { CliError } from './errors';
@@ -99,11 +101,15 @@ export async function spawnDetached(
   options: DetachOptions = {}
 ): Promise<DetachResult> {
   const d = resolveDeps(deps);
-  await ensureRuntimeDirs();
-
   const logFile = getServerLogPath(d.now());
   const spawnedAt = d.now();
-  const childPid = d.spawn(port, host, logFile, options);
+  let childPid: number;
+  try {
+    await ensureRuntimeDirs();
+    childPid = d.spawn(port, host, logFile, options);
+  } catch (error) {
+    throw storageRefusal(error, getConfig().database.path);
+  }
 
   const budget = START_TIMEOUT_MS + (options.waitForPid ? RESTART_WAIT_TIMEOUT_MS : 0);
   const hubPid = await confirmStarted(
