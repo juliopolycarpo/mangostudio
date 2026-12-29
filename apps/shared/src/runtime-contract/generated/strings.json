@@ -55,6 +55,7 @@
     ],
     "externalAgentListingDetail": "listing",
     "externalAgentListingWorkspaceRequired": "workspace-required",
+    "externalAgentListingUnsupported": "unsupported",
     "externalAgentFinishedTurnErrorCodes": [
       "claude-error",
       "claude-error_during_execution",

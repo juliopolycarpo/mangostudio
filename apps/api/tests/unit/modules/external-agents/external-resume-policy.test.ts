@@ -48,6 +48,7 @@ describe('what the end of a turn means for the stored conversation', () => {
     'sequence-gap',
     'limit-exceeded',
     'consent-revoked',
+    'disclosure-withdrawn',
     'session-lost',
   ];
 

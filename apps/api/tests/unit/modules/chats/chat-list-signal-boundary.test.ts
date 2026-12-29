@@ -8,21 +8,25 @@
  * because a fifth writer added later fails here instead of passing review
  * silently.
  *
- * Two rules:
+ * Three rules:
  *
  * 1. Only `conversation-persistence.ts` writes `chats.updatedAt` after creation,
  *    and it announces from the same file (`updateChatAfterTurn`, and
  *    `persistImageTurn` after its commit). Behavior of each path is pinned by
  *    `conversation-persistence-chat-list-signal.test.ts`.
- * 2. Only eight files may publish a `chats` frame: that persistence point (which
+ * 2. Only ten files may publish a `chats` frame: that persistence point (which
  *    also announces a turn's start), the turn resume (another start), the
  *    tool-call retry (its start and its end, neither of which moves `updatedAt`), the
  *    revert of a turn's files (what a tab offers to revert changed), a stored
  *    steer (new text in the transcript), the
  *    chat create use case (a new row, no `updatedAt` move), the chat update
  *    use case (list-visible fields that do not touch `updatedAt`), and the chat
- *    delete use case (a row that is gone, no `updatedAt` move). A caller of the
+ *    delete use case (a row that is gone, no `updatedAt` move), and the runner
+ *    fork route and the terminal-session adoption (both new rows). A caller of the
  *    persistence point that also publishes would send two frames.
+ * 3. Whoever creates a chat row announces it: a file that imports the
+ *    repository's `createChat` publishes too, or reaches the persistence point
+ *    that does.
  */
 
 import { describe, expect, it } from 'bun:test';
@@ -43,7 +47,15 @@ const ALLOWED_PUBLISHERS: ReadonlySet<string> = new Set([
   'modules/chats/application/create-chat.ts',
   'modules/chats/application/update-chat.ts',
   'modules/chats/application/delete-chat.ts',
+  'modules/external-agents/application/external-native-sessions.ts',
+  'modules/external-agents/http/external-agent-turn-routes.ts',
 ]);
+
+/** Writes the summary into the new chat through `updateChatAfterTurn`, which announces it. */
+const CREATES_THEN_PERSISTS = 'modules/chats/application/context-compaction.ts';
+
+const CREATE_CHAT_IMPORT =
+  /import\s*\{[^}]*\bcreateChat\b[^}]*\}\s*from\s*'[^']*\/chat-repository'/;
 
 /** `updateTable('chats')` followed, before the statement ends, by a `.set({ ... updatedAt ... })`. */
 const CHATS_UPDATED_AT_WRITE = /updateTable\(\s*'chats'\s*\)\s*\.set\(\s*\{[^}]*\bupdatedAt\b/;
@@ -85,7 +97,7 @@ describe('chat list signal boundary', () => {
     ).toEqual([PERSISTENCE_POINT]);
   });
 
-  it('lets only the persistence point, the turn resume, the tool-call retry, the file revert, the steer and the chat create, update and delete use cases publish a chats frame', () => {
+  it('lets only the persistence point, the turn resume, the tool-call retry, the file revert, the steer, the runner fork, the session adoption and the chat create, update and delete use cases publish a chats frame', () => {
     const publishers = filesMatching(PUBLISH_CALL).filter((file) => file !== PUBLISHER_DEFINITION);
     const unexpected = publishers.filter((file) => !ALLOWED_PUBLISHERS.has(file));
 
@@ -94,6 +106,22 @@ describe('chat list signal boundary', () => {
       `(publishChatListInvalidation callers): expected a subset of ${[...ALLOWED_PUBLISHERS].join(', ')} | received: ${unexpected.join(', ')}. A caller of updateChatAfterTurn must not publish as well, or the tab gets two frames.`
     ).toEqual([]);
     expect(publishers, 'the persistence point must publish').toContain(PERSISTENCE_POINT);
+  });
+
+  it('makes every creator of a chat row announce it', () => {
+    const publishers = new Set(filesMatching(PUBLISH_CALL));
+    const creators = filesMatching(CREATE_CHAT_IMPORT);
+    const silent = creators.filter(
+      (file) => !publishers.has(file) && file !== CREATES_THEN_PERSISTS
+    );
+
+    expect(creators, 'the scan must see the create use case').toContain(
+      'modules/chats/application/create-chat.ts'
+    );
+    expect(
+      silent,
+      `(createChat callers): expected each to call publishChatListInvalidation after its write commits | received without it: ${silent.join(', ')}`
+    ).toEqual([]);
   });
 
   it('detects a chats.updatedAt write the scan is meant to forbid', () => {

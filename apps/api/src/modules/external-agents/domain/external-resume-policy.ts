@@ -102,6 +102,7 @@ const CONTINUATION_EFFECT = {
   'sequence-gap': 'always',
   'limit-exceeded': 'always',
   'consent-revoked': 'always',
+  'disclosure-withdrawn': 'always',
   'session-lost': 'always',
 } as const satisfies Record<ExternalTurnTerminalReason, 'never' | 'always' | 'by-error-code'>;
 

@@ -81,7 +81,8 @@ function extractServerDocument(source: string): {
 } {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(source);
+    // An import by path keeps the byte-order mark that Windows PowerShell 5.1 writes.
+    parsed = JSON.parse(source.replace(/^\uFEFF/, ''));
   } catch {
     throw new McpServerError('Import source is not valid JSON.', 422, ERROR_CODES.VALIDATION);
   }

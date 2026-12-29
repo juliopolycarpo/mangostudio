@@ -1401,6 +1401,7 @@ export const messages: CoreMessages = {
         'sequence-gap': "Part of the agent's stream was lost, so this record is incomplete.",
         'limit-exceeded': 'This turn passed its size budget and was stopped.',
         'consent-revoked': "The machine's owner withdrew permission for external agents.",
+        'disclosure-withdrawn': 'You withdrew your acknowledgement of this agent\u2019s notice.',
         'session-lost': "That machine no longer has this turn's session.",
       },
     },

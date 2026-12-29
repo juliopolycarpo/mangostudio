@@ -259,7 +259,7 @@ export function createExternalAgentRoutes(dependencies: ExternalAgentRouteDepend
         // acknowledgement is per company by design, and reaping the whole user
         // would kill an unrelated Codex or Cursor turn on a consent nobody
         // touched.
-        await sessions.reapScope({ userId, targetId: params.targetId }, 'consent-revoked', {
+        await sessions.reapScope({ userId, targetId: params.targetId }, 'disclosure-withdrawn', {
           keepContinuation: true,
         });
         return { revoked: true as const };

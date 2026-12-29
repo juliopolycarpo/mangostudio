@@ -19,6 +19,10 @@ import { requiresWorkspaceTrust } from '../../../src/modules/external-agents/app
 import { createExternalAgentTurnRoutes } from '../../../src/modules/external-agents/http/external-agent-turn-routes';
 import { insertTestExternalChat, insertTestMessage, insertTestUser } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import {
+  installRecordingRealtimeBus,
+  restoreRealtimeBus,
+} from '../../support/mocks/recording-realtime-bus';
 
 let restoreAuth: (() => void) | null = null;
 let user = { id: '', name: '', email: '' };
@@ -284,6 +288,24 @@ describe('external agent steer route', () => {
 });
 
 describe('fork with runner', () => {
+  afterEach(restoreRealtimeBus);
+
+  it('tells every tab the chat list changed', async () => {
+    const bus = installRecordingRealtimeBus();
+    const app = mount(
+      stubController({ status: 'accepted', optionId: 'x', idempotent: false }).controller
+    );
+
+    const response = await app.handle(
+      post(`/chats/${chatId}/fork-with-runner`, {
+        runner: { kind: 'mangostudio', agentId: 'default' },
+      })
+    );
+
+    expect(response.status).toBe(201);
+    expect(bus.chatListFramesFor(user.id)).toHaveLength(1);
+  });
+
   it('carries environment and workdir but no transcript, and leaves the source alone', async () => {
     await insertTestMessage(chatId, {
       id: `message-${crypto.randomUUID()}`,

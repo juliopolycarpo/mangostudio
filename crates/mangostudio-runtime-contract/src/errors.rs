@@ -94,6 +94,11 @@ pub const EXTERNAL_AGENT_LISTING_DETAIL: &str = "listing";
 /// `apps/shared/src/runtime-contract/errors.ts`.
 pub const EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED: &str = "workspace-required";
 
+/// The target's installed CLI has no session listing.
+///
+/// Mirrors `EXTERNAL_AGENT_LISTING_UNSUPPORTED` in `apps/shared/src/runtime-contract/errors.ts`.
+pub const EXTERNAL_AGENT_LISTING_UNSUPPORTED: &str = "unsupported";
+
 /// The error codes a Claude turn ends with when the vendor itself finished it and reported a
 /// failure. Every other code on a failed turn may mean the child was killed under it.
 ///
@@ -191,11 +196,13 @@ mod tests {
         assert_eq!(
             (
                 Some(super::EXTERNAL_AGENT_LISTING_DETAIL),
-                Some(super::EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED)
+                Some(super::EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED),
+                Some(super::EXTERNAL_AGENT_LISTING_UNSUPPORTED)
             ),
             (
                 document["externalAgentListingDetail"].as_str(),
-                document["externalAgentListingWorkspaceRequired"].as_str()
+                document["externalAgentListingWorkspaceRequired"].as_str(),
+                document["externalAgentListingUnsupported"].as_str()
             ),
             "expected the Rust listing detail key and value to match strings.json"
         );

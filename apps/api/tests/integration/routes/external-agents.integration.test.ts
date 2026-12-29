@@ -208,6 +208,31 @@ describe('external agent disclosure routes', () => {
     );
   }
 
+  it('ends the running turns as withdrawn by the user, not by the machine owner', async () => {
+    const reaped: string[] = [];
+    const user = await insertTestUser();
+    const { app, restore } = createAuthenticatedApiTestApp(
+      { id: user.id, name: user.name, email: user.email },
+      createExternalAgentRoutes({
+        discovery: new FakeDiscovery(),
+        sessions: {
+          reapScope: (scope, reason) => {
+            reaped.push(`${scope.targetId}:${reason}`);
+            return Promise.resolve();
+          },
+        },
+      })
+    );
+    restoreAuth = restore;
+
+    const response = await app.handle(
+      new Request('http://localhost/external-agents/codex/disclosure', { method: 'DELETE' })
+    );
+
+    expect(response.status).toBe(200);
+    expect(reaped).toEqual(['codex:disclosure-withdrawn']);
+  });
+
   it('keeps a vendor acknowledged when a later list falls back to the cheap pass', async () => {
     const { app, discovery } = await signedInApp();
 

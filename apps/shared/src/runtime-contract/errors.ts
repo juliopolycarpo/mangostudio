@@ -110,6 +110,12 @@ export const EXTERNAL_AGENT_LISTING_DETAIL = 'listing';
 export const EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED = 'workspace-required';
 
 /**
+ * The value under {@link EXTERNAL_AGENT_LISTING_DETAIL} for a target whose installed CLI has no
+ * session listing, which the adapter's declared capabilities cannot know before it is asked.
+ */
+export const EXTERNAL_AGENT_LISTING_UNSUPPORTED = 'unsupported';
+
+/**
  * The error codes a Claude turn ends with when the vendor itself finished the turn and reported a
  * failure (a result record with `is_error`), as the External Agents SDK names them: the generic
  * `claude-error`, and `claude-<subtype>` for the four subtypes it recognises.

@@ -26,6 +26,12 @@ describe('parseMcpImportSource', () => {
     expect(() => parseMcpImportSource('{"mcpServers": []}')).toThrow(McpServerError);
   });
 
+  it('reads a file that starts with the byte-order mark Windows PowerShell 5.1 writes', () => {
+    const entries = parseMcpImportSource('\uFEFF{"mcpServers":{"github":{"command":"bunx"}}}');
+
+    expect(entries.map((entry) => entry.preview.key)).toEqual(['github']);
+  });
+
   it('rejects unsupported or malformed portable document versions', () => {
     expect(() => parseMcpImportSource(JSON.stringify({ version: 2, mcpServers: {} }))).toThrow(
       'Unsupported MCP portability document version'

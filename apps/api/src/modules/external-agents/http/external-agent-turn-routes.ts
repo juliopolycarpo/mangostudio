@@ -53,6 +53,7 @@ import { getDb } from '../../../db/database';
 import { apiErrorStatus } from '../../../lib/api-error-status';
 import { environmentUnavailableResponse } from '../../../lib/environment-unavailable';
 import { requireAuth } from '../../../plugins/auth-middleware';
+import { publishChatListInvalidation } from '../../../services/realtime/chat-list-invalidation';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import { AppSettingsConflict } from '../../app-settings/domain/app-settings-conflict';
 import { toPublicChat } from '../../chats/application/public-chat';
@@ -305,6 +306,7 @@ export function createExternalAgentTurnRoutes(
           },
           db
         );
+        publishChatListInvalidation(userId);
 
         set.status = 201;
         return { chat: toPublicChat(forked) };

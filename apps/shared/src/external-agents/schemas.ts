@@ -1314,6 +1314,8 @@ export const ExternalTurnTerminalReasonSchema = Type.Union([
   Type.Literal('limit-exceeded'),
   /** The machine's owner withdrew permission to run external agents. */
   Type.Literal('consent-revoked'),
+  /** The user withdrew their own acknowledgement of this vendor's third-party notice. */
+  Type.Literal('disclosure-withdrawn'),
   /** The runtime no longer has the session this turn was addressed to. */
   Type.Literal('session-lost'),
   /**

@@ -454,7 +454,7 @@ again, so a grant stays revocable while its machine is offline. A key the user n
 answers 404, whoever else granted it. Settings > External agents lists the grants and wires the
 button. Both the grant and the revoke write a `workspace_trust_*` diagnostic log entry.
 
-Withdrawing does not reap sessions, unlike withdrawing a vendor disclosure. The gate runs on every
+Withdrawing does not reap sessions, unlike withdrawing a vendor disclosure (which ends running turns `disclosure-withdrawn`). The gate runs on every
 send, so the next turn in that folder is refused and asks again; a turn already running keeps
 going, because the vendor loaded the folder's configuration when the session opened and stopping
 the turn would not unload it.

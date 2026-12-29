@@ -18,6 +18,7 @@ const EXPECTED_STATUSES = {
   'sequence-gap': 'failed',
   'limit-exceeded': 'failed',
   'consent-revoked': 'cancelled',
+  'disclosure-withdrawn': 'cancelled',
   'session-lost': 'failed',
   'acceptance-unknown': 'failed',
 } satisfies Record<ExternalTurnTerminalReason, ExternalActivityStatus>;

@@ -65,6 +65,7 @@ const EXTERNAL_OUTCOME: Record<ExternalTurnTerminalReason, TurnOutcome> = {
   'sequence-gap': 'stopped',
   'limit-exceeded': 'stopped',
   'consent-revoked': 'stopped',
+  'disclosure-withdrawn': 'stopped',
   'session-lost': 'stopped',
   'acceptance-unknown': 'stopped',
 };
