@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { RemoteError } from '@mangostudio/protocol';
 import type {
@@ -28,6 +28,10 @@ import {
   type FakeExternalRuntimeOptions,
 } from '../../../support/external-agents/fake-external-runtime';
 import { insertTestUser } from '../../../support/factories';
+import {
+  installRecordingRealtimeBus,
+  restoreRealtimeBus,
+} from '../../../support/mocks/recording-realtime-bus';
 
 /**
  * A picker row.
@@ -304,6 +308,23 @@ describe('external native session listing', () => {
 });
 
 describe('external native session adoption', () => {
+  afterEach(restoreRealtimeBus);
+
+  it('tells every tab about the adopted chat, and nothing about a refused one', async () => {
+    const bus = installRecordingRealtimeBus();
+    const row = session();
+    const { service } = serviceFor({ runtime: { listSessions: () => ({ sessions: [row] }) } });
+
+    expect((await service.adopt({ userId, environmentId: 'local', session: row })).ok).toBe(true);
+    expect(bus.chatListFramesFor(userId)).toHaveLength(1);
+
+    // The lease refuses the second claim and rolls its chat back.
+    await expect(
+      service.adopt({ userId, environmentId: 'local', session: row })
+    ).resolves.toMatchObject({ ok: false, code: 'held' });
+    expect(bus.chatListFramesFor(userId)).toHaveLength(1);
+  });
+
   it('creates a chat pointing at the vendor session, with a marker and no transcript', async () => {
     const row = session();
     const { service } = serviceFor({

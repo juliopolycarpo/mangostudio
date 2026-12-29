@@ -56,6 +56,7 @@ import {
   environmentUnavailableText,
   isEnvironmentUnavailable,
 } from '../../../lib/environment-unavailable';
+import { publishChatListInvalidation } from '../../../services/realtime/chat-list-invalidation';
 import { getRuntimeClient, type RuntimeClient } from '../../../services/runtime-client';
 import { ToolArgumentError } from '../../../services/tools/arg-parsing';
 import { generateId } from '../../../utils/id';
@@ -479,7 +480,10 @@ export function createExternalNativeSessionService(
         });
 
       try {
-        return { ok: true, chat: toPublicChat(await runAdoption()) };
+        const chat = toPublicChat(await runAdoption());
+        // After the commit, so a tab that refetches finds the chat.
+        publishChatListInvalidation(input.userId);
+        return { ok: true, chat };
       } catch (error) {
         if (error instanceof AdoptionLeaseHeldError) {
           return { ok: false, code: 'held', message: error.message };
