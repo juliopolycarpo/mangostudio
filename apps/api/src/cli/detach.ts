@@ -10,7 +10,6 @@ import { dirname } from 'node:path';
 
 import { HIDDEN_WINDOW } from '@mangostudio/shared/process';
 
-import { RUNTIME_CONFIG_ENV_KEYS } from '../lib/config';
 import { getConfig, RUNTIME_CONFIG_ENV_KEYS } from '../lib/config';
 import { HUB_LOG_FILE_ENV, RESTART_WAIT_PID_ENV } from '../lib/hub-launch-env';
 import { listenTarget } from '../lib/ip-address';

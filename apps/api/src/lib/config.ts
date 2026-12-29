@@ -766,9 +766,6 @@ const isText = (value: unknown): value is string => typeof value === 'string';
 
 const text = (set: (cfg: MangoConfig, value: string) => void) => keyRule('a string', isText, set);
 
-const number = (set: (cfg: MangoConfig, value: number) => void) =>
-  keyRule('a number', (value): value is number => typeof value === 'number', set);
-
 const flag = (set: (cfg: MangoConfig, value: boolean) => void) =>
   keyRule('true or false', (value): value is boolean => typeof value === 'boolean', set);
 
@@ -795,8 +792,14 @@ const refusedIfWrong = (rule: ConfigKeyRule): ConfigKeyRule => ({ ...rule, refus
 /** Every config.toml key the hub reads. Unknown keys are accepted: other versions share the file. */
 const TOML_KEY_RULES: Record<string, Record<string, ConfigKeyRule>> = {
   server: {
-    host: refusedIfWrong(text((cfg, v) => (cfg.server.host = v))),
-    port: refusedIfWrong(number((cfg, v) => (cfg.server.port = v))),
+    host: refusedIfWrong(
+      keyRule(
+        'a host name or an address',
+        (value): value is string => isText(value) && value.trim() !== '',
+        (cfg, v) => (cfg.server.host = v)
+      )
+    ),
+    port: refusedIfWrong(count((cfg, v) => (cfg.server.port = v), 65_535)),
     publicUrl: text((cfg, v) => (cfg.server.publicUrl = v)),
     allowedOrigins: textList((cfg, v) => (cfg.server.allowedOrigins = normalizeOriginList(v))),
   },
@@ -860,7 +863,7 @@ const TOML_KEY_RULES: Record<string, Record<string, ConfigKeyRule>> = {
 
 /** The type of a TOML value. Errors name this and never the value, which can be a secret. */
 function tomlTypeName(value: unknown): string {
-  if (typeof value === 'string') return 'a string';
+  if (typeof value === 'string') return value.trim() === '' ? 'empty' : 'a string';
   if (typeof value === 'boolean') return 'a boolean';
   if (typeof value === 'number') {
     return Number.isInteger(value) ? 'an integer' : 'a decimal number';

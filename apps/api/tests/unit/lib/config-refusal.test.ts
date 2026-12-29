@@ -103,8 +103,13 @@ describe('the container probe', () => {
 
 describe('a key of the wrong type', () => {
   it.each([
-    ['[server]\nhost = 1', 'server.host is an integer, expected a string'],
-    ['[server]\nport = "3005"', 'server.port is a string, expected a number'],
+    ['[server]\nhost = 1', 'server.host is an integer, expected a host name or an address'],
+    ['[server]\nhost = ""', 'server.host is empty, expected a host name or an address'],
+    ['[server]\nport = "3005"', 'server.port is a string, expected a positive integer up to 65535'],
+    ...['70000', '0', '-1', '3001.5'].map((port) => [
+      `[server]\nport = ${port}`,
+      'server.port is out of range or not an integer, expected a positive integer up to 65535',
+    ]),
     ['[database]\npath = 5', 'database.path is an integer, expected a string'],
     [`[auth]\nsecret = ["${SECRET}"]`, 'auth.secret is a list, expected a string'],
     ['[auth]\nurl = true', 'auth.url is a boolean, expected a string'],
