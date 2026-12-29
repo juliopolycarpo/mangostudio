@@ -183,6 +183,26 @@ describe('WorkspaceRail', () => {
     expect(await screen.findByText('Verify the workspace rail')).toBeVisible();
   });
 
+  it('moves to the first panel a picked folder brings, when no panel was chosen', () => {
+    const view = renderRail({ workdir: null });
+    const pressed = () =>
+      screen
+        .getAllByRole('button', { name: /^Show .* panel$/ })
+        .filter((button) => button.getAttribute('aria-pressed') === 'true')
+        .map((button) => button.getAttribute('aria-label'));
+    expect(pressed()).not.toEqual(['Show Repository panel']);
+
+    view.rerender(
+      <WorkspaceRail
+        chatId="chat-1"
+        workdir="/srv/projects/mango"
+        settings={DEFAULT_WORKSPACE_SETTINGS.sidePanel}
+      />
+    );
+
+    expect(pressed()).toEqual(['Show Repository panel']);
+  });
+
   // The current-item mark says "this panel is open". Folded down to the dock,
   // nothing is open, and a mark on whichever panel happened to be selected read
   // as a choice the person never made.
