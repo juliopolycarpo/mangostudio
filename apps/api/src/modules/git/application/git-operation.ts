@@ -106,7 +106,10 @@ export async function readGitOperation(
   /** `git am` writes the HEAD of each stop to `abort-safety`; a commit made by hand moves HEAD. */
   async function headMovedSinceStop(): Promise<boolean> {
     const options = { cwd: gitDir, signal, ...selection };
-    const head = await runGit([`--git-dir=${gitDir}`, 'rev-parse', 'HEAD'], options);
+    // Without `--verify` a HEAD that has no commit yet reads as the word itself.
+    const args = [`--git-dir=${gitDir}`, 'rev-parse', '--verify', '--quiet', 'HEAD'];
+    const head = await runGit(args, { ...options, acceptedExitCodes: [1] });
+    if (head.exitCode !== 0) return false;
     const elsewhere = await grepGitDir(gitDir, selection, signal, [
       '--files-without-match',
       '-e',

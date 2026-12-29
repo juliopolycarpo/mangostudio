@@ -484,9 +484,6 @@ export const messagesQueryOptions = (chatId: string) =>
     queryKey: messageKeys.list(chatId),
     queryFn: ({ pageParam }: { pageParam: string | null }) => fetchMessagesPage(chatId, pageParam),
     persister: boundedTranscriptRefetch(chatId),
-    // A persister makes TanStack default to `offlineFirst`; keep the default
-    // this query always had, so an offline tab waits instead of failing.
-    networkMode: 'online',
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
   });

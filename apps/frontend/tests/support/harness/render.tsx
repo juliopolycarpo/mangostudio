@@ -17,7 +17,10 @@ import { inMemoryLocaleDictionaries } from '../mocks/fake-locale-dictionaries';
 const createTestQueryClient = () => {
   const queryClient = new QueryClient({
     defaultOptions: {
+      mutations: { networkMode: 'always' },
       queries: {
+        networkMode: 'always',
+        refetchOnReconnect: true,
         retry: false,
       },
     },

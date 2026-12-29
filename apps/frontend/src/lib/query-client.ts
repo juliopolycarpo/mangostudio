@@ -5,7 +5,11 @@ import { queryRetryDelay, shouldRetryQuery } from '@/lib/environment-unavailable
 
 export const queryClient = new QueryClient({
   defaultOptions: {
+    // A hub on this machine answers without a network, so a request is always sent.
+    // Paused, it would keep a dialog locked on a write that never starts.
+    mutations: { networkMode: 'always' },
     queries: {
+      networkMode: 'always',
       // One retry, except where the hub says an environment will not come back
       // by itself; a transient `ENVIRONMENT_UNAVAILABLE` waits for the hub's own
       // backoff instead of landing inside it. See `@/lib/environment-unavailable`.
