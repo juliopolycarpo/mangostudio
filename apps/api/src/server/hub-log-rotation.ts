@@ -36,7 +36,8 @@ export function rotateLogFile(path: string, maxBytes: number = HUB_LOG_MAX_BYTES
 
 /**
  * Delete the logs of all but the newest {@link KEPT_SERVER_LOGS} detached starts, whose names
- * sort by their start time. `current` stays whatever its name says about the clock.
+ * sort by their start time. `current` stays whatever its name says about the clock. A log that
+ * cannot be deleted, open in another program on Windows, waits for the next start.
  *
  * @example await pruneServerLogs(getLogsDir(), process.env.MANGO_LOG_FILE ?? '');
  */
@@ -48,7 +49,8 @@ export async function pruneServerLogs(logsDir: string, current: string): Promise
     .reverse()
     .slice(KEPT_SERVER_LOGS - 1);
   for (const name of older) {
-    await rm(join(logsDir, name), { force: true });
-    await rm(join(logsDir, `${name}.1`), { force: true });
+    for (const path of [join(logsDir, name), join(logsDir, `${name}.1`)]) {
+      await rm(path, { force: true }).catch(() => undefined);
+    }
   }
 }

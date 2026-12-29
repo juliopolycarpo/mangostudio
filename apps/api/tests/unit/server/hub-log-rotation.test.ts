@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
-import { mkdtemp, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -86,5 +86,17 @@ describe('pruneServerLogs', () => {
         'service.log',
       ].sort() as string[]
     );
+  });
+
+  it('goes on past a log it cannot delete', async () => {
+    // A folder of that name refuses a plain delete, as a file open on Windows does.
+    const stuck = 'server-20260102-000000.log';
+    await mkdir(join(folder, stuck));
+    const starts = [1, 3, 4, 5, 6, 7].map((day) => `server-2026010${day}-000000.log`);
+    for (const name of starts) writeFileSync(join(folder, name), 'x');
+
+    await pruneServerLogs(folder, join(folder, 'server-20260108-000000.log'));
+
+    expect((await readdir(folder)).sort()).toEqual([stuck, ...starts.slice(2)]);
   });
 });
