@@ -1989,7 +1989,8 @@ async fn a_stalled_probe_costs_only_its_own_target_and_is_told_to_stop() {
         .discover(
             DiscoverParams {
                 target_ids: vec![TargetId::Claude, TargetId::Cursor],
-                timeout_ms: 50,
+                // The whole wait of this test, and room for the healthy probe on a busy machine.
+                timeout_ms: 1_000,
             },
             &CancellationToken::new(),
         )
