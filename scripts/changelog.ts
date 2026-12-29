@@ -18,11 +18,11 @@ Project wrapper around git-cliff (see cliff.toml). Modes:
 }
 
 // Real git-cliff invocation. Captures stdout (preview prints it) and streams
-// git-cliff's own diagnostics to stderr.
+// git-cliff's own diagnostics to stderr. A run ended by a signal has no exit code.
 const runCliff = (args: readonly string[]): CliffResult => {
   const proc = Bun.spawnSync(['bunx', 'git-cliff', ...args], { cwd: ROOT_DIR });
   process.stderr.write(proc.stderr.toString());
-  return { stdout: proc.stdout.toString(), exitCode: proc.exitCode ?? 0 };
+  return { stdout: proc.stdout.toString(), exitCode: proc.exitCode ?? 1 };
 };
 
 // Resolve the `--init` baseline up front; surface a malformed root version as a
