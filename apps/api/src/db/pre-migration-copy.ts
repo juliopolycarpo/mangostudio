@@ -54,6 +54,8 @@ export interface PreMigrationCopy {
 
 const PENDING_SUFFIX = '.pending';
 const PARTIAL_SUFFIX = '.partial';
+/** SQLite's own journal of a copy under way, left when the process is killed there. */
+const PARTIAL_JOURNAL_SUFFIX = `${PARTIAL_SUFFIX}-journal`;
 
 async function freeBytesOf(directory: string): Promise<number> {
   const { bavail, bsize } = await statfs(directory);
@@ -119,7 +121,7 @@ export async function saveDatabaseCopy(
   await mkdir(directory, { recursive: true, mode: 0o700 });
   // Left by a start that died before its migrations committed: the database still holds
   // everything that is in them.
-  for (const suffix of [PARTIAL_SUFFIX, PENDING_SUFFIX]) {
+  for (const suffix of [PARTIAL_SUFFIX, PARTIAL_JOURNAL_SUFFIX, PENDING_SUFFIX]) {
     for (const name of await copyNames(databasePath, suffix)) await rm(join(directory, name));
   }
 
