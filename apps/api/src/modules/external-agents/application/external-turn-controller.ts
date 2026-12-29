@@ -95,7 +95,7 @@ import {
   DEFAULT_RETRY_POLICY,
 } from '../domain/external-turn-retry-policy';
 import { ExternalTurnTranscript } from '../domain/external-turn-transcript';
-import { UNVERIFIED_VENDOR_ACCOUNT } from '../infrastructure/external-session-continuation-repository';
+import { identifiedVendorAccount } from '../infrastructure/external-session-continuation-repository';
 import { sealAttemptsForMessage } from '../infrastructure/external-turn-attempt-repository';
 import { cacheExternalAccountLimitsBestEffort } from './external-account-limits';
 import {
@@ -908,10 +908,7 @@ export function createExternalTurnController(
             environmentId: context.chat.environmentId,
             targetId,
             // Filed as "no account identity" when the account check failed, where the client looks.
-            vendorAccountFingerprint:
-              input.vendorAccountFingerprint === UNVERIFIED_VENDOR_ACCOUNT
-                ? null
-                : (input.vendorAccountFingerprint ?? null),
+            vendorAccountFingerprint: identifiedVendorAccount(input.vendorAccountFingerprint),
           },
           event.limits,
           { sessionId: handle.sessionId }

@@ -621,6 +621,22 @@ describe('external session manager', () => {
         expect(manager.sessionOfAccount(account), 'after it ended').toBeUndefined();
       });
 
+      it('is found for the page, which names no account, when its account check failed', async () => {
+        const manager = managerFor(createFakeExternalRuntime({ nativeSessionId }));
+        const handle = await manager.ensureSession(
+          baseInput({ vendorAccountFingerprint: UNVERIFIED_VENDOR_ACCOUNT })
+        );
+
+        expect(
+          manager.sessionOfAccount({
+            userId,
+            environmentId: 'local',
+            targetId: 'codex',
+            vendorAccountFingerprint: null,
+          })
+        ).toBe(handle.sessionId);
+      });
+
       it('is not left held by a resume that failed', async () => {
         await managerFor(createFakeExternalRuntime({ nativeSessionId })).ensureSession(baseInput());
         const manager = managerFor(

@@ -75,6 +75,7 @@ import {
 import {
   continuationMatches,
   deleteContinuation,
+  identifiedVendorAccount,
   readContinuation,
   setContinuationAccount,
   setContinuationUnresumable,
@@ -1144,7 +1145,7 @@ export function createExternalSessionManager(
           binding.userId === key.userId &&
           binding.environmentId === key.environmentId &&
           binding.targetId === key.targetId &&
-          binding.vendorAccountFingerprint === key.vendorAccountFingerprint
+          identifiedVendorAccount(binding.vendorAccountFingerprint) === key.vendorAccountFingerprint
       )?.sessionId;
     },
 

@@ -28,6 +28,15 @@ import type { Database } from '../../../db/types';
  */
 export const UNVERIFIED_VENDOR_ACCOUNT = 'unverified';
 
+/**
+ * The account as the page knows it, which has no name for one the agent could not verify.
+ *
+ * // Usage: identifiedVendorAccount(session.vendorAccountFingerprint) === key.vendorAccountFingerprint
+ */
+export function identifiedVendorAccount(fingerprint: string | null | undefined): string | null {
+  return fingerprint === UNVERIFIED_VENDOR_ACCOUNT ? null : (fingerprint ?? null);
+}
+
 /** The tuple a stored continuation is only valid for. */
 export interface ExternalContinuationBinding {
   readonly userId: string;
