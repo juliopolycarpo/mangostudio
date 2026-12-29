@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -30,6 +30,33 @@ describe('trimmedHubFeatures', () => {
 });
 
 describe('findTrimmedFeatureUses', () => {
+  test.each([
+    ['// ../my dir/node_modules/elysia/a.mjs', '../my dir/node_modules/elysia/a.mjs'],
+    ['/* ../ação/src/used.ts */', '../ação/src/used.ts'],
+    ['  // src/o (1)/used.ts', 'src/o (1)/used.ts'],
+  ])('attributes the code under %s to that module', (comment, module) => {
+    expect(findTrimmedFeatureUses(`${comment}\nBun.sql\`x\`;`, ['sql'])[0]?.module).toBe(module);
+  });
+
+  test('reads only the comments that name a bundled input as modules', () => {
+    const bundle = '// node_modules/elysia/a.mjs\n// see ./config.ts\neval(source);';
+    expect(findTrimmedFeatureUses(bundle, ['interpreter'], ['node_modules/elysia/a.mjs'])).toEqual(
+      []
+    );
+  });
+
+  test('matches a comment to an input named with backslashes', () => {
+    expect(
+      findTrimmedFeatureUses('// src/a.ts\nBun.sql`x`;', ['sql'], ['src\\a.ts'])[0]?.module
+    ).toBe('src/a.ts');
+  });
+
+  test('says the module comments are missing when the bundle has none', () => {
+    expect(() => findTrimmedFeatureUses('eval(source);', ['interpreter'])).toThrow(
+      'module comments missing'
+    );
+  });
+
   test.each([
     ['sql', 'Bun.sql`select 1`;'],
     ['sql', 'const db = new Bun["SQL"](url);'],
@@ -78,7 +105,7 @@ describe('findTrimmedFeatureUses', () => {
     ['interpreter', 'canEvaluate(); regexp.eval(); value instanceof Function;'],
     ['interpreter', 'if (kind === Function) return; const type = Functional;'],
   ] as const)('does not report %s for: %s', (feature, line) => {
-    expect(findTrimmedFeatureUses(line, [feature])).toEqual([]);
+    expect(findTrimmedFeatureUses(`// src/used.ts\n${line}`, [feature])).toEqual([]);
   });
 
   test('reads a destructuring the bundler prints over several lines', () => {
@@ -160,6 +187,17 @@ describe('assertTrimmedFeaturesUnused', () => {
     await expect(assertTrimmedFeaturesUnused(config(['sql', 'redis']))).rejects.toThrow(
       /received:\n {2}sql: \S*entry\.ts: .*SQL/
     );
+  });
+
+  test('names the module when its path holds a space and an accent', async () => {
+    const directory = join(work, 'my ação');
+    mkdirSync(directory);
+    const spaced = join(directory, 'spaced entry.ts');
+    writeFileSync(spaced, "import { SQL } from 'bun';\nconsole.log(typeof SQL);\n");
+
+    await expect(
+      assertTrimmedFeaturesUnused({ ...config(['sql']), entrypoints: [spaced] })
+    ).rejects.toThrow(/received:\n {2}sql: [^\n]*my ação\/spaced entry\.ts: .*SQL/);
   });
 
   test('accepts a branch only another platform runs', async () => {

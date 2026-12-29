@@ -1,4 +1,12 @@
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { ROOT_DIR } from '../../lib/config';
@@ -38,6 +46,19 @@ export class FakeNativeBuildInputs {
     if (executable) chmodSync(path, 0o755);
   }
 
+  /** Copy the installed Elysia and the packages installed beside it for its own imports. */
+  private copyElysia(destination: string): void {
+    const installed = dirname(realpathSync(join(ROOT_DIR, 'apps/api/node_modules/elysia')));
+    for (const name of readdirSync(installed)) {
+      const names = name.startsWith('@')
+        ? readdirSync(join(installed, name)).map((scoped) => join(name, scoped))
+        : [name];
+      for (const entry of names) {
+        cpSync(realpathSync(join(installed, entry)), join(destination, entry), { recursive: true });
+      }
+    }
+  }
+
   /** Bundle the actual CLI and prepare inputs without Cargo or a frontend build. @example await fake.prepare(); */
   async prepare(): Promise<void> {
     this.write('package.json', JSON.stringify({ version: this.version, type: 'module' }));
@@ -62,7 +83,9 @@ export class FakeNativeBuildInputs {
     // A real Elysia app: the native build runs Elysia's plugin on this path. It prints the answer of
     // one captured route, which it could not give if the plugin had stripped the route compiler
     // without capturing the route. `MANGO_HOME` is read at import, as the hub's configuration is.
-    symlinkSync(join(ROOT_DIR, 'apps/api/node_modules'), join(this.root, 'apps/api/node_modules'));
+    // Copied, not linked: a link resolves into the checkout, and the hub's module paths would then
+    // carry whatever directory names the checkout sits under.
+    this.copyElysia(join(this.root, 'apps/api/node_modules'));
     this.write('apps/api/.env', 'NATIVE_BUILD_FAKE_DOTENV=not for the captured app\n');
     this.write(
       'apps/api/src/app.ts',
