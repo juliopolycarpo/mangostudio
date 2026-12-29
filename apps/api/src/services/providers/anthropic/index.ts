@@ -28,12 +28,7 @@ import type {
 import { buildAnthropicUserContent } from './attachments';
 import { createAnthropicClient } from './client';
 import { getAnthropicContextLimit, recordReportedContextLimit } from './context-limit';
-import {
-  assertCompleteAnthropicReply,
-  narrowDelta,
-  narrowSdkError,
-  toMessageCreateParams,
-} from './normalizers';
+import { assertCompleteAnthropicReply, narrowDelta, toMessageCreateParams } from './normalizers';
 import { streamAnthropicAgentTurn } from './stream';
 import { buildAnthropicOutputParams, resolveUnstreamedMaxTokens } from './thinking-config';
 
@@ -305,27 +300,17 @@ const anthropicProvider: AIProvider = {
 
   async healthcheck({ apiKey }: ProviderHealthcheckRequest): Promise<void> {
     const client = new Anthropic({ apiKey });
-    try {
-      await withAbortTimeout(
-        (signal) => client.models.list({ limit: 1 }, { signal }),
-        'Anthropic API validation timed out.',
-        undefined,
-        () =>
-          recordProviderProbeTimeout({
-            provider: 'anthropic',
-            operation: 'healthcheck',
-            message: 'Anthropic API validation timed out.',
-          })
-      );
-    } catch (err) {
-      const sdkErr = narrowSdkError(err);
-      if (sdkErr.status === 401 || sdkErr.status === 403) {
-        throw new Error('Anthropic rejected the API key. Verify that it is valid and enabled.', {
-          cause: err,
-        });
-      }
-      throw new Error(`Anthropic API validation failed: ${sdkErr.message}`, { cause: err });
-    }
+    await withAbortTimeout(
+      (signal) => client.models.list({ limit: 1 }, { signal }),
+      'Anthropic API validation timed out.',
+      undefined,
+      () =>
+        recordProviderProbeTimeout({
+          provider: 'anthropic',
+          operation: 'healthcheck',
+          message: 'Anthropic API validation timed out.',
+        })
+    );
   },
 };
 

@@ -34,15 +34,15 @@ function tombstoneOption(modelId: string, provider: Connector['provider']): Mode
 }
 
 /**
- * Discovered models for this connector, plus any enabled ids the catalog no
- * longer lists. Deprecated providers advertise nothing, so without the
+ * Discovered models for this connector, plus any enabled ids its own list does
+ * not have, so that they can be seen and switched off. Deprecated providers advertise nothing, so without the
  * tombstones the editor would claim the connector has no models at all.
  */
 function modelsForConnector(
   discoveredText: ModelOption[],
   discoveredImage: ModelOption[],
   connector: Connector
-): { textModels: ModelOption[]; imageModels: ModelOption[] } {
+): { textModels: ModelOption[]; imageModels: ModelOption[]; unlistedModelIds: Set<string> } {
   const known = new Set([...discoveredText, ...discoveredImage].map((model) => model.modelId));
   const tombs = connector.enabledModels
     .filter((modelId) => !known.has(modelId))
@@ -50,6 +50,7 @@ function modelsForConnector(
   return {
     textModels: [...discoveredText, ...tombs.filter((model) => model.capabilities?.text)],
     imageModels: [...discoveredImage, ...tombs.filter((model) => model.capabilities?.image)],
+    unlistedModelIds: new Set(tombs.map((model) => model.modelId)),
   };
 }
 
@@ -64,13 +65,12 @@ export function ConnectorModelsModal({
   const { t } = useI18n(settingsMessages);
   const s = t.settings.connectors;
 
-  const discoveredText = modelCatalog.discoveredTextModels.filter(
-    (m) => !m.provider || m.provider === connector.provider
-  );
-  const discoveredImage = modelCatalog.discoveredImageModels.filter(
-    (m) => !m.provider || m.provider === connector.provider
-  );
-  const { textModels, imageModels } = modelsForConnector(
+  const listedHere = (model: ModelOption) =>
+    (!model.provider || model.provider === connector.provider) &&
+    (!model.connectorIds || model.connectorIds.includes(connector.id));
+  const discoveredText = modelCatalog.discoveredTextModels.filter(listedHere);
+  const discoveredImage = modelCatalog.discoveredImageModels.filter(listedHere);
+  const { textModels, imageModels, unlistedModelIds } = modelsForConnector(
     discoveredText,
     discoveredImage,
     connector
@@ -118,6 +118,8 @@ export function ConnectorModelsModal({
         title={s.textModelsLabel}
         models={filteredTextModels}
         enabledModelIds={enabledModelIds}
+        unlistedModelIds={unlistedModelIds}
+        unlistedNote={s.modelNotListed}
         onToggleModel={onToggleModel}
       />
 
@@ -125,6 +127,8 @@ export function ConnectorModelsModal({
         title={s.imageModelsLabel}
         models={filteredImageModels}
         enabledModelIds={enabledModelIds}
+        unlistedModelIds={unlistedModelIds}
+        unlistedNote={s.modelNotListed}
         onToggleModel={onToggleModel}
       />
 

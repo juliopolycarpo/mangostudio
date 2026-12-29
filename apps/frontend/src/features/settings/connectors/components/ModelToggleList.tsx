@@ -7,6 +7,9 @@ interface ModelToggleListProps {
   readonly title: string;
   readonly models: readonly ModelOption[];
   readonly enabledModelIds: ReadonlySet<string>;
+  /** Models the connector's own list does not have, marked with `unlistedNote`. */
+  readonly unlistedModelIds: ReadonlySet<string>;
+  readonly unlistedNote: string;
   readonly onToggleModel: (modelId: string, checked: boolean) => void | Promise<void>;
 }
 
@@ -15,6 +18,8 @@ export function ModelToggleList({
   title,
   models,
   enabledModelIds,
+  unlistedModelIds,
+  unlistedNote,
   onToggleModel,
 }: ModelToggleListProps) {
   if (models.length === 0) return null;
@@ -29,7 +34,11 @@ export function ModelToggleList({
           <CheckboxRow
             key={model.modelId}
             label={model.displayName}
-            description={model.modelId}
+            description={
+              unlistedModelIds.has(model.modelId)
+                ? `${model.modelId} · ${unlistedNote}`
+                : model.modelId
+            }
             checked={enabledModelIds.has(model.modelId)}
             onChange={(checked) => {
               void onToggleModel(model.modelId, checked);

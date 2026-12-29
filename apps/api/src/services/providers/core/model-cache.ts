@@ -17,41 +17,68 @@ export const MODEL_LIST_RETRY_MS = 30_000;
  * {@link MODEL_LIST_RETRY_MS} instead of the full TTL.
  */
 export class IncompleteModelListError<T = ModelInfo> extends Error {
-  constructor(readonly models: T[]) {
+  constructor(
+    readonly models: T[],
+    /** The connectors whose list could not be read, whole or in part. */
+    readonly failedConnectorIds: readonly string[] = []
+  ) {
     super(`Model listing is incomplete: ${models.length} models available.`);
     this.name = 'IncompleteModelListError';
   }
 }
 
+/** A source of one listing and the connectors that would get the same answer from it. */
+export interface ModelListSource {
+  readonly connectorIds: readonly string[];
+}
+
+/** A model with the connectors that list it; none named means all of the provider's do. */
+interface ListedModel {
+  modelId: string;
+  connectorIds?: string[];
+}
+
+function joinConnectorIds(
+  earlier: readonly string[] | undefined,
+  added: readonly string[]
+): string[] {
+  return [...new Set([...(earlier ?? []), ...added])];
+}
+
 /**
  * Lists several endpoints or connectors of one provider at the same time, so
  * one that hangs costs its own timeout and not that of the others. Returns the
- * models sorted by name, the first source winning a repeated id. When a source
- * fails, `onFailure` says what to show for it and the result is thrown as an
+ * models sorted by name, the first source winning a repeated id and every
+ * source that lists it named in `connectorIds`. When a source fails,
+ * `onFailure` says what to show for it and the result is thrown as an
  * {@link IncompleteModelListError}.
  */
-export async function listModelsFromSources<S>(
+export async function listModelsFromSources<S extends ModelListSource>(
   sources: readonly S[],
   listSource: (source: S) => Promise<ModelInfo[]>,
   onFailure: (source: S, error: unknown) => ModelInfo[]
 ): Promise<ModelInfo[]> {
   const results = await Promise.allSettled(sources.map(listSource));
   const models = new Map<string, ModelInfo>();
-  let incomplete = false;
+  const failedConnectorIds: string[] = [];
 
   results.forEach((result, index) => {
-    if (result.status === 'rejected') incomplete = true;
-    const listed =
-      result.status === 'fulfilled' ? result.value : onFailure(sources[index] as S, result.reason);
+    const source = sources[index] as S;
+    if (result.status === 'rejected') failedConnectorIds.push(...source.connectorIds);
+    const listed = result.status === 'fulfilled' ? result.value : onFailure(source, result.reason);
     for (const model of listed) {
-      if (!models.has(model.modelId)) models.set(model.modelId, model);
+      const first = models.get(model.modelId);
+      const connectorIds = joinConnectorIds(first?.connectorIds, source.connectorIds);
+      models.set(model.modelId, { ...(first ?? model), connectorIds });
     }
   });
 
   const sorted = Array.from(models.values()).sort((a, b) =>
     a.displayName.localeCompare(b.displayName)
   );
-  if (incomplete) throw new IncompleteModelListError(sorted);
+  if (results.some((result) => result.status === 'rejected')) {
+    throw new IncompleteModelListError(sorted, failedConnectorIds);
+  }
   return sorted;
 }
 
@@ -83,7 +110,7 @@ export interface CachedModelFetcher<T> {
  *   );
  *   const models = await listWithCache(userId);
  */
-export function withModelCache<T extends { modelId: string }>(
+export function withModelCache<T extends ListedModel>(
   fetchFn: (userId: string) => Promise<T[]>,
   opts: ModelCacheOptions<T>
 ): CachedModelFetcher<T> {
@@ -127,11 +154,15 @@ export function withModelCache<T extends { modelId: string }>(
         if (error instanceof ProviderApiKeyMissingError) {
           return store(stale ?? opts.fallback, 0, false);
         }
-        const partial =
+        const incomplete =
           error instanceof IncompleteModelListError
-            ? (error as IncompleteModelListError<T>).models
-            : [];
-        const models = mergeModels(partial, stale ?? []);
+            ? (error as IncompleteModelListError<T>)
+            : undefined;
+        const models = mergeModels(
+          incomplete?.models ?? [],
+          stale ?? [],
+          incomplete?.failedConnectorIds ?? []
+        );
         return store(models.length > 0 ? models : opts.fallback, MODEL_LIST_RETRY_MS, true);
       }
     };
@@ -161,8 +192,23 @@ export function withModelCache<T extends { modelId: string }>(
   return cachedFetch;
 }
 
-/** Adds the models only the earlier list has: their source is the one that failed. */
-function mergeModels<T extends { modelId: string }>(models: T[], earlier: T[]): T[] {
+/**
+ * Adds what only the earlier list has, because its source is the one that
+ * failed: whole models, and the failed connectors of a model others still list.
+ */
+function mergeModels<T extends ListedModel>(
+  models: T[],
+  earlier: T[],
+  failedConnectorIds: readonly string[]
+): T[] {
+  const earlierById = new Map(earlier.map((model) => [model.modelId, model]));
+  const merged = models.map((model) => {
+    const kept = earlierById
+      .get(model.modelId)
+      ?.connectorIds?.filter((id) => failedConnectorIds.includes(id));
+    if (!kept?.length) return model;
+    return { ...model, connectorIds: joinConnectorIds(model.connectorIds, kept) };
+  });
   const listed = new Set(models.map((model) => model.modelId));
-  return [...models, ...earlier.filter((model) => !listed.has(model.modelId))];
+  return [...merged, ...earlier.filter((model) => !listed.has(model.modelId))];
 }

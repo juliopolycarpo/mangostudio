@@ -46,6 +46,7 @@ function ConnectorDialog({ onAdded }: { readonly onAdded: () => void }) {
     errorRequired: 'Name and key are required',
     baseUrlRequired: 'URL is required',
     addError: 'Not added',
+    keyCheckErrors: settingsMessages.settings.connectors.keyCheckErrors,
   });
   return (
     <AddConnectorModal
@@ -161,5 +162,30 @@ describe('Enter in a text field of a dialog', () => {
     await user.type(screen.getByLabelText(gitMessages.git.stash.messageLabel), 'half done{Enter}');
     await expectOneWrite('POST /api/git/stash');
     expect(await screen.findByText('Index is locked')).toBeInTheDocument();
+  });
+});
+
+describe('a connector key the provider refuses', () => {
+  it('is explained in the dialog with the text of the reason', async () => {
+    scenario.respondWithJson('POST', '/api/settings/connectors', {
+      status: 422,
+      body: {
+        error: 'The provider rejected the API key. (HTTP 401)',
+        code: 'VALIDATION',
+        details: { reason: 'key-rejected', status: '401' },
+      },
+    });
+    const labels = settingsMessages.settings.connectors;
+    const user = userEvent.setup();
+    render(<ConnectorDialog onAdded={jest.fn()} />);
+
+    await user.type(screen.getByLabelText(labels.nameLabel), 'refused');
+    await user.type(screen.getByLabelText(labels.apiKeyLabel), 'sk-live-refused{Enter}');
+
+    expect(
+      await screen.findByText(
+        formatMessage(labels.keyCheckErrors['key-rejected'], { status: '401' })
+      )
+    ).toBeInTheDocument();
   });
 });

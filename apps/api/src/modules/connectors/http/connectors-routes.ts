@@ -14,10 +14,6 @@ import { Elysia, status, t } from 'elysia';
 
 import { apiErrorStatus } from '../../../lib/api-error-status';
 import { requireAuth } from '../../../plugins/auth-middleware';
-import {
-  GeminiValidationUnavailableError,
-  InvalidGeminiApiKeyError,
-} from '../../../services/providers/gemini/secret';
 import { SecretStorageUnavailableError } from '../../../services/secret-store';
 import { addConnector, ConnectorValidationError } from '../application/add-connector';
 import { ChatGptUsageActionError } from '../application/chatgpt-usage';
@@ -34,11 +30,27 @@ import {
   ChatGptOAuthError,
   ChatGptReauthRequiredError,
 } from '../infrastructure/chatgpt/oauth-client';
-import {
-  OpenAIAuthError,
-  OpenAIConfigError,
-  UnsafeBaseUrlError,
-} from '../infrastructure/provider-validation';
+import { ProviderKeyCheckError, UnsafeBaseUrlError } from '../infrastructure/provider-validation';
+
+/**
+ * The provider's answer, never its text or our cause: both can repeat the key,
+ * which is also why the log names only the kind of error.
+ */
+function providerKeyCheckFailure(error: ProviderKeyCheckError) {
+  const { provider, reason, vendorStatus, cause } = error;
+  console.warn(
+    `[connectors] ${provider} key check failed: ${reason}, HTTP ${vendorStatus ?? 'none'}, ${
+      cause instanceof Error ? cause.constructor.name : 'no error'
+    }`
+  );
+  const details = {
+    reason,
+    ...(vendorStatus === undefined ? {} : { status: String(vendorStatus) }),
+  };
+  return reason === 'provider-unavailable'
+    ? status(502, { error: error.message, code: ERROR_CODES.PROVIDER_ERROR, details })
+    : status(422, { error: error.message, code: ERROR_CODES.VALIDATION, details });
+}
 
 /**
  * Maps a connector failure to its typed `status(code, body)` answer, so the body
@@ -75,8 +87,8 @@ export function handleConnectorError(error: unknown) {
     return status(422, { error: error.message, code: ERROR_CODES.VALIDATION });
   }
 
-  if (error instanceof InvalidGeminiApiKeyError) {
-    return status(422, { error: error.message, code: ERROR_CODES.VALIDATION });
+  if (error instanceof ProviderKeyCheckError) {
+    return providerKeyCheckFailure(error);
   }
 
   if (error instanceof SecretStorageUnavailableError) {
@@ -84,18 +96,6 @@ export function handleConnectorError(error: unknown) {
       error: 'OS secret storage is unavailable on this machine.',
       code: ERROR_CODES.PROVIDER_ERROR,
     });
-  }
-
-  if (error instanceof GeminiValidationUnavailableError) {
-    return status(502, { error: error.message, code: ERROR_CODES.PROVIDER_ERROR });
-  }
-
-  if (error instanceof OpenAIAuthError) {
-    return apiErrorStatus(error.status, { error: error.message, code: ERROR_CODES.VALIDATION });
-  }
-
-  if (error instanceof OpenAIConfigError) {
-    return status(422, { error: error.message, code: ERROR_CODES.VALIDATION });
   }
 
   console.error('[connectors] Unexpected error:', error);

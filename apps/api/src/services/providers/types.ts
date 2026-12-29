@@ -222,6 +222,11 @@ export interface ModelInfo {
   /** Provider-specific parameter definitions discovered from the model catalog. */
   parameters?: ModelParameterInfo[];
   capabilities: ModelCapabilities;
+  /**
+   * The connectors whose model list has this model. Left out when the list is
+   * not read per connector (a stand-in list): then every connector offers it.
+   */
+  connectorIds?: string[];
 }
 
 export interface ProviderWarmupRequest {

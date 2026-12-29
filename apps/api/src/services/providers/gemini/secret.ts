@@ -4,6 +4,7 @@
  */
 
 import { withAbortTimeout } from '../core/probe-timeout';
+import { keyCheckReasonOf, ProviderKeyCheckError } from '../core/provider-key-check';
 import { recordProviderProbeTimeout } from '../core/provider-observability';
 import { createProviderSecretService, ProviderApiKeyMissingError } from '../core/secret-service';
 import { GEMINI_API_VERSION } from './client';
@@ -18,22 +19,6 @@ export class GeminiApiKeyMissingError extends ProviderApiKeyMissingError {
     super('gemini');
     this.message = 'No Gemini API key is configured or enabled. Check your Connectors in Settings.';
     this.name = 'GeminiApiKeyMissingError';
-  }
-}
-
-/** Error thrown when Gemini rejects a candidate API key. */
-export class InvalidGeminiApiKeyError extends Error {
-  constructor(message = 'Gemini rejected the API key. Verify that it is valid and enabled.') {
-    super(message);
-    this.name = 'InvalidGeminiApiKeyError';
-  }
-}
-
-/** Error thrown when Gemini cannot be reached for validation. */
-export class GeminiValidationUnavailableError extends Error {
-  constructor(message = 'Unable to validate the Gemini API key right now. Try again.') {
-    super(message);
-    this.name = 'GeminiValidationUnavailableError';
   }
 }
 
@@ -61,12 +46,13 @@ export async function validateGeminiApiKey(
         })
     );
   } catch (error) {
-    throw new GeminiValidationUnavailableError(error instanceof Error ? error.message : undefined);
+    throw new ProviderKeyCheckError('gemini', 'provider-unavailable', undefined, { cause: error });
   }
 
   if (response.ok) return;
-  if ([400, 401, 403].includes(response.status)) throw new InvalidGeminiApiKeyError();
-  throw new GeminiValidationUnavailableError();
+  // Gemini answers 400, not 401, to a key that is not one.
+  const reason = response.status === 400 ? 'key-rejected' : keyCheckReasonOf(response.status);
+  throw new ProviderKeyCheckError('gemini', reason, response.status);
 }
 
 const geminiSecretService = createProviderSecretService({

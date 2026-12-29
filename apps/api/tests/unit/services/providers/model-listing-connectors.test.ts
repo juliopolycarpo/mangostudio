@@ -126,6 +126,28 @@ describe('listModels with several connectors', () => {
     expect(entry.provider.isModelListIncomplete?.(userId)).toBe(false);
   });
 
+  it.each(PROVIDERS)('names which $type connector lists each model', async (entry) => {
+    const vendor = createFakeKeyedVendor({
+      [`named-first-${entry.type}`]: ['of-both', 'of-first'],
+      [`named-second-${entry.type}`]: ['of-both', 'of-second'],
+    });
+    globalThis.fetch = vendor.fetch;
+    const userId = await insertConnectors(entry, {
+      'named-first': `named-first-${entry.type}`,
+      'named-second': `named-second-${entry.type}`,
+    });
+
+    const listed = (await entry.provider.listModels(userId))
+      .filter(({ modelId }) => modelId.startsWith('of-'))
+      .map(({ modelId, connectorIds }) => [modelId, [...(connectorIds ?? [])].sort()]);
+
+    expect(listed).toEqual([
+      ['of-both', [`named-first-${userId}`, `named-second-${userId}`]],
+      ['of-first', [`named-first-${userId}`]],
+      ['of-second', [`named-second-${userId}`]],
+    ]);
+  });
+
   it('asks an endpoint once when two connectors have the same key', async () => {
     const vendor = createFakeKeyedVendor({ 'shared-key': ['listed'] });
     globalThis.fetch = vendor.fetch;
@@ -134,7 +156,14 @@ describe('listModels with several connectors', () => {
       'same-second': 'shared-key',
     });
 
-    expect(await listedIds(openAICompatibleProvider, userId)).toEqual(['listed']);
+    const [model, ...others] = await openAICompatibleProvider.listModels(userId);
+
+    expect(others).toEqual([]);
+    expect(model?.modelId).toBe('listed');
+    expect([...(model?.connectorIds ?? [])].sort()).toEqual([
+      `same-first-${userId}`,
+      `same-second-${userId}`,
+    ]);
     expect(vendor.requestedKeys).toEqual(['shared-key']);
   });
 

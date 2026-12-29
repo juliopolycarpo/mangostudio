@@ -58,6 +58,7 @@ export function ConnectorsSettings({ modelCatalog, reloadModelCatalog }: Connect
     errorRequired: s.errorRequired,
     baseUrlRequired: s.baseUrlRequired,
     addError: s.failedToAdd,
+    keyCheckErrors: s.keyCheckErrors,
     onSuccess: handleAdded,
   });
 

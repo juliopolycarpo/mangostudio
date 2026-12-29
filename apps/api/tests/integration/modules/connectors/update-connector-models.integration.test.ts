@@ -7,6 +7,7 @@ import { getDb } from '../../../../src/db/database';
 import { removeConnector } from '../../../../src/modules/connectors/application/remove-connector';
 import { updateConnectorModels } from '../../../../src/modules/connectors/application/update-connector-models';
 import { getUnifiedModelCatalog } from '../../../../src/services/providers/catalog';
+import { withModelCache } from '../../../../src/services/providers/core/model-cache';
 import { createProviderLifecycle } from '../../../../src/services/providers/core/provider-lifecycle';
 import { getProvider } from '../../../../src/services/providers/core/provider-registry';
 import { createProviderSecretService } from '../../../../src/services/providers/core/secret-service';
@@ -192,6 +193,32 @@ describe('updateConnectorModels', () => {
       );
     } finally {
       await getDb().deleteFrom('secret_metadata').where('name', '=', 'added-by-hand').execute();
+    }
+  });
+
+  it('reads the model list again for a key added to config.toml', async () => {
+    const reader = await insertTestUser();
+    const listed = [LISTED_MODEL];
+    const cachedList = withModelCache(() => Promise.resolve([...listed]), {
+      ttl: 3_600_000,
+      fallback: [],
+    });
+    installProvider({
+      ...getProvider('openai'),
+      ...lifecycle,
+      listModels: cachedList,
+      invalidateModelCache: cachedList.invalidate,
+    });
+    await getUnifiedModelCatalog(reader.id);
+
+    listed.push({ ...LISTED_MODEL, modelId: 'model-of-the-new-key' });
+    await syncConfigFile(reader.id, '[openai_api_keys]\nnew-by-hand = "sk-live-new-by-hand"\n');
+
+    try {
+      const { discoveredTextModels } = await getUnifiedModelCatalog(reader.id);
+      expect(discoveredTextModels.map((model) => model.modelId)).toContain('model-of-the-new-key');
+    } finally {
+      await getDb().deleteFrom('secret_metadata').where('name', '=', 'new-by-hand').execute();
     }
   });
 

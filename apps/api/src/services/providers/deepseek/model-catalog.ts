@@ -92,7 +92,7 @@ export async function fetchDeepSeekModels(params: {
       });
 
       if (!response.ok) {
-        throw new DeepSeekApiError(`DeepSeek model listing failed (HTTP ${response.status}).`);
+        throw new DeepSeekApiError(response.status);
       }
 
       const payload = (await response.json()) as DeepSeekModelListResponse;
@@ -115,8 +115,8 @@ export function getDeepSeekFallbackModels(): ModelInfo[] {
 }
 
 class DeepSeekApiError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
+  constructor(readonly status: number) {
+    super(`DeepSeek model listing failed (HTTP ${status}).`);
     this.name = 'DeepSeekApiError';
   }
 }
