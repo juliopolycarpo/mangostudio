@@ -11,7 +11,6 @@ import type { MangoConfig } from '../../src/lib/config';
 export function makeMangoConfig(overrides: Partial<MangoConfig> = {}): MangoConfig {
   return {
     server: { host: 'localhost', port: 3001, publicUrl: '', allowedOrigins: [] },
-    frontend: { host: 'localhost', port: 5173 },
     database: { path: '/data/db.sqlite' },
     uploads: { dir: '/data/uploads' },
     images: { dir: '/data/images' },
