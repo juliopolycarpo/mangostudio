@@ -5029,6 +5029,7 @@ export const messages = {
         'sequence-gap': 'Parte do fluxo do agente se perdeu, então este registro está incompleto.',
         'limit-exceeded': 'Este turno passou do limite de tamanho e foi interrompido.',
         'consent-revoked': 'O dono da máquina retirou a permissão para agentes externos.',
+        'disclosure-withdrawn': 'Você retirou o aceite do aviso deste agente.',
         'session-lost': 'A máquina não tem mais a sessão deste turno.',
       },
     },
