@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { GitRepoState } from '@mangostudio/shared/git';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { createElement, Fragment } from 'react';
 
 import type { RealtimeTopicListener } from '@/lib/realtime/realtime-client';
 
-import { act, renderHook, waitFor } from '../../support/harness/render';
+import { act, render, renderHook, waitFor } from '../../support/harness/render';
 import { setTestSession } from '../../support/setup/auth-client-stub';
 
 const mocks = {
@@ -94,6 +95,40 @@ describe('useGitRealtimeInvalidation', () => {
 
     unmount();
     expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * The cache reports a change while the component that caused it is still
+   * rendering. Passing that straight to React updates this hook's component in
+   * the middle of another one's render, which React reports as an error.
+   */
+  it('does not update its component while another one is rendering', async () => {
+    const errors = jest.spyOn(console, 'error');
+    const Subscriber = () => {
+      useGitRealtimeInvalidation('chat-1');
+      return null;
+    };
+    const Writer = ({ write }: { write: boolean }) => {
+      const queryClient = useQueryClient();
+      if (write) {
+        queryClient.setQueryData(['git-state', 'chat-1'], {
+          ...repoState,
+          repoKey: 'a'.repeat(64),
+        });
+      }
+      return null;
+    };
+    const tree = (write: boolean) =>
+      createElement(Fragment, null, createElement(Subscriber), createElement(Writer, { write }));
+    const view = render(tree(false));
+
+    view.rerender(tree(true));
+
+    await waitFor(() =>
+      expect(mocks.subscribe).toHaveBeenCalledWith(`repo:${'a'.repeat(64)}`, expect.any(Function))
+    );
+    expect(errors.mock.calls.flat().join(' ')).not.toContain('while rendering a different');
+    errors.mockRestore();
   });
 
   /**
