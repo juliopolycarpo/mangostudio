@@ -24,6 +24,8 @@ interface NativeCaseRecord {
 
 export interface NativeLaneResult {
   readonly id: string;
+  /** Whether the lane left any output or report. A lane that never started left neither. */
+  readonly ran: boolean;
   readonly files: readonly string[];
   readonly cases: readonly NativeCaseRecord[];
   readonly recaps: readonly NativeCaseRecord[];
@@ -424,8 +426,18 @@ export function parseNativeTestLog(
       }
       return {
         id: lane.id,
+        ran:
+          report !== undefined ||
+          lane.files.size > 0 ||
+          lane.cases.length > 0 ||
+          lane.summaries.length > 0,
         files: [...junitFiles],
-        cases,
+        // A lane that died before writing its report still names its failures in the log.
+        // Root is excluded: its tooling tests print failing reporter fixtures there.
+        cases:
+          !report && lane.id !== 'root'
+            ? lane.cases.filter((testCase) => testCase.outcome === 'failed')
+            : cases,
         recaps: [],
         summary: report ? { tests: report.tests, files: junitFiles.size } : null,
         errors: lane.id === 'root' ? errors.filter((error) => !error.startsWith('line ')) : errors,
@@ -448,7 +460,8 @@ export function parseNativeTestLog(
       errors.push('Failing testcase outcomes recorded');
     if (lane.cases.some((testCase) => testCase.file === null))
       errors.push('Testcase emitted without a file record');
-    return { id: lane.id, files, cases: lane.cases, recaps: lane.recaps, summary, errors };
+    const ran = files.length > 0 || lane.cases.length > 0 || lane.summaries.length > 0;
+    return { id: lane.id, ran, files, cases: lane.cases, recaps: lane.recaps, summary, errors };
   });
 }
 

@@ -6,8 +6,10 @@
 //     Native run only. Writes `skip=true|false` to GITHUB_OUTPUT: a scheduled run is skipped
 //     when main still sits at the commit the last successful scheduled run qualified.
 //   bun ./scripts/ci/native-platform-watch.ts report --watch <name> --results "<result> ..." [--dry-run] [--rehearse failure|success]
+//       [--receipts <directory>]
 //     Opens, comments on or closes that watch's issue for the run's job results,
-//     which are `needs.*.result` joined by spaces.
+//     which are `needs.*.result` joined by spaces. With --receipts (the native run) the report
+//     also names the failing tests, the lanes that did not run and which failures are new.
 //
 // Reads GITHUB_REPOSITORY, GITHUB_TOKEN, GITHUB_EVENT_NAME, GITHUB_SHA,
 // GITHUB_REF, GITHUB_RUN_ID and GITHUB_SERVER_URL from the Actions environment.
@@ -22,6 +24,7 @@ import {
   WATCHES,
   type WatchName,
 } from './native-watch/decide';
+import { readNativeJobOutcomes } from './native-watch/failures';
 
 export type WatchCommand =
   | { readonly kind: 'gate' }
@@ -31,9 +34,11 @@ export type WatchCommand =
       readonly results: readonly string[];
       readonly dryRun: boolean;
       readonly rehearsal?: 'failure' | 'success';
+      /** Directory holding the native jobs' receipts, to name what broke. */
+      readonly receipts?: string;
     };
 
-const USAGE = `gate | report --watch ${Object.keys(WATCHES).join('|')} --results "<result> ..." [--dry-run] [--rehearse failure|success]`;
+const USAGE = `gate | report --watch ${Object.keys(WATCHES).join('|')} --results "<result> ..." [--dry-run] [--rehearse failure|success] [--receipts <directory>]`;
 
 /**
  * Parse the command line; any other shape is refused before network access.
@@ -47,10 +52,12 @@ export function parseWatchArguments(args: readonly string[]): WatchCommand {
     let results: string[] = [];
     let dryRun = false;
     let rehearsal: 'failure' | 'success' | undefined;
+    let receipts: string | undefined;
     for (let index = 0; index < rest.length; index++) {
       const flag = rest[index];
       if (flag === '--dry-run') dryRun = true;
       else if (flag === '--watch' && rest[index + 1] !== undefined) watch = rest[++index];
+      else if (flag === '--receipts' && rest[index + 1] !== undefined) receipts = rest[++index];
       else if (flag === '--results' && rest[index + 1] !== undefined) {
         results = rest[++index].split(/\s+/).filter(Boolean);
       } else if (flag === '--rehearse' && rest[index + 1] !== undefined) {
@@ -66,7 +73,7 @@ export function parseWatchArguments(args: readonly string[]): WatchCommand {
     if (watch === undefined || !isWatchName(watch) || results.length === 0) {
       throw new Error(`Invalid arguments ${JSON.stringify(args)}; expected ${USAGE}`);
     }
-    return { kind: 'report', watch, results, dryRun, rehearsal };
+    return { kind: 'report', watch, results, dryRun, rehearsal, receipts };
   }
   throw new Error(`Invalid arguments ${JSON.stringify(args)}; expected ${USAGE}`);
 }
@@ -105,6 +112,8 @@ async function main(): Promise<void> {
     results: command.results,
     dryRun: command.dryRun,
     rehearsal: command.rehearsal,
+    outcomes:
+      command.receipts === undefined ? undefined : await readNativeJobOutcomes(command.receipts),
   });
 }
 

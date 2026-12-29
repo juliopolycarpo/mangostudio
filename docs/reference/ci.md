@@ -532,6 +532,14 @@ alone. GitHub also cancels a job it found no runner for, which happens to macOS 
 are the only failing jobs, the run stays red but the report only logs a warning, because no
 check failed and none passed.
 
+The native report also names what broke. Each native job uploads its `receipt.json` as a
+separate `native-receipt-*` artifact, which the `report` job downloads. For every failing job it
+lists up to 20 failing tests (new ones first) with a count of the rest, the lanes that did not
+run and the lanes without a complete result. A failure is marked new when the previous report had
+a complete result for its lane and did not list it; the comparison reads a hidden line in that
+report, so nothing is stored elsewhere. Names are printed inside code spans, where GitHub renders
+no mention or link. A job with no readable receipt is listed as such.
+
 Only scheduled runs and native rehearsals write an issue; any other manual dispatch reports
 nothing, so a branch never leaves an issue behind. The native qualification's `workflow_dispatch`
 accepts `dry_run` (log the issue action only) and `rehearse` (`failure` or `success`: skip
