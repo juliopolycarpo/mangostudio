@@ -342,6 +342,9 @@ function PreviewStep({
   return (
     <div className="space-y-3">
       <h4 className="text-sm font-semibold text-fg">{s.portability.reviewTitle}</h4>
+      {entries.some((entry) => entry.status === 'ready' && entry.transport === 'stdio') && (
+        <Callout tone="warning">{s.portability.stdioTrustWarning}</Callout>
+      )}
       {entries.map((entry, index) => {
         const state = decisions[entry.key];
         if (!state) return null;
@@ -356,8 +359,12 @@ function PreviewStep({
                   <span className="text-sm font-semibold text-fg">{entry.name}</span>
                   {entry.transport && <Badge>{s.transports[entry.transport]}</Badge>}
                 </div>
-                <p className="truncate font-mono text-xs text-fg-muted">
-                  {entry.slug} · {entry.command ?? entry.url ?? entry.key}
+                {/* Whole, never cut: this is what the import lets run. */}
+                <p className="break-all font-mono text-xs text-fg-muted">
+                  {entry.slug} ·{' '}
+                  {entry.command === undefined
+                    ? (entry.url ?? entry.key)
+                    : [entry.command, ...(entry.args ?? [])].join(' ')}
                 </p>
               </div>
               <Select

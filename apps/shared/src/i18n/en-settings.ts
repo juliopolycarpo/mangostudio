@@ -925,6 +925,8 @@ export const messages: FeatureMessages<'settings'> = {
         previewFailed: 'Could not preview this configuration',
         applyFailed: 'Could not apply this configuration',
         reviewTitle: 'Review changes',
+        stdioTrustWarning:
+          'The commands below run as local processes with your user permissions. Only add servers you trust.',
         conflictsTitle: 'Conflicts',
         replacementTargetLabel: 'Server to replace',
         replacementTargetNone: 'No eligible server',

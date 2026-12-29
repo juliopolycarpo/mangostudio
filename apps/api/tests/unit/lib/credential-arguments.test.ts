@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 
-import { findCredentialArguments } from '../../../src/lib/credential-arguments';
+import {
+  findCredentialArguments,
+  HIDDEN_VALUE,
+  hideCredentialArguments,
+} from '../../../src/lib/credential-arguments';
 
 const SECRET = 'sk-value-sentinel';
 /** What a server such as mcp-remote expands from its own environment. */
@@ -183,5 +187,25 @@ describe('findCredentialArguments on hostile input', () => {
     findCredentialArguments([text, `x "${text}"`]);
 
     expect(performance.now() - started).toBeLessThan(5_000);
+  });
+});
+
+describe('hideCredentialArguments', () => {
+  it('replaces the words that hold a credential and keeps the others', () => {
+    expect(hideCredentialArguments('bunx', ['server', '--token', SECRET, '--fast'])).toEqual({
+      command: 'bunx',
+      args: ['server', '--token', HIDDEN_VALUE, '--fast'],
+    });
+  });
+
+  it('replaces a command that holds one itself', () => {
+    expect(hideCredentialArguments(`API_KEY=${SECRET} run`, [])).toEqual({
+      command: HIDDEN_VALUE,
+      args: [],
+    });
+  });
+
+  it('keeps the missing command of a server that has none', () => {
+    expect(hideCredentialArguments(null, [])).toEqual({ command: null, args: [] });
   });
 });

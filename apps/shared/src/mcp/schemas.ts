@@ -321,6 +321,8 @@ export const McpPortabilityPreviewEntrySchema = Type.Object({
   slug: Type.String(),
   transport: Type.Optional(McpTransportSchema),
   command: Type.Optional(Type.String()),
+  /** Present with `command` on a `ready` entry. A word that holds a credential is replaced. */
+  args: Type.Optional(Type.Array(Type.String())),
   url: Type.Optional(Type.String()),
   /** On or off as the source states it; absent when it does not say. */
   enabled: Type.Optional(Type.Boolean()),
