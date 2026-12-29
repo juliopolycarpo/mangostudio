@@ -83,17 +83,25 @@ export function WorkspaceRail({
     [chatId, settings, todos.length, workdir]
   );
   // Only what the person asked for, in this visit or an earlier one. While there is
-  // no such choice, or it is not on offer (todos not read yet), the first panel on
-  // offer stands in, and follows the list as it changes.
+  // no such choice, or it is not on offer (todos not read yet), another stands in.
   const [chosenPanelId, setChosenPanelId] = useState<WorkspacePanelId | null>(() =>
     readRailPanel(chatId)
   );
+  // The first panel on offer, picked again for a new folder. An agent's first todo adds a
+  // panel too, but must not take away the one somebody is working in.
+  const [standIn, setStandIn] = useState({ workdir, panelId: availablePanels[0]?.id });
+  const standInPanel = availablePanels.find((panel) => panel.id === standIn.panelId);
+  if (standIn.workdir !== workdir || (!standInPanel && availablePanels[0])) {
+    setStandIn({ workdir, panelId: availablePanels[0]?.id });
+  }
   // The previous panel, while its body stays up for one still loading. It is
   // released in a transition, so a chunk still on its way leaves that body on
   // screen instead of a spinner.
   const [heldPanelId, setHeldPanelId] = useState<WorkspacePanelId | null>(null);
   const activePanel =
-    availablePanels.find((panel) => panel.id === chosenPanelId) ?? availablePanels[0];
+    availablePanels.find((panel) => panel.id === chosenPanelId) ??
+    standInPanel ??
+    availablePanels[0];
   // The dock answers a click at once; the body follows once its chunk is in,
   // and the panel that was showing stays up until then (or the spinner, once
   // that takes longer than SLOW_PANEL_SWITCH_MS).

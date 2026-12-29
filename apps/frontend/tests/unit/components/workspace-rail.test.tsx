@@ -203,6 +203,28 @@ describe('WorkspaceRail', () => {
     expect(pressed()).toEqual(['Show Repository panel']);
   });
 
+  it('keeps the panel in use when the first todo brings one that comes before it', async () => {
+    const settings: typeof DEFAULT_WORKSPACE_SETTINGS.sidePanel = {
+      ...DEFAULT_WORKSPACE_SETTINGS.sidePanel,
+      panelOrder: ['todos', 'git'],
+    };
+    const todos = mocks.todos.splice(0);
+    try {
+      const view = renderRail({ settings });
+      await userEvent.setup().click(await screen.findByRole('button', { name: 'Stash' }));
+
+      mocks.todos.push(...todos);
+      view.rerender(
+        <WorkspaceRail chatId="chat-1" workdir="/srv/projects/mango" settings={settings} />
+      );
+
+      expect(screen.getByRole('button', { name: 'Show Task list panel' })).toBeVisible();
+      expect(screen.getByRole('dialog', { name: 'Stash changes' })).toBeVisible();
+    } finally {
+      mocks.todos.splice(0, mocks.todos.length, ...todos);
+    }
+  });
+
   // The current-item mark says "this panel is open". Folded down to the dock,
   // nothing is open, and a mark on whichever panel happened to be selected read
   // as a choice the person never made.
