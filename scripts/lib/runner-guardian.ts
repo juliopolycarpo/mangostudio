@@ -76,8 +76,11 @@ export type GuardianCommand =
   | { readonly op: 'done'; readonly pid: number }
   | { readonly op: 'stopping' };
 
-/** Bun's orphan policy rides into children in this variable; see {@link launchGuardian}. */
+/** Bun's orphan policy rides into children in this variable; see {@link guardianEnvironment}. */
 const BUN_ORPHAN_POLICY_ENV = 'BUN_FEATURE_FLAG_NO_ORPHANS';
+
+/** Where Bun keeps transpiled sources; `0` keeps none. See {@link guardianEnvironment}. */
+const BUN_TRANSPILER_CACHE_ENV = 'BUN_RUNTIME_TRANSPILER_CACHE_PATH';
 
 /** The line the guardian program prints on stdout once it ignores the cancelling signals. */
 export const GUARDIAN_READY = 'guardian ready';
@@ -387,12 +390,28 @@ export class GuardianLink {
 }
 
 /**
+ * The runner's environment with two of Bun's habits switched off:
+ *
+ *   - The orphan policy: a Bun started with `--no-orphans` ends when its parent
+ *     does, which is exactly when the guardian has work to do.
+ *   - The transpiler cache under `HOME`: a guardian that is slow to start would
+ *     write it after the runner has ended, and so bring back a temporary home
+ *     that its owner has just removed.
+ *
+ * @example
+ * guardianEnvironment(process.env);
+ */
+export function guardianEnvironment(
+  env: Readonly<Record<string, string | undefined>>
+): Record<string, string | undefined> {
+  return { ...env, [BUN_ORPHAN_POLICY_ENV]: '0', [BUN_TRANSPILER_CACHE_ENV]: '0' };
+}
+
+/**
  * Starts the guardian as a process of its own and returns the runner's end of
  * its pipe. `detached` makes it a session leader. Its stdio is detached: a
  * guardian holding the runner's stdout open would stall `bun run x | tee` until
- * it ended. The orphan policy is switched off for it: a Bun started with
- * `--no-orphans` ends when its parent does, which is exactly when the guardian
- * has work to do.
+ * it ended.
  *
  * @example
  * const channel = launchGuardian(5_000);
@@ -406,7 +425,7 @@ export function launchGuardian(graceMs: number): GuardianChannel {
       stdin: 'pipe',
       stdout: 'ignore',
       stderr: 'ignore',
-      env: { ...process.env, [BUN_ORPHAN_POLICY_ENV]: '0' },
+      env: guardianEnvironment(process.env),
       detached: true,
     }
   );
