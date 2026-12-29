@@ -509,8 +509,9 @@ with another ref). The Rust build caches on `main` follow a different policy; se
 ## Native Bun qualification
 
 `.github/workflows/native-bun-qualification.yml` runs the complete
-`bun run check` and `bun run test` commands on hosted Linux, macOS and Windows
-x64 runners. Changes to the qualification producer or workflow-analysis tools
+`bun run check`, `bun run test --unit` and `bun run test --integration` commands on hosted
+Linux, macOS and Windows x64 runners. The two test commands cover what `bun run test` runs and
+are separate so that a failed unit phase cannot hide the integration results. Changes to the qualification producer or workflow-analysis tools
 run both the untouched PR base and the candidate. Other PRs retain the existing
 CI gates without repeating these full native suites.
 
@@ -530,6 +531,14 @@ as GitHub wrote it; a run cancelled by a person skips the report step and leaves
 alone. GitHub also cancels a job it found no runner for, which happens to macOS jobs. When those
 are the only failing jobs, the run stays red but the report only logs a warning, because no
 check failed and none passed.
+
+The native report also names what broke. Each native job uploads its `receipt.json` as a
+separate `native-receipt-*` artifact, which the `report` job downloads. For every failing job it
+lists up to 20 failing tests (new ones first) with a count of the rest, the lanes that did not
+run and the lanes without a complete result. A failure is marked new when the previous report had
+a complete result for its lane and did not list it; the comparison reads a hidden line in that
+report, so nothing is stored elsewhere. Names are printed inside code spans, where GitHub renders
+no mention or link. A job with no readable receipt is listed as such.
 
 Only scheduled runs and native rehearsals write an issue; any other manual dispatch reports
 nothing, so a branch never leaves an issue behind. The native qualification's `workflow_dispatch`
@@ -593,8 +602,10 @@ verdict its command line gave. A bounded native Windows probe gate
 checks orphan, pipe, PID reuse and crash behavior before full qualification.
 
 Baseline failures remain visible in the receipts and logs. Candidate failures
-fail the job. A check failure still permits the complete test command to run,
-so workflow-tool setup cannot hide test failures. Hosted native results cover
+fail the job. A check failure still permits both test commands to run, and a unit
+failure still permits the integration command, so neither can hide later test
+failures. The unit command has 900 s and the integration command 600 s, both
+inside the producer's 55-minute bound. Hosted native results cover
 these producers and their observed process settlement; interactive Ctrl-C,
 local hardware and live vendors require their own evidence.
 

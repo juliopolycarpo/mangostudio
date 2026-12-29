@@ -507,6 +507,26 @@ describe('authoritative worker evidence', () => {
     ).toContain('9 filtered testcases');
   });
 
+  test('keeps the logged failures of a worker lane that wrote no report', () => {
+    const log = [
+      '//:test:scripts:workers: (fail) quoted fixture',
+      '@mangostudio/api:test:unit: ::group::tests\\unit\\modules\\environments\\runtime-slot-scripts.test.ts:',
+      '@mangostudio/api:test:unit: (pass) slots > resolves [1.00ms]',
+      '@mangostudio/api:test:unit: (fail) slots > reports a busy index [1.00ms]',
+    ].join('\n');
+    const [rootLane, api, protocol] = parseNativeTestLog(log, workerInventory, {});
+    expect(api.cases).toEqual([
+      {
+        line: 4,
+        file: overlap,
+        name: 'slots > reports a busy index',
+        outcome: 'failed',
+      },
+    ]);
+    expect(rootLane.cases).toEqual([]);
+    expect([rootLane.ran, api.ran, protocol.ran]).toEqual([true, true, false]);
+  });
+
   test('retains merged worker XML and raw output separately from coverage', async () => {
     const source = await producerFixture();
     const out = join(source.root, 'receipts');
@@ -523,7 +543,7 @@ describe('authoritative worker evidence', () => {
       'temporary report'
     );
     await fixtureFile(source.root, '.turbo/turbo-test-workers.log', 'raw worker output');
-    await fixtureFile(out, 'logs/test.log', workerLog());
+    await fixtureFile(out, 'logs/test-unit.log', workerLog());
     const evidence = await collectNativeTestEvidence(source.root, out, workerInventory);
     expect(evidence.complete).toBe(true);
     expect(evidence.lanes[0].files).not.toContain('scripts/coverage-only.test.ts');

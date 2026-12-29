@@ -3,6 +3,7 @@
 // `main` moved since the last green one. Network access goes through `NativeWatchApi`.
 
 import type { NativeWatchApi, TrackingIssue, WorkflowJobResult } from './api';
+import { describeNativeFailures, type NativeJobOutcome } from './failures';
 
 const NATIVE_WORKFLOW_FILE = 'native-bun-qualification.yml';
 const BOT_LOGIN = 'github-actions[bot]';
@@ -120,6 +121,8 @@ export interface ReportOptions {
   event: string;
   /** Log every mutation instead of performing it. */
   dryRun: boolean;
+  /** What the native jobs' receipts hold; undefined for a watch that has no receipts. */
+  outcomes?: readonly NativeJobOutcome[];
   /** Pretend the run failed or passed without native jobs, to exercise the issue paths. */
   rehearsal?: 'failure' | 'success';
   log?: (line: string) => void;
@@ -143,13 +146,31 @@ function failingJobLines(options: ReportOptions, failed: readonly WorkflowJobRes
   );
 }
 
-function issueBody(options: ReportOptions, failing: readonly string[]): string {
+/** The failing tests of each failing job; `previousReport` is what new failures are told from. */
+function brokenTestLines(
+  options: ReportOptions,
+  failed: readonly WorkflowJobResult[],
+  previousReport?: string
+): string[] {
+  const { outcomes } = options;
+  if (outcomes === undefined) return [];
+  // The sources and report jobs have no receipt to look for.
+  const native = failed.map((job) => job.name).filter((name) => name.startsWith('Native '));
+  return native.length ? describeNativeFailures(native, outcomes, previousReport) : [];
+}
+
+function issueBody(
+  options: ReportOptions,
+  failing: readonly string[],
+  broken: readonly string[]
+): string {
   return [
     trackingMarker(options.watch, options.ref),
     `The scheduled ${WATCHES[options.watch].subject} failed on \`${branchName(options.ref)}\` at \`${options.sha}\`.`,
     '',
     'Failing jobs:',
     ...(failing.length > 0 ? failing : ['- none reported; read the run for the failing step']),
+    ...broken,
     '',
     `Run: ${options.runUrl}`,
     '',
@@ -220,7 +241,7 @@ export async function reportScheduledResult(options: ReportOptions): Promise<voi
     await act(`open an issue "${title}" for ${failing.join(' ') || 'an unnamed failure'}`, () =>
       options.api.createIssue({
         title,
-        body: issueBody(options, failing),
+        body: issueBody(options, failing, brokenTestLines(options, failed)),
         labels: ISSUE_LABELS,
       })
     );
@@ -228,10 +249,16 @@ export async function reportScheduledResult(options: ReportOptions): Promise<voi
   }
   // A re-run of the same workflow run must not repeat its own report. The run
   // that opened the issue names its URL in the issue body, not in a comment.
-  const comments = await options.api.listIssueCommentBodies(existing.number);
-  if ([existing.body, ...comments].some((text) => namesRun(text, options.runUrl))) {
+  const comments = await options.api.listIssueComments(existing.number);
+  const bodies = comments.map((comment) => comment.body);
+  if ([existing.body, ...bodies].some((text) => namesRun(text, options.runUrl))) {
     return log(`issue #${existing.number} already names ${options.runUrl}`);
   }
+  // Only the workflow's own reports are compared against: anyone can write a comment.
+  const previousReport = [
+    existing.body,
+    ...comments.filter((comment) => comment.author === BOT_LOGIN).map((comment) => comment.body),
+  ].findLast((text) => /^Run: /m.test(text));
   await act(`comment on open issue #${existing.number}`, () =>
     options.api.commentOnIssue(
       existing.number,
@@ -240,6 +267,7 @@ export async function reportScheduledResult(options: ReportOptions): Promise<voi
         '',
         'Failing jobs:',
         ...(failing.length > 0 ? failing : ['- none reported; read the run for the failing step']),
+        ...brokenTestLines(options, failed, previousReport),
         '',
         `Run: ${options.runUrl}`,
       ].join('\n')

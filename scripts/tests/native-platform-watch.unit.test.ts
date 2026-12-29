@@ -105,7 +105,7 @@ describe('reportScheduledResult', () => {
     await report(api, { runId: 8, runUrl: 'https://github.com/owner/repo/actions/runs/8' });
     expect(api.calls.filter((call) => call.startsWith('create'))).toHaveLength(1);
     expect(api.calls).toContain('comment #100');
-    expect(api.comments.get(100)?.[0]).toContain('actions/runs/8');
+    expect(api.comments.get(100)?.[0].body).toContain('actions/runs/8');
   });
 
   test('reporting the same run twice does not repeat its comment', async () => {
@@ -130,7 +130,7 @@ describe('reportScheduledResult', () => {
     await report(api, { runId: 70, runUrl: 'https://github.com/owner/repo/actions/runs/70' });
     await report(api);
     expect(api.calls.filter((call) => call.startsWith('comment'))).toHaveLength(2);
-    expect(api.comments.get(100)?.[1]).toContain(`Run: ${RUN_URL}`);
+    expect(api.comments.get(100)?.[1].body).toContain(`Run: ${RUN_URL}`);
   });
 
   test('a green run comments on and closes the open issue', async () => {
@@ -505,7 +505,7 @@ describe('GithubNativeWatchApi', () => {
 
     test('a comment listing that is not an array names the issue, the page and the body', async () => {
       const { api } = fixture([{ status: 200, body: { message: 'Not Found' } }]);
-      await expect(api.listIssueCommentBodies(7)).rejects.toThrow(
+      await expect(api.listIssueComments(7)).rejects.toThrow(
         'Invalid GET /issues/7/comments page 1; expected a JSON array | received {"message":"Not Found"}'
       );
     });

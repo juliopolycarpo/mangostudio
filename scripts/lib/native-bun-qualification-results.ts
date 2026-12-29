@@ -24,6 +24,8 @@ interface NativeCaseRecord {
 
 export interface NativeLaneResult {
   readonly id: string;
+  /** Whether the lane left any output or report. A lane that never started left neither. */
+  readonly ran: boolean;
   readonly files: readonly string[];
   readonly cases: readonly NativeCaseRecord[];
   readonly recaps: readonly NativeCaseRecord[];
@@ -60,6 +62,26 @@ const EXPECTED_LANES = [
     'test:integration',
   ],
 ] as const;
+
+/**
+ * The test commands the producer runs, in order. They are separate so that a failed unit phase,
+ * which stops `bun run test` before integration, cannot hide the integration results.
+ */
+export const NATIVE_TEST_COMMANDS = [
+  { label: 'test-unit', command: ['bun', 'run', 'test', '--unit'], timeoutSeconds: 900 },
+  {
+    label: 'test-integration',
+    command: ['bun', 'run', 'test', '--integration'],
+    timeoutSeconds: 600,
+  },
+] as const;
+
+type NativeTestLabel = (typeof NATIVE_TEST_COMMANDS)[number]['label'];
+
+/** The command whose log holds a lane's output. */
+function laneCommand(lane: NativeTestLane): NativeTestLabel {
+  return lane.id.endsWith('-integration') ? 'test-integration' : 'test-unit';
+}
 
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, 'g');
@@ -313,7 +335,7 @@ export function isLaneErrorLine(body: string): boolean {
  * Preserve case/file records and reject a missing, truncated, or narrowed lane.
  * Worker lanes count from their merged JUnit report, retaining lane overlap and case
  * outcomes: root tooling tests print reporter fixtures into the log.
- * @example parseNativeTestLog(await Bun.file('/out/logs/test.log').text(), inventory, { root });
+ * @example parseNativeTestLog(await Bun.file('/out/logs/test-unit.log').text(), inventory, { root });
  */
 export function parseNativeTestLog(
   log: string,
@@ -404,8 +426,18 @@ export function parseNativeTestLog(
       }
       return {
         id: lane.id,
+        ran:
+          report !== undefined ||
+          lane.files.size > 0 ||
+          lane.cases.length > 0 ||
+          lane.summaries.length > 0,
         files: [...junitFiles],
-        cases,
+        // A lane that died before writing its report still names its failures in the log.
+        // Root is excluded: its tooling tests print failing reporter fixtures there.
+        cases:
+          !report && lane.id !== 'root'
+            ? lane.cases.filter((testCase) => testCase.outcome === 'failed')
+            : cases,
         recaps: [],
         summary: report ? { tests: report.tests, files: junitFiles.size } : null,
         errors: lane.id === 'root' ? errors.filter((error) => !error.startsWith('line ')) : errors,
@@ -428,7 +460,8 @@ export function parseNativeTestLog(
       errors.push('Failing testcase outcomes recorded');
     if (lane.cases.some((testCase) => testCase.file === null))
       errors.push('Testcase emitted without a file record');
-    return { id: lane.id, files, cases: lane.cases, recaps: lane.recaps, summary, errors };
+    const ran = files.length > 0 || lane.cases.length > 0 || lane.summaries.length > 0;
+    return { id: lane.id, ran, files, cases: lane.cases, recaps: lane.recaps, summary, errors };
   });
 }
 
@@ -484,13 +517,19 @@ export async function collectNativeTestEvidence(
       errors.push(`Worker JUnit evidence unavailable for ${lane.id}: ${String(error)}`);
     }
   }
-  let log = '';
-  try {
-    log = await readFile(join(out, 'logs/test.log'), 'utf8');
-  } catch (error) {
-    errors.push(`Test log unavailable: ${String(error)}`);
+  const parsed = new Map<string, NativeLaneResult>();
+  for (const { label } of NATIVE_TEST_COMMANDS) {
+    const selected = inventory.filter((lane) => laneCommand(lane) === label);
+    if (!selected.length) continue;
+    let log = '';
+    try {
+      log = await readFile(join(out, `logs/${label}.log`), 'utf8');
+    } catch (error) {
+      errors.push(`Test log unavailable for ${label}: ${String(error)}`);
+    }
+    for (const lane of parseNativeTestLog(log, selected, workerJunit)) parsed.set(lane.id, lane);
   }
-  const lanes = parseNativeTestLog(log, inventory, workerJunit);
+  const lanes = inventory.flatMap((lane) => parsed.get(lane.id) ?? []);
   errors.push(...lanes.flatMap((lane) => lane.errors.map((error) => `${lane.id}: ${error}`)));
   return { inventory, lanes, junit, errors, complete: errors.length === 0 };
 }

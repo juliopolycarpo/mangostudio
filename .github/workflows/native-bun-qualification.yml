@@ -216,6 +216,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      # The report job names what broke from this file alone: the full evidence of one host
+      # unpacks to more than a gigabyte.
+      - name: Upload the receipt for the tracking issue
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-receipt-${{ matrix.source.name }}-${{ matrix.os }}-attempt-${{ github.run_attempt }}
+          path: evidence/receipt.json
+          retention-days: 14
+
   report:
     name: Report scheduled native result
     needs: [sources, qualify]
@@ -223,7 +233,7 @@ jobs:
     # branch would leave an issue nobody closes. A skipped scheduled run has no verdict.
     if: ${{ always() && needs.sources.outputs.skip != 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.rehearse != '')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 11
     permissions:
       contents: read
       actions: read # name the failing jobs of this run
@@ -236,6 +246,16 @@ jobs:
 
       - uses: $/.github/actions/setup-bun
 
+      # Without the receipts the report still goes out, with the job names only.
+      - name: Download the receipts of this run
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-receipt-candidate-*
+          path: ${{ runner.temp }}/native-receipts
+
       # A job that hits its timeout is reported as cancelled and must be reported; a run
       # cancelled by a person makes cancelled() true and is left alone.
       - name: Open, update or close the tracking issue
@@ -245,8 +265,9 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           DRY_RUN: ${{ inputs.dry_run }}
           REHEARSE: ${{ inputs.rehearse }}
+          RECEIPTS: ${{ runner.temp }}/native-receipts
         run: |
-          args=(report --watch native --results "$RESULTS")
+          args=(report --watch native --results "$RESULTS" --receipts "$RECEIPTS")
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           if [ -n "$REHEARSE" ]; then args+=(--rehearse "$REHEARSE"); fi
           bun scripts/ci/native-platform-watch.ts "${args[@]}"

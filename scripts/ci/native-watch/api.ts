@@ -17,6 +17,11 @@ export interface TrackingIssue {
   readonly author: string;
 }
 
+export interface IssueComment {
+  readonly body: string;
+  readonly author: string;
+}
+
 export interface WorkflowJobResult {
   readonly name: string;
   /** GitHub's conclusion; null while the job is still running (the reporting job itself). */
@@ -31,7 +36,7 @@ export interface NativeWatchApi {
   listJobs(runId: number): Promise<WorkflowJobResult[]>;
   /** Open issues carrying `label`, pull requests excluded, every page read. */
   listOpenIssues(label: string): Promise<TrackingIssue[]>;
-  listIssueCommentBodies(issueNumber: number): Promise<string[]>;
+  listIssueComments(issueNumber: number): Promise<IssueComment[]>;
   createIssue(issue: { title: string; body: string; labels: readonly string[] }): Promise<number>;
   commentOnIssue(issueNumber: number, body: string): Promise<void>;
   closeIssue(issueNumber: number): Promise<void>;
@@ -41,7 +46,8 @@ const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
 
 /**
- * Per-attempt timeout. The gate and report jobs have 9 minutes, of which Bun
+ * Per-attempt timeout. The gate and report jobs leave 9 minutes for checkout, Bun
+ * setup and the script (the native report adds 2 for its download), of which Bun
  * setup may take four, and a failed attempt costs its whole timeout. With the
  * standard policy (60 s of waiting, 5 s at the least per retry) a run makes at
  * most 12 retried attempts plus one final one, so every request chain ends in
@@ -188,11 +194,16 @@ export class GithubNativeWatchApi implements NativeWatchApi {
     });
   }
 
-  async listIssueCommentBodies(issueNumber: number): Promise<string[]> {
+  async listIssueComments(issueNumber: number): Promise<IssueComment[]> {
     const entries = await this.pages(`/issues/${issueNumber}/comments`);
-    return entries.map((entry) =>
-      isJsonRecord(entry) && typeof entry.body === 'string' ? entry.body : ''
-    );
+    return entries.map((entry) => {
+      const comment = isJsonRecord(entry) ? entry : {};
+      const user = isJsonRecord(comment.user) ? comment.user.login : undefined;
+      return {
+        body: typeof comment.body === 'string' ? comment.body : '',
+        author: typeof user === 'string' ? user : '',
+      };
+    });
   }
 
   async createIssue(issue: {
