@@ -33,7 +33,7 @@ import { useExternalDisclosures } from '@/features/external-agents/useExternalDi
 import { useExternalWorkspaceTrust } from '@/features/external-agents/useExternalWorkspaceTrust';
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
-import { formatMessage } from '@/lib/i18n-format';
+import { formatDateTime, formatMessage } from '@/lib/i18n-format';
 import { ICON_LG } from '@/lib/icon-sizes';
 
 export function ExternalAgentSettingsPage() {
@@ -222,5 +222,5 @@ function DisclosureRow({ targetId, acknowledgedAt, locale, busy, onRevoke }: Dis
 function formatAcknowledgedAt(value: number, locale: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  return formatDateTime(date, locale);
 }

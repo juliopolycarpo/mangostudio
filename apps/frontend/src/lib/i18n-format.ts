@@ -54,6 +54,23 @@ export function formatClockTime(timestampMs: number, locale: string): string {
   return formatter.format(timestampMs);
 }
 
+const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * "Nov 14, 2023, 10:13 PM" in English, the locale's medium date and short time,
+ * in the viewer's time zone. An invalid timestamp throws `Intl`'s RangeError,
+ * so a caller that can hold one checks it first.
+ *
+ * // Usage: formatDateTime(entry.timestamp, locale)
+ */
+export function formatDateTime(timestamp: number | Date, locale: string): string {
+  const cached = dateTimeFormatters.get(locale);
+  const formatter =
+    cached ?? new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  if (!cached) dateTimeFormatters.set(locale, formatter);
+  return formatter.format(timestamp);
+}
+
 const RELATIVE_UNITS: ReadonlyArray<readonly [Intl.RelativeTimeFormatUnit, number]> = [
   ['year', 365 * 24 * 60 * 60 * 1000],
   ['month', 30 * 24 * 60 * 60 * 1000],

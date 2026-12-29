@@ -11,7 +11,12 @@ import { join } from 'node:path';
 
 import { Glob } from 'bun';
 
-import { formatClockTime, formatMessage, formatRelativeTime } from '@/lib/i18n-format';
+import {
+  formatClockTime,
+  formatDateTime,
+  formatMessage,
+  formatRelativeTime,
+} from '@/lib/i18n-format';
 
 const SRC = join(import.meta.dir, '../../../src');
 
@@ -131,4 +136,39 @@ describe('formatRelativeTime', () => {
     expect(constructed).toBe(2);
     expect(formatRelativeTime(NOW - 5 * MINUTE, 'pt-BR', NOW)).toBe('há 5 minutos');
   });
+});
+
+const TIMESTAMP = 1_700_000_000_000;
+
+describe('formatDateTime', () => {
+  it('uses the selected language and clock convention across locale switches', () => {
+    const english = formatDateTime(TIMESTAMP, 'en');
+    const portuguese = formatDateTime(TIMESTAMP, 'pt-BR');
+
+    expect(english).toMatch(/^Nov \d{1,2}, 2023/);
+    expect(english).toMatch(/\d{1,2}:\d{2}\s(AM|PM)$/);
+    expect(portuguese).toMatch(/^\d{1,2} de nov\. de 2023/);
+    expect(portuguese).toMatch(/\d{2}:\d{2}$/);
+    expect(portuguese).not.toMatch(/AM|PM/);
+    expect(formatDateTime(TIMESTAMP, 'en')).toBe(english);
+  });
+
+  it('keeps the viewer timezone when selecting the language', () => {
+    const timezone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const expected = new Intl.DateTimeFormat('pt-BR', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: timezone,
+    }).format(TIMESTAMP);
+
+    expect(formatDateTime(TIMESTAMP, 'pt-BR')).toBe(expected);
+  });
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 8_640_000_000_000_001])(
+    'retains the Intl RangeError for invalid timestamp %s',
+    (timestamp) => {
+      expect(() => formatDateTime(timestamp, 'en')).toThrow(RangeError);
+      expect(() => formatDateTime(timestamp, 'pt-BR')).toThrow(RangeError);
+    }
+  );
 });
