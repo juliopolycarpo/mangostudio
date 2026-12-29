@@ -30,7 +30,7 @@ export async function enforceChatRetention(
     .select('messageId')
     .where('chatId', '=', chatId)
     .groupBy('messageId')
-    .orderBy((eb) => eb.fn.min('createdAt'))
+    // Row order, not `createdAt`: a clock set back would evict the newest turns first.
     .orderBy((eb) => eb.fn.min('id'))
     .execute();
   const excess = Math.max(0, messages.length - MAX_CHECKPOINT_MESSAGES_PER_CHAT);

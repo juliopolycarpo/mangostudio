@@ -189,6 +189,43 @@ describe('retention', () => {
     );
   });
 
+  it('evicts the turn stored first, also after the clock is set back', async () => {
+    const user = await insertTestUser();
+    const chat = await insertTestChat(user.id);
+    const messageIds: string[] = [];
+    // One past the 50 messages a chat keeps, each stamped earlier than the one before.
+    for (let index = 0; index < 51; index += 1) {
+      const messageId = fixtures.uuid();
+      messageIds.push(messageId);
+      await insertTestMessage(chat.id, { id: messageId, role: 'ai' });
+      await insertCheckpointRow(getDb(), {
+        chatId: chat.id,
+        messageId,
+        environmentId: 'local',
+        path: `/work/${index}.txt`,
+        op: 'edit',
+        beforeHash: null,
+        afterHash: 'a'.repeat(64),
+        movedTo: null,
+        blobKey: null,
+      });
+      await getDb()
+        .updateTable('file_checkpoints')
+        .set({ createdAt: 1_000 - index })
+        .where('messageId', '=', messageId)
+        .execute();
+    }
+
+    await enforceChatRetention(getDb(), chat.id, () => false);
+
+    const kept = await getDb()
+      .selectFrom('file_checkpoints')
+      .select('messageId')
+      .where('chatId', '=', chat.id)
+      .execute();
+    expect(kept.map((row) => row.messageId).sort()).toEqual(messageIds.slice(1).sort());
+  });
+
   it('tries a blob it could not remove again', async () => {
     const user = await insertTestUser();
     const chat = await insertTestChat(user.id);
