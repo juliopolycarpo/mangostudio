@@ -288,6 +288,7 @@ export const messages = {
       compactPending: 'Compactando…',
       compactedSuccess: 'Chat compactado',
       summarizedChatSuccess: 'Chat resumido iniciado',
+      summarizedChatReady: 'Chat resumido iniciado a partir de “{title}”',
       compactFailed: 'Falha ao compactar o chat',
       summarizedChatFailed: 'Falha ao iniciar o chat resumido',
     },

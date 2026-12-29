@@ -331,4 +331,36 @@ describe('McpComposerMenu', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     });
   });
+
+  it('keeps the focus on a prompt being loaded, so Escape still closes the menu', async () => {
+    scenario
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [BASE_SERVER] } })
+      .respondWithJson('GET', '/api/mcp/servers/srv-1/prompts', {
+        body: { prompts: [{ name: 'summarize', arguments: [] }] },
+      })
+      .respondWithJson('GET', '/api/mcp/servers/srv-1/resources', UNSUPPORTED);
+    const answer = scenario.fetchMock.getMockImplementation();
+    let resolves = 0;
+    scenario.fetchMock.mockImplementation((input, init) => {
+      if (!(input instanceof Request ? input.url : String(input)).includes('/prompts/resolve')) {
+        return (answer as NonNullable<typeof answer>)(input, init);
+      }
+      resolves += 1;
+      return new Promise<Response>(() => undefined);
+    });
+    renderMenu();
+    const user = await openMenu();
+    const entry = await screen.findByRole('button', { name: 'summarize' });
+
+    await user.click(entry);
+    await waitFor(() => expect(entry).toHaveAttribute('aria-disabled', 'true'));
+    // A real `disabled` blurs the button in a browser, and Escape then misses the menu.
+    expect(entry).not.toHaveAttribute('disabled');
+    await user.click(entry);
+    expect(resolves, 'a busy entry was asked for again').toBe(1);
+    expect(entry).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByText('MCP prompts and resources')).toBeNull();
+  });
 });

@@ -25,7 +25,7 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -72,6 +72,7 @@ import { RepositoryHistory } from './RepositoryHistory';
 import { shortHash } from './short-hash';
 import { StashSheet } from './StashSheet';
 import { type AmendMode, useAmendMode } from './use-amend-mode';
+import { useRemoteFailure } from './use-remote-failure';
 import { WorktreeSection } from './WorktreeSection';
 
 interface GitPanelProps {
@@ -117,7 +118,9 @@ export function GitPanel({ chatId }: GitPanelProps) {
   const isFetching = refreshing || stateQuery.isFetching || githubQuery.isFetching;
 
   // Everything the panel shows: an open history or diff and the branch list too.
+  const [refreshes, setRefreshes] = useState(0);
   const refresh = async () => {
+    setRefreshes((count) => count + 1);
     setRefreshing(true);
     try {
       await invalidateAllGitScopes(queryClient, chatId);
@@ -224,6 +227,8 @@ export function GitPanel({ chatId }: GitPanelProps) {
           state={stateQuery.data}
           loading={stateQuery.isLoading}
           githubContext={githubQuery.data}
+          readAt={stateQuery.dataUpdatedAt}
+          refreshes={refreshes}
           amend={amend}
           initPending={initMutation.isPending}
           initError={initMutation.error}
@@ -244,6 +249,8 @@ interface GitPanelContentProps {
   readonly state: GitRepoState | undefined;
   readonly loading: boolean;
   readonly githubContext: GithubContext | undefined;
+  readonly readAt: number;
+  readonly refreshes: number;
   readonly amend: AmendMode;
   readonly initPending: boolean;
   readonly initError: Error | null;
@@ -255,6 +262,8 @@ function GitPanelContent({
   state,
   loading,
   githubContext,
+  readAt,
+  refreshes,
   amend,
   initPending,
   initError,
@@ -310,6 +319,8 @@ function GitPanelContent({
           repositoryRoot={state.root}
           status={state.status}
           githubContext={githubContext}
+          readAt={readAt}
+          refreshes={refreshes}
           amend={amend}
         />
       );
@@ -321,12 +332,16 @@ function RepositoryStatus({
   repositoryRoot,
   status,
   githubContext,
+  readAt,
+  refreshes,
   amend,
 }: {
   readonly chatId: string;
   readonly repositoryRoot: string;
   readonly status: GitStatus;
   readonly githubContext: GithubContext | undefined;
+  readonly readAt: number;
+  readonly refreshes: number;
   readonly amend: AmendMode;
 }) {
   const { t } = useI18n(gitMessages);
@@ -347,7 +362,7 @@ function RepositoryStatus({
   } | null>(null);
   // Shared so the recovery banner appears whether the push came from the branch
   // row or from a commit chain.
-  const [remoteFailure, setRemoteFailure] = useState<unknown>(null);
+  const [remoteFailure, setRemoteFailure] = useRemoteFailure(status.branch, readAt, refreshes);
   const openDiff = ({ path, oldPath }: GitFileChange, staged?: boolean) =>
     setDiffSelection({
       path,
@@ -377,11 +392,6 @@ function RepositoryStatus({
       setDiffSelection(null);
     }
   }
-
-  // A rejected remote operation describes the branch it was rejected on. Its
-  // guidance — and the leased force push it can offer — must not survive a
-  // checkout onto a different branch.
-  useEffect(() => setRemoteFailure(null), [status.branch.name]);
 
   const mutatePaths = async (action: 'stage' | 'unstage', paths: string[]) => {
     try {

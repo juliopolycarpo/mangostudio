@@ -227,6 +227,22 @@ describe('ChatPage before the model catalog answers', () => {
     expect(props.onCompactCurrentChat).not.toHaveBeenCalled();
   });
 
+  it('names the summarized chat when the user had already left it', async () => {
+    renderAfterWatchedReply({
+      contextSettings: {
+        ...DEFAULT_CONTEXT_SETTINGS,
+        compactionBehavior: 'continue_with_summary_new_chat',
+      },
+      onStartSummarizedChat: jest.fn().mockResolvedValue('Release notes'),
+    });
+
+    expect(
+      await screen.findByText(
+        en.chat.context.summarizedChatReady.replace('{title}', 'Release notes')
+      )
+    ).toBeInTheDocument();
+  });
+
   it.each([
     ['auto_compact_current_chat', 'onCompactCurrentChat'],
     ['continue_with_summary_new_chat', 'onStartSummarizedChat'],

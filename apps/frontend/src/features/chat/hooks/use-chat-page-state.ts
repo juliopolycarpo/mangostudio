@@ -16,6 +16,7 @@ import {
 } from '@/features/chat/transcript-read-ahead';
 import type { ContextInfo } from '@/features/generation/types';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
 interface UseChatPageMessagesParams {
@@ -221,7 +222,8 @@ interface UseChatContextControlsParams {
   /** Holds the automatic action; it runs once this clears. */
   readonly isContextActionBlocked: boolean;
   readonly onCompactCurrentChat: () => Promise<void>;
-  readonly onStartSummarizedChat: () => Promise<void>;
+  /** Resolves to the summarized chat's title when the user had already left it. */
+  readonly onStartSummarizedChat: () => Promise<string | undefined>;
 }
 
 export function useChatContextControls({
@@ -292,8 +294,13 @@ export function useChatContextControls({
 
   const handleSummarizedChatClick = useCallback(async () => {
     try {
-      await onStartSummarizedChat();
-      toast(t.chat.context.summarizedChatSuccess, 'success');
+      const leftChatTitle = await onStartSummarizedChat();
+      toast(
+        leftChatTitle
+          ? formatMessage(t.chat.context.summarizedChatReady, { title: leftChatTitle })
+          : t.chat.context.summarizedChatSuccess,
+        'success'
+      );
     } catch (error) {
       toast(resolveApiErrorMessage(error, t.chat.context.summarizedChatFailed), 'error');
     }

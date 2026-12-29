@@ -24,7 +24,7 @@ import { CHATS_TOPIC } from '@mangostudio/shared/realtime';
 import type { StreamChunk } from '@mangostudio/shared/streaming';
 import type { MessagePart, ReasoningEffort } from '@mangostudio/shared/types';
 import { hashKey, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { useToast } from '@/components/ui/Toast';
 import {
@@ -278,9 +278,13 @@ export function useTextGeneration({
   const isTurnHere = stream.turnOf(currentChatId) !== undefined;
   const isStreamedHere = currentChatId !== null && isTurnHere;
   const runningReplyId = useRunningReplyId(currentChatId, isStreamedHere);
-  const [pendingContextAction, setPendingContextAction] = useState<'compact' | 'new-chat' | null>(
-    null
+  // The chats being compacted or summarized. Each holds its own sends only.
+  const [contextActionChatIds, setContextActionChatIds] = useState<ReadonlySet<string>>(
+    () => new Set()
   );
+  // For handlers that finish long after their render: the chat open at that moment.
+  const openChatIdRef = useRef(currentChatId);
+  openChatIdRef.current = currentChatId;
   /**
    * The last deprecated-provider refusal, held so the composer can offer the
    * migration. Keyed by the chat that was refused: this hook lives on the
@@ -933,39 +937,56 @@ export function useTextGeneration({
     [chats.currentChatId, queryClient]
   );
 
+  const holdChatDuring = useCallback(async <T>(chatId: string, action: () => Promise<T>) => {
+    setContextActionChatIds((held) => new Set(held).add(chatId));
+    try {
+      return await action();
+    } finally {
+      setContextActionChatIds((held) => new Set([...held].filter((id) => id !== chatId)));
+    }
+  }, []);
+
   const handleCompactCurrentChat = useCallback(async () => {
     const chatId = chats.currentChatId;
     if (!chatId) throw new Error('No active chat available for compaction.');
 
-    setPendingContextAction('compact');
-    try {
+    await holdChatDuring(chatId, async () => {
       const response = await compactChat(chatId, {
         model: resolveSummaryModelId(contextSettings, getActiveModel()),
       });
       syncContextInfo(response);
       await refreshChatState(chatId);
-    } finally {
-      setPendingContextAction(null);
-    }
-  }, [chats.currentChatId, contextSettings, getActiveModel, refreshChatState, syncContextInfo]);
+    });
+  }, [
+    chats.currentChatId,
+    contextSettings,
+    getActiveModel,
+    holdChatDuring,
+    refreshChatState,
+    syncContextInfo,
+  ]);
 
+  /**
+   * Opens the summarized chat, unless the user has gone to another chat meanwhile.
+   * In that case it resolves to the summarized chat's title, for the caller to name.
+   */
   const handleStartSummarizedChat = useCallback(async () => {
     const chatId = chats.currentChatId;
     if (!chatId) throw new Error('No active chat available for summary handoff.');
+    const title = chats.currentChat?.title;
 
-    setPendingContextAction('new-chat');
-    try {
+    return await holdChatDuring(chatId, async () => {
       const response = await summarizeToNewChat(chatId, {
         model: resolveSummaryModelId(contextSettings, getActiveModel()),
       });
       syncContextInfo(response);
       await chats.loadChats();
-      chats.setCurrentChatId(response.chatId);
+      const stayed = openChatIdRef.current === chatId;
+      if (stayed) chats.setCurrentChatId(response.chatId);
       await queryClient.invalidateQueries({ queryKey: messageKeys.list(response.chatId) });
-    } finally {
-      setPendingContextAction(null);
-    }
-  }, [chats, contextSettings, getActiveModel, queryClient, syncContextInfo]);
+      return stayed ? undefined : title;
+    });
+  }, [chats, contextSettings, getActiveModel, holdChatDuring, queryClient, syncContextInfo]);
 
   return {
     /**
@@ -987,7 +1008,8 @@ export function useTextGeneration({
     fallbackNotice: stream.fallbackNotice,
     seedContextInfo: stream.seedContextInfo,
     contextCache: stream.contextCache,
-    isContextActionPending: pendingContextAction !== null,
+    /** The open chat is being compacted or summarized. */
+    isContextActionPending: currentChatId !== null && contextActionChatIds.has(currentChatId),
     modelUnavailable:
       modelUnavailable !== null && modelUnavailable.chatId === currentChatId
         ? modelUnavailable.details
