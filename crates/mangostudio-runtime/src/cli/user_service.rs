@@ -493,6 +493,14 @@ fn stop_launchd(exec: &impl Exec, target: &str) -> io::Result<()> {
     Err(command_failure("launchctl", &args, &result))
 }
 
+/// Starts the job, ending a running one first, so a runtime that uses all of [`STOP_GRACE`] still
+/// fits.
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+fn restart_launchd(exec: &impl Exec, target: &str) -> io::Result<()> {
+    let args = ["kickstart", "-k", target];
+    require_within(exec, STOP_COMMAND_TIMEOUT, "launchctl", &args)
+}
+
 /// Loads the plist into the domain. Right after a `bootout`, `bootstrap` can answer 5 or 37 while
 /// the old job is still exiting, so those are retried with a growing, bounded wait, and only while
 /// `launchctl print` still lists the job: the same codes answer a bootstrap that failed for
@@ -680,7 +688,7 @@ fn operate_launchd(
             write_unit(&path, &render_launchd(&binary, home, mode))?;
             stop_launchd(exec, &target)?;
             bootstrap_launchd(exec, &domain, &target, &path_text)?;
-            require(exec, "launchctl", &["kickstart", "-k", &target])?;
+            restart_launchd(exec, &target)?;
         }
         ServiceAction::Uninstall => {
             stop_launchd(exec, &target)?;
@@ -711,7 +719,7 @@ fn operate_launchd(
                 bootstrap_launchd(exec, &domain, &target, &path_text)?;
             }
             if action == ServiceAction::Restart {
-                require(exec, "launchctl", &["kickstart", "-k", &target])?;
+                restart_launchd(exec, &target)?;
             } else {
                 require(exec, "launchctl", &["kickstart", &target])?;
             }
@@ -2718,6 +2726,26 @@ mod tests {
                 !exec.calls().iter().any(|call| call.contains("kickstart")),
                 "expected no kickstart for {case} | received: {:?}",
                 exec.calls()
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_launchd_restart_outlasts_the_stop_grace() {
+        for action in [ServiceAction::Install, ServiceAction::Restart] {
+            let home = launchd_home("service-launchd-restart-limit");
+            let exec = ScriptedExec::new(&[]);
+            launchd(action, false, &home, &exec).unwrap();
+            assert_eq!(
+                exec.calls().last(),
+                Some(&format!("launchctl kickstart -k {TARGET}")),
+                "{action:?}"
+            );
+            let timeout = *exec.timeouts.lock().unwrap().last().unwrap();
+            assert!(
+                timeout > STOP_GRACE,
+                "expected the {action:?} kickstart to get more than {STOP_GRACE:?} | received: {timeout:?}"
             );
         }
     }
