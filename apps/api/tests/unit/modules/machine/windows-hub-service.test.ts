@@ -183,6 +183,18 @@ describe('endHubWithTask', () => {
     expect(notices[0]).toContain(`(PID ${HUB_PID}) did not shut down by itself: it did not exit`);
   });
 
+  it('says that a hub is ended which began to serve meanwhile and does not leave', async () => {
+    const { service, notices } = leftoverHub({
+      state: null,
+      unrecorded: [HUB_PID],
+      recordedMeanwhile: HUB,
+      stuck: true,
+    });
+    await service.stop().catch(() => undefined);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain(`${HUB_PID}`);
+  });
+
   it('reports a task that could not be handled', async () => {
     const { service, task } = leftoverHub();
     task.failWith = new Error('Access is denied');

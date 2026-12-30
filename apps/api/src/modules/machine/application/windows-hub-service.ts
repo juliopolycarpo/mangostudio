@@ -173,15 +173,15 @@ async function endHubs(
     }
     for (const pid of hubs) if (pid !== serving?.pid) deps.controller.kill(pid);
   } finally {
-    if (serving) await endRecordedHub(serving, deps);
+    // `letHubLeave` has spoken for the recorded hub already.
+    if (serving) await endRecordedHub(serving, recorded ? { ...deps, notice: undefined } : deps);
   }
 }
 
 async function endRecordedHub(state: ServerState, deps: WindowsHubServiceDeps): Promise<void> {
   if ((await classifyStateProcess(state, deps.controller)) === 'stale') return;
   await stopPidOrThrow(
-    // Said already, if the hub was asked before.
-    { ...deps, platform: 'win32', notice: undefined },
+    { ...deps, platform: 'win32' },
     state,
     `The service's task was handled, but its hub (PID ${state.pid}) did not stop within ${HUB_SHUTDOWN_WAIT_MS / 1000}s. Run "mangostudio killserver".`
   );
