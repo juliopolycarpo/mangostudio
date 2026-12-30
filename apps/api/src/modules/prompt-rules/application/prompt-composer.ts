@@ -8,18 +8,6 @@ import type {
 
 import { loadFixedRuleFileContent, loadRuleFileContent } from './rule-file-resolver';
 
-interface AppliedRuleFile {
-  label: string;
-  path: string;
-  role: PromptInjectionRole;
-}
-
-export interface PromptCompositionResult {
-  effectiveSystemPrompt: string;
-  effectivePrompt: string;
-  appliedRuleFiles: AppliedRuleFile[];
-}
-
 /**
  * A system prompt is not part of the history, so a rule sent in it reaches the
  * model only if every turn sends it. "First prompt only" means something for a
@@ -36,7 +24,7 @@ function buildRuleDelimiter(label: string, path: string, open: boolean): string 
 
 interface ApplicableRule {
   label: string;
-  /** What the prompt and `appliedRuleFiles` show: the path as the user's setting names it. */
+  /** What the prompt shows: the path as the user's setting names it. */
   path: string;
   injectionRole: PromptInjectionRole;
   sendFrequency: PromptSendFrequency;
@@ -92,70 +80,10 @@ function renderRuleBlock(rule: ApplicableRule): string | null {
   )}`;
 }
 
-function composeSystemPrompt(
-  baseSystemPrompt: string,
-  rules: ApplicableRule[]
-): { prompt: string; applied: AppliedRuleFile[] } {
-  const applied: AppliedRuleFile[] = [];
-
-  let result = baseSystemPrompt;
-  for (const rule of rules) {
-    if (rule.injectionRole !== 'system') continue;
-
-    const block = renderRuleBlock(rule);
-    if (block === null) continue;
-
-    result += `\n\n${block}`;
-
-    applied.push({ label: rule.label, path: rule.path, role: 'system' });
-  }
-
-  return { prompt: result, applied };
-}
-
-function composeUserPrompt(
-  visiblePrompt: string,
-  rules: ApplicableRule[]
-): { prompt: string; applied: AppliedRuleFile[] } {
-  const applied: AppliedRuleFile[] = [];
-  const parts: string[] = [];
-
-  for (const rule of rules) {
-    if (rule.injectionRole !== 'user') continue;
-
-    const block = renderRuleBlock(rule);
-    if (block === null) continue;
-
-    parts.push(block);
-
-    applied.push({ label: rule.label, path: rule.path, role: 'user' });
-  }
-
-  return { prompt: prependRuleContext(parts, visiblePrompt), applied };
-}
-
 /** Puts rule blocks ahead of a user prompt, in one wrapper; no blocks, no change. */
 function prependRuleContext(blocks: readonly string[], prompt: string): string {
   if (blocks.length === 0) return prompt;
   return `<mangostudio-rule-context>\n${blocks.join('\n\n')}\n</mangostudio-rule-context>\n\n${prompt}`;
-}
-
-export function composePrompt(input: {
-  settings: PromptSettings | undefined;
-  baseSystemPrompt: string;
-  visiblePrompt: string;
-  isFirstTurn: boolean;
-}): PromptCompositionResult {
-  const rules = collectApplicableRules(input.settings, input.isFirstTurn);
-
-  const systemResult = composeSystemPrompt(input.baseSystemPrompt, rules);
-  const userResult = composeUserPrompt(input.visiblePrompt, rules);
-
-  return {
-    effectiveSystemPrompt: systemResult.prompt,
-    effectivePrompt: userResult.prompt,
-    appliedRuleFiles: [...systemResult.applied, ...userResult.applied],
-  };
 }
 
 export interface TextTurnPromptRules {
@@ -172,7 +100,7 @@ export interface TextTurnPromptRules {
 }
 
 /**
- * Splits the user's rule files by role and frequency for a text turn. Files are
+ * Splits the user's rule files by role and frequency for a turn. Files are
  * read once, here, so the prompt sent and the prompt stored cannot differ.
  *
  * // Usage: const rules = composeTextTurnRules({ settings, baseSystemPrompt, isFirstTurn })

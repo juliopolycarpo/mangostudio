@@ -10,7 +10,7 @@ import { getProvider } from '../../../services/providers/core/provider-registry'
 import { generateId } from '../../../utils/id';
 import { assertChatOwnership } from '../../chats/domain/chat-ownership';
 import { chatHasUserMessage } from '../../messages/infrastructure/message-repository';
-import { composePrompt } from '../../prompt-rules/application/prompt-composer';
+import { composeTextTurnRules } from '../../prompt-rules/application/prompt-composer';
 import { persistImageTurn } from '../infrastructure/conversation-persistence';
 import { loadReferenceImage } from './reference-image';
 import { runTrackedReply } from './reply-shutdown';
@@ -99,10 +99,9 @@ async function writeImageReply(
 
   const isFirstTurn = !(await chatHasUserMessage(input.chatId, db));
 
-  const composition = composePrompt({
+  const promptRules = composeTextTurnRules({
     settings: input.promptSettings,
-    baseSystemPrompt: input.systemPrompt ?? '',
-    visiblePrompt: input.prompt,
+    baseSystemPrompt: input.systemPrompt,
     isFirstTurn,
   });
 
@@ -111,8 +110,8 @@ async function writeImageReply(
   const { imageUrl, usedImageSize = imageSize } = await provider
     .generateImage({
       userId: input.userId,
-      prompt: composition.effectivePrompt,
-      systemPrompt: composition.effectiveSystemPrompt || undefined,
+      prompt: promptRules.toProviderPrompt(input.prompt),
+      systemPrompt: promptRules.stableSystemPrompt,
       referenceImage,
       imageSize,
       modelName: modelId,
