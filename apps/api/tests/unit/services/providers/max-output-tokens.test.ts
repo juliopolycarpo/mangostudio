@@ -188,7 +188,7 @@ const streamGeminiText: StreamText = (req, capture) =>
           return Promise.resolve(
             (async function* () {
               await Promise.resolve();
-              yield { text: 'Hi' };
+              yield { text: 'Hi', candidates: [{ finishReason: 'STOP' }] };
             })()
           );
         },

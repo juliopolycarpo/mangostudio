@@ -1,6 +1,7 @@
 import type OpenAI from 'openai';
 
 import { throwOnChatCompletionsFailure } from '../core/chat-completions-errors';
+import { assertReplyFinished } from '../core/cut-short-reply';
 import { TEXT_GENERATION_TIMEOUT_MS } from '../core/generation-deadline';
 import { describeProviderFailure } from '../core/model-not-offered';
 import { asCredentialRejection } from '../core/provider-credential-rejected';
@@ -47,11 +48,15 @@ export async function* streamDeepSeekText(
       body as unknown as OpenAI.ChatCompletionCreateParamsStreaming,
       { signal }
     );
+    let finished = false;
     for await (const chunk of stream) {
       if (req.signal?.aborted) break;
       yield* toStreamingChunks(chunk);
       throwOnChatCompletionsFailure(chunk.choices[0]?.finish_reason);
+      if (chunk.choices[0]?.finish_reason) finished = true;
     }
+    // The SDK also ends the stream quietly when the deadline aborts it.
+    if (!req.signal?.aborted) assertReplyFinished(finished);
   } catch (error) {
     if (!req.signal?.aborted) {
       const rejection = asCredentialRejection('deepseek', error);

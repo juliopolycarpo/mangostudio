@@ -120,7 +120,12 @@ describe('extractReasoningFromCompleted', () => {
 // streamWithResponsesAPI — tested with a mock OpenAI client
 // ---------------------------------------------------------------------------
 
-/** Creates a fake OpenAI client whose responses.create() yields `events`. */
+const COMPLETED_EVENT = { type: 'response.completed', response: { output: [] } };
+
+/**
+ * Creates a fake OpenAI client whose responses.create() yields `events`, closed by
+ * `response.completed` unless they already carry their own.
+ */
 function createMockClient(events: Array<Record<string, unknown>>) {
   return {
     responses: {
@@ -128,9 +133,8 @@ function createMockClient(events: Array<Record<string, unknown>>) {
         Promise.resolve(
           (async function* () {
             await Promise.resolve();
-            for (const ev of events) {
-              yield ev;
-            }
+            yield* events;
+            if (!events.some((ev) => ev.type === 'response.completed')) yield COMPLETED_EVENT;
           })()
         ),
     },
@@ -166,11 +170,10 @@ describe('streamWithResponsesAPI', () => {
       responses: {
         create: (params: Record<string, unknown>) => {
           capturedParams = params;
-          const empty: Record<string, unknown>[] = [];
           return Promise.resolve(
             (async function* () {
               await Promise.resolve();
-              yield* empty;
+              yield COMPLETED_EVENT;
             })()
           );
         },

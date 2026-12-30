@@ -18,6 +18,7 @@ import {
   serializeContinuationEnvelope,
 } from '../core/continuation-envelope';
 import { logProviderDegrade } from '../core/continuation-logger';
+import { ReplyCutOffError } from '../core/cut-short-reply';
 import { describeProviderFailure } from '../core/model-not-offered';
 import { asCredentialRejection } from '../core/provider-credential-rejected';
 import { buildGeminiInteractionsReplay } from '../core/replay-builder';
@@ -365,6 +366,11 @@ export async function* processGeminiInteractionStream(
 
   if (!accumulator.interactionId) {
     yield { type: 'turn_error', error: 'No interaction ID returned from Gemini streaming' };
+    return;
+  }
+
+  if (!accumulator.completed && !req.signal?.aborted) {
+    yield { type: 'turn_error', error: new ReplyCutOffError().message };
     return;
   }
 

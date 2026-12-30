@@ -7,6 +7,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { isReasoningModel } from '@mangostudio/shared/utils/model-detection';
 
+import { assertReplyFinished } from '../core/cut-short-reply';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
 import { listModelsFromSources, withModelCache } from '../core/model-cache';
 import { withProviderProbe } from '../core/probe-timeout';
@@ -256,6 +257,8 @@ const anthropicProvider: AIProvider = {
       signal: req.signal,
     });
 
+    let finished = false;
+
     for await (const event of stream) {
       if (req.signal?.aborted) break;
 
@@ -268,7 +271,10 @@ const anthropicProvider: AIProvider = {
         }
       }
       if (event.type === 'message_delta') assertCompleteAnthropicReply(event.delta);
+      if (event.type === 'message_stop') finished = true;
     }
+
+    if (!req.signal?.aborted) assertReplyFinished(finished);
 
     yield { type: 'text', text: '', done: true };
   },

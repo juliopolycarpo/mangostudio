@@ -75,6 +75,8 @@ export interface GeminiInteractionAccumulator {
    * status the interaction cannot be continued from.
    */
   readonly abandonedReason: string | undefined;
+  /** `interaction.completed` closed the last hop, so the stream was not cut off. */
+  readonly completed: boolean;
 }
 
 /**
@@ -91,6 +93,7 @@ export function createGeminiInteractionAccumulator(
   let providerReportedInputTokens: number | undefined;
   let abandonedReason: string | undefined;
   let streamError: string | undefined;
+  let completed = false;
 
   // Last status wins: every lifecycle event carries the interaction's status,
   // so the one the stream ends on is the one that decides the turn.
@@ -134,8 +137,11 @@ export function createGeminiInteractionAccumulator(
         case 'interaction.completed':
           noteStatus(event.interaction.status);
           captureUsage(event);
+          // The SDK continues a long decode in another hop after this status.
+          completed = event.interaction.status !== 'requires_continuation';
           return [];
         case 'interaction.created':
+          completed = false;
           noteStatus(event.interaction.status);
           interactionId = event.interaction.id;
           return [];
@@ -154,6 +160,9 @@ export function createGeminiInteractionAccumulator(
     },
     get abandonedReason() {
       return streamError ?? abandonedReason;
+    },
+    get completed() {
+      return completed;
     },
   };
 }

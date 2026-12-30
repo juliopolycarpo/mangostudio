@@ -140,6 +140,7 @@ describe('generateGeminiTextStream', () => {
             content: {
               parts: [{ thought: true, text: 'Let me think...' }, { text: 'Here is my answer.' }],
             },
+            finishReason: 'STOP',
           },
         ],
       })
@@ -162,7 +163,9 @@ describe('generateGeminiTextStream', () => {
     let capturedConfig: Record<string, unknown> | undefined;
     const client = createFakeGeminiTextClient((params) => {
       capturedConfig = params.config;
-      return yieldChunks({ candidates: [{ content: { parts: [{ text: 'text' }] } }] });
+      return yieldChunks({
+        candidates: [{ content: { parts: [{ text: 'text' }] }, finishReason: 'STOP' }],
+      });
     });
 
     await collectChunks(
@@ -179,7 +182,7 @@ describe('generateGeminiTextStream', () => {
 
   it('falls back to chunk.text when candidate has no parts', async () => {
     const client = createFakeGeminiTextClient(() =>
-      yieldChunks({ text: 'Fallback text', candidates: [{}] })
+      yieldChunks({ text: 'Fallback text', candidates: [{ finishReason: 'STOP' }] })
     );
 
     const chunks = await collectChunks(

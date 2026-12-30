@@ -7,6 +7,7 @@ import {
   createChatCompletionsAccumulator,
 } from './chat-completions-accumulator';
 import { throwOnChatCompletionsFailure } from './chat-completions-errors';
+import { assertReplyFinished } from './cut-short-reply';
 import { describeProviderFailure } from './model-not-offered';
 import { asCredentialRejection } from './provider-credential-rejected';
 
@@ -96,6 +97,8 @@ interface ChatCompletionsAgentStreamChunk {
 
 interface ChatCompletionsAgentStreamContext {
   providerReportedInputTokens?: number;
+  /** A choice carried its `finish_reason`, so the reply reached its end. */
+  finished?: boolean;
 }
 
 interface ChatCompletionsAgentTurnLoopOptions<TChunk> {
@@ -124,7 +127,11 @@ export async function* streamChatCompletionsAgentTurnLoop<TChunk>(
     createContext: createChatCompletionsAgentStreamContext,
     mapChunk: ({ chunk, accumulator, context }) =>
       mapChatCompletionsAgentStreamChunk(chunk, accumulator, context),
-    complete: options.complete,
+    complete: (params) => {
+      // A turn the user stopped never gets here: the loop returns first.
+      assertReplyFinished(params.context.finished === true);
+      return options.complete(params);
+    },
     onError: (err) => {
       const rejection = asCredentialRejection(options.provider, err);
       if (rejection) throw rejection;
@@ -156,7 +163,10 @@ function* mapChatCompletionsAgentStreamChunk(
   yield* accumulator.addDelta(choice.delta as ChatCompletionsDelta);
   // Before the pending calls are finished: a cut-short one must not run.
   throwOnChatCompletionsFailure(choice.finish_reason);
-  if (choice.finish_reason) yield* accumulator.finishToolCalls();
+  if (choice.finish_reason) {
+    context.finished = true;
+    yield* accumulator.finishToolCalls();
+  }
 }
 
 function captureUsage(
