@@ -9,7 +9,7 @@ import type {
   RuntimeId,
   VersionManagerId,
 } from '@mangostudio/shared/environments';
-import { renderShellCommand, shellQuote } from '@mangostudio/shared/environments';
+import { powerShellQuote, renderShellCommand, shellQuote } from '@mangostudio/shared/environments';
 import type { LibraryTargetId } from '@mangostudio/shared/library';
 import { INSTALL_SCRIPT_MAX_BYTES } from '@mangostudio/shared/runtime-contract';
 
@@ -516,11 +516,6 @@ export function bunUninstallTarget(context: InstallRecipeBuildContext): InstallU
   return { detectedPath, root, removable: root !== null };
 }
 
-/** A PowerShell single-quoted literal: nothing inside is expanded. */
-function powershellQuote(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
-}
-
 /**
  * Removes the Bun root of the detected installation, and only a root named
  * `.bun` that proves itself one. When the detected binary is not under such a
@@ -555,14 +550,14 @@ const BUN_UNINSTALL_ARGV = platformArgv(
       return [
         ...POWERSHELL_ARGV_PREFIX,
         '-Command',
-        `Write-Error ${powershellQuote(`refusing to remove the Bun at ${detected}: it is not inside a .bun directory`)}; exit 1`,
+        `Write-Error ${powerShellQuote(`refusing to remove the Bun at ${detected}: it is not inside a .bun directory`)}; exit 1`,
       ];
     }
     return [
       ...POWERSHELL_ARGV_PREFIX,
       '-Command',
       [
-        `$root = ${powershellQuote(root)}`,
+        `$root = ${powerShellQuote(root)}`,
         // `${root}` is delimited deliberately: PowerShell parses a bare `$root:`
         // as a drive-qualified variable and refuses to compile the script.
         'if (-not (Test-Path -LiteralPath "$root\\uninstall.ps1")) { ' +

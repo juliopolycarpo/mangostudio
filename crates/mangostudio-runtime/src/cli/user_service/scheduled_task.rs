@@ -16,16 +16,10 @@
 use std::time::Duration;
 
 use super::super::super::ServiceAction;
+use crate::powershell::ps_quote;
 
 /// The root Scheduled Task this runtime registers for the current user.
 pub(super) const TASK: &str = "MangoStudio Runtime";
-
-/// Quotes `text` as a PowerShell single-quoted literal.
-///
-/// Usage: `ps_quote("O'Brien")` is `'O''Brien'`.
-pub(super) fn ps_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
-}
 
 /// Records the task's live runner processes in `$runners` before the task is
 /// stopped: `powershell.exe` processes whose command line carries the task
