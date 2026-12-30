@@ -12,12 +12,12 @@
 import { describe, expect, it } from 'bun:test';
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
-import type { McpServer } from '@mangostudio/shared/mcp';
 import type { ToolIdentityListResponse } from '@mangostudio/shared/tool-identity';
 
 import { AgentCliCard } from '../../../../src/features/environments/components/AgentCliCard';
 import { CoverageMatrix } from '../../../../src/features/library/components/CoverageMatrix';
 import { McpServerCard } from '../../../../src/features/settings/mcp/components/McpServerCard';
+import { mcpServer } from '../../../support/fixtures/mcp-server';
 import { render, screen, waitFor } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
@@ -39,29 +39,6 @@ const RENAMED_CLAUDE = identities({
     updatedAt: 1,
   },
 });
-
-function mcpServer(overrides: Partial<McpServer> = {}): McpServer {
-  return {
-    id: 'server-1',
-    name: 'Weather',
-    slug: 'weather',
-    transport: 'stdio',
-    environmentId: LOCAL_ENVIRONMENT_ID,
-    command: 'bunx',
-    args: ['weather-mcp'],
-    env: {},
-    secretEnvNames: [],
-    url: null,
-    headerNames: [],
-    enabled: true,
-    timeoutMs: null,
-    status: 'connected',
-    createdAt: 1,
-    updatedAt: 1,
-    revision: '"1"',
-    ...overrides,
-  };
-}
 
 describe('tool identity across surfaces', () => {
   it('names an agent card with the stored override', async () => {

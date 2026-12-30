@@ -8,9 +8,7 @@
 
 import { describe, expect, it } from 'bun:test';
 
-import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
-import type { McpServer } from '@mangostudio/shared/mcp';
 import type { ToolIdentityListResponse } from '@mangostudio/shared/tool-identity';
 import userEvent from '@testing-library/user-event';
 
@@ -18,6 +16,7 @@ import { AgentCliCard } from '../../../../src/features/environments/components/A
 import { IdentityEditDialog } from '../../../../src/features/environments/identity/IdentityEditDialog';
 import { resolveToolIdentity } from '../../../../src/features/environments/identity/resolve';
 import { McpServerCard } from '../../../../src/features/settings/mcp/components/McpServerCard';
+import { mcpServer } from '../../../support/fixtures/mcp-server';
 import { fireEvent, render, screen, waitFor, within } from '../../../support/harness/render';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { agentCliStatus } from '../environments/fixtures';
@@ -38,29 +37,6 @@ const STALE_MCP_NAME = identities({
 
 function identities(map: ToolIdentityListResponse['identities']): ToolIdentityListResponse {
   return { identities: map };
-}
-
-function mcpServer(overrides: Partial<McpServer> = {}): McpServer {
-  return {
-    id: 'server-1',
-    name: 'Weather',
-    slug: 'weather',
-    transport: 'stdio',
-    environmentId: LOCAL_ENVIRONMENT_ID,
-    command: 'bunx',
-    args: ['weather-mcp'],
-    env: {},
-    secretEnvNames: [],
-    url: null,
-    headerNames: [],
-    enabled: true,
-    timeoutMs: null,
-    status: 'connected',
-    createdAt: 1,
-    updatedAt: 1,
-    revision: '"1"',
-    ...overrides,
-  };
 }
 
 function renderMcpCard() {

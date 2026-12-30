@@ -13,6 +13,7 @@ import { respondStreamRoutes } from '../../../../src/modules/generation/http/res
 import type { AgentEvent, AgentTurnRequest } from '../../../../src/services/providers/types';
 import { ActivityInsertCapture } from '../../../support/activity-insert-capture';
 import { createAuthenticatedApiTestApp } from '../../../support/harness/create-api-test-app';
+import { makeKyselyChain } from '../../../support/mocks/kysely-chain';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
 import { registryServing } from '../../../support/providers/registry-serving';
 import { makeStreamChatRow } from '../../../support/stream-chat-row';
@@ -29,32 +30,13 @@ afterEach(() => {
   mock.restore();
 });
 
-/**
- * Creates a chainable Kysely-mock.
- * - executeTakeFirst() → firstValue (for ownership/single-row lookups)
- * - execute()          → [] (for list queries like loadHistory)
- */
-function makeChain(firstValue: unknown): Record<string, unknown> {
-  const terminal = {
-    execute: () => Promise.resolve([]),
-    executeTakeFirst: () => Promise.resolve(firstValue),
-  };
-  const proxy: Record<string, unknown> = new Proxy(terminal, {
-    get(target, prop) {
-      if (prop in target) return (target as Record<string, unknown>)[prop as string];
-      return () => proxy;
-    },
-  });
-  return proxy;
-}
-
 const OWNED_CHAT_ROW = makeStreamChatRow(TEST_USER.id, { id: 'chat-2' });
 
 function makeDb(onInsert?: ActivityInsertCapture['onInsert']): Record<string, unknown> {
   const db: Record<string, unknown> = {
     withPlugin: () => db,
     selectFrom: (table: string) =>
-      makeChain(
+      makeKyselyChain(
         table === 'activity_events' ||
           table === 'environment_toolchains' ||
           table === 'user_agent_settings'
@@ -73,12 +55,12 @@ function makeDb(onInsert?: ActivityInsertCapture['onInsert']): Record<string, un
         };
       },
     }),
-    updateTable: () => makeChain({ numUpdatedRows: 1n }),
+    updateTable: () => makeKyselyChain({ numUpdatedRows: 1n }),
     deleteFrom(table: string) {
       if (table !== 'activity_events') {
         throw new Error(`stream database: expected activity_events deletion | received: ${table}`);
       }
-      return makeChain({ numDeletedRows: 0n });
+      return makeKyselyChain({ numDeletedRows: 0n });
     },
   };
   db.transaction = () => ({
