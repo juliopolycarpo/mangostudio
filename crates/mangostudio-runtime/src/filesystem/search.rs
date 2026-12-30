@@ -725,6 +725,10 @@ fn scan_opened_file(
             break;
         }
         bytes.extend_from_slice(&chunk[..count]);
+        // Looks at the start only, so a binary file is left after its first chunk.
+        if super::text::looks_binary(&bytes) {
+            return Ok(Scan::Skipped(SkipReason::Binary));
+        }
     }
     let cut = bytes.len() > params.max_file_size_bytes;
     if cut {
@@ -733,31 +737,9 @@ fn scan_opened_file(
         bytes.truncate(whole_lines.map_or(0, |end| end + 1));
     }
     // An empty text has no line, not one empty line for `^$` to match.
-    let scan = if bytes.is_empty() {
-        Scan::Complete
-    } else {
-        scan_text(bytes, display, params, matcher, cancel, matches)?
-    };
-    Ok(match scan {
-        Scan::Complete if cut => Scan::Incomplete,
-        scan => scan,
-    })
-}
-
-/// Scans the content of a file unless it is binary.
-fn scan_text(
-    bytes: Vec<u8>,
-    display: &str,
-    params: &GrepParams,
-    matcher: &mut GrepMatcher,
-    cancel: &CancellationToken,
-    matches: &mut Vec<Value>,
-) -> Result<Scan, RemoteError> {
-    if super::text::looks_binary(&bytes) {
-        return Ok(Scan::Skipped(SkipReason::Binary));
-    }
-    let incomplete = scan_bytes(bytes, display, params, matcher, cancel, matches)?;
-    Ok(if incomplete {
+    let incomplete =
+        !bytes.is_empty() && scan_bytes(bytes, display, params, matcher, cancel, matches)?;
+    Ok(if cut || incomplete {
         Scan::Incomplete
     } else {
         Scan::Complete
@@ -4019,6 +4001,37 @@ mod tests {
         );
         assert_eq!(grep_lines(r"^��$", false, b"\xff\xfe\nab"), vec![1]);
         assert_eq!(grep_lines("^$", false, b"a\n\nb\n"), vec![2, 4]);
+    }
+
+    #[test]
+    fn a_binary_file_is_left_after_its_first_chunk() {
+        use std::io::Seek as _;
+
+        let root = scratch_dir("filesystem-grep-binary-early-exit");
+        let path = root.join("large.bin");
+        fs::write(&path, vec![0; 512 * 1024]).unwrap();
+        let file = fs::File::open(&path).unwrap();
+        // A clone shares the read position.
+        let mut position = file.try_clone().unwrap();
+        let params = grep_params(&root, "needle");
+        let mut matcher = GrepMatcher::new("needle", false, token()).unwrap();
+
+        let scan = scan_opened_file(
+            file,
+            "large.bin",
+            &params,
+            &mut matcher,
+            &token(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+
+        assert!(matches!(scan, Scan::Skipped(SkipReason::Binary)));
+        let read = position.stream_position().unwrap();
+        assert!(
+            read <= 64 * 1024,
+            "(binary grep): expected at most 65536 bytes read | received: {read}"
+        );
     }
 
     #[test]
