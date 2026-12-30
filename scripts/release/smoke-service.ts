@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 
 /**
- * Runs a built hub as a real service and drives it: install, both restarts, stop, start and
- * uninstall. The unit tests fake the supervisor, so only this sees what launchd and Task
+ * Runs a built hub as a real service and drives it: install, both restarts, a crash, stop,
+ * start and uninstall. The unit tests fake the supervisor, so only this sees what launchd and Task
  * Scheduler do with a running hub.
  *
  * It installs a service for the current user and writes to `~/.mango`, so it runs on a hosted
@@ -137,6 +137,9 @@ async function smokeService(hub: string): Promise<void> {
       current = await nextHub(current);
       console.log('  ✅ restart from the page');
     }
+    process.kill(current, 'SIGKILL');
+    current = await nextHub(current);
+    console.log('  ✅ started again after a crash');
     await run('service', 'stop');
     await eventually(`hub ${current} stopped`, () => !isAlive(current));
     // A hub that was killed instead of asked leaves its record behind.

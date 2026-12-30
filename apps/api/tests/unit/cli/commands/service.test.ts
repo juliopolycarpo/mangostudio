@@ -93,7 +93,7 @@ describe('runService install', () => {
     const d = baseDeps();
     await runService({ action: 'install', json: false }, d);
 
-    expect(d.manager.calls).toEqual(['install']);
+    expect(d.manager.calls).toEqual(['status', 'install']);
     const definition = d.manager.installed[0];
     expect(definition?.argv).toEqual(['/home/test/.mango/dist/current/mangostudio', 'serve']);
     expect(definition?.logFile).toBe('/home/test/.mango/logs/service.log');
@@ -220,7 +220,7 @@ describe('runService install', () => {
     await expect(runService({ action: 'install', json: false }, d)).rejects.toThrow(
       /is installed, but the instance started outside it \(PID 42\) did not stop within 15\.5s/
     );
-    expect(d.manager.calls).toEqual(['install']);
+    expect(d.manager.calls).toEqual(['status', 'install']);
   });
 
   it('restarts a service that is already running so it reads the rewritten unit', async () => {
@@ -229,7 +229,30 @@ describe('runService install', () => {
       readState: () => Promise.resolve({ ...STATE, service: 'mangostudio.service' }),
     });
     await runService({ action: 'install', json: false }, d);
-    expect(d.manager.calls).toEqual(['install', 'restart']);
+    expect(d.manager.calls).toEqual(['status', 'install', 'restart']);
+  });
+
+  it('leaves the replacement of a running task to the Windows manager', async () => {
+    const d = baseDeps({ platform: 'win32', readState: () => Promise.resolve(null) });
+    d.manager.setStatus(installedAndRunning());
+    await runService({ action: 'install', json: false }, d);
+    expect(d.manager.calls).toEqual(['status', 'install']);
+  });
+
+  it('restarts a service that waits for an instance started outside it, then stops that one', async () => {
+    const controller = new FakeProcessController([42]);
+    const d = baseDeps({
+      controller,
+      readState: () => Promise.resolve(STATE),
+      sleep: () => {
+        controller.die(42);
+        return Promise.resolve();
+      },
+    });
+    d.manager.setStatus(installedAndRunning());
+    await runService({ action: 'install', json: false }, d);
+    expect(d.manager.calls).toEqual(['status', 'install', 'restart']);
+    expect(controller.terminated).toEqual([42]);
   });
 
   it('does not restart the job that a launchd install has just replaced', async () => {
@@ -240,7 +263,7 @@ describe('runService install', () => {
     });
     await runService({ action: 'install', json: false }, d);
     // launchd would hold a second start back for its 30 s throttle.
-    expect(d.manager.calls).toEqual(['install']);
+    expect(d.manager.calls).toEqual(['status', 'install']);
   });
 
   it('prints the resolver note when the unit cannot point at a launcher', async () => {
@@ -289,18 +312,17 @@ describe('runService other actions', () => {
     expect(JSON.parse(json.lines.join('\n'))).toMatchObject({ installed: true, running: true });
   });
 
-  it('says why the unit is not running when the configuration cannot be loaded', async () => {
-    const configProblem = () => 'Cannot parse config file /x/config.toml';
-    const stopped = { ...baseDeps(), configProblem };
-    stopped.manager.setStatus({ ...installedAndRunning(), running: false });
-    await runService({ action: 'status', json: false }, stopped);
-    expect(stopped.lines.at(-1)).toBe('Config:    Cannot parse config file /x/config.toml');
-
-    const running = { ...baseDeps(), configProblem };
-    running.manager.setStatus(installedAndRunning());
-    await runService({ action: 'status', json: false }, running);
-    expect(running.lines.join('\n')).not.toContain('Config:');
-  });
+  // The Windows task counts as running while it waits to start a failed hub again.
+  it.each([false, true])(
+    'names a configuration that cannot be loaded when running is %p',
+    async (running) => {
+      const configProblem = () => 'Cannot parse config file /x/config.toml';
+      const d = { ...baseDeps(), configProblem };
+      d.manager.setStatus({ ...installedAndRunning(), running });
+      await runService({ action: 'status', json: false }, d);
+      expect(d.lines.at(-1)).toBe('Config:    Cannot parse config file /x/config.toml');
+    }
+  );
 
   it.each(['uninstall', 'start', 'stop', 'restart'] as const)(
     'routes %s to the manager and names the unit',

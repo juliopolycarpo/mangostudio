@@ -451,12 +451,15 @@ export function renderScheduledTaskInstallScript(
     '$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME',
     // A zero limit is "no limit"; the default of three days would stop the
     // server on the fourth.
-    '$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)',
+    '$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries',
     '$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited',
     `Register-ScheduledTask -TaskName ${powerShellQuote(taskName)} -Description ${powerShellQuote(definition.description)} -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null`,
     `Start-ScheduledTask -TaskName ${powerShellQuote(taskName)}`,
   ].join('\n');
 }
+
+/** How long a failed program stays down: the time that launchd's `ThrottleInterval` keeps it. */
+const TASK_RESTART_DELAY_SECONDS = 30;
 
 export function renderScheduledTaskRunnerScript(definition: UserServiceDefinition): string {
   const [program, ...args] = definition.argv;
@@ -470,6 +473,10 @@ export function renderScheduledTaskRunnerScript(definition: UserServiceDefinitio
     ...(definition.workingDirectory
       ? [`Set-Location -LiteralPath ${powerShellQuote(definition.workingDirectory)}`]
       : []),
+    // Task Scheduler does not run a task again whose program failed, whatever its restart settings
+    // say, so the runner starts the program again itself. Stopping the task ends the runner. The
+    // lines stay unindented: `RUNNER_PROGRAM_LINE` finds the program at the start of its line.
+    'while ($true) {',
     // `Out-File` holds the log for as long as the program runs and lets no one else write
     // it, so this is the one moment a task's log can be rotated.
     ...(definition.logFile ? [rotateLogStatement(definition.logFile)] : []),
@@ -481,17 +488,11 @@ export function renderScheduledTaskRunnerScript(definition: UserServiceDefinitio
     definition.logFile
       ? `${invocation} 2>&1 | % { "$_" } | Out-File -Append -Encoding utf8 -LiteralPath ${powerShellQuote(definition.logFile)}`
       : invocation,
-    // The pipeline's own status is `Out-File`'s, which succeeds whatever the
-    // program did, and a PowerShell that ends normally exits 0. Task Scheduler
-    // would read every crash as a clean run and never spend the RestartCount
-    // above, leaving the hub down until the next logon. `$LASTEXITCODE` is the
-    // native invocation's, and survives the pipeline.
-    //
-    // It is unset when the program never ran at all — a missing or unreadable
-    // executable after an upgrade — and `exit $null` is `exit 0`, which is the
-    // same lie by a different route. Name that as a failure so the task retries.
-    'if ($null -eq $LASTEXITCODE) { exit 1 }',
-    'exit $LASTEXITCODE',
+    // `$LASTEXITCODE` is the program's own, and survives the pipeline. It is unset when the program
+    // could not be run at all, e.g. while an upgrade replaces it: that is a failure too.
+    'if ($LASTEXITCODE -eq 0) { exit 0 }',
+    `Start-Sleep -Seconds ${TASK_RESTART_DELAY_SECONDS}`,
+    '}',
   ].join('\n');
 }
 

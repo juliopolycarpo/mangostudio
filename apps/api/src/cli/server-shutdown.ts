@@ -98,9 +98,15 @@ export async function runServerStopCommand({
     }
   } else await assertSignalsReachHub(d.controller, state, d.platform);
   let stopped: boolean;
+  // Every service manager starts a hub again that did not end by itself.
+  let endedHard = signal === 'kill';
   if (signal === 'terminate') {
     // On Windows this asks the hub to stop itself first, so its graceful path runs.
-    stopped = await terminateHub({ ...d, notice: d.log }, state, { timeoutMs, intervalMs });
+    const notice = (message: string): void => {
+      endedHard = true;
+      d.log(message);
+    };
+    stopped = await terminateHub({ ...d, notice }, state, { timeoutMs, intervalMs });
     // A win32 hub that was ended hard never removed its file; `terminateHub` already cleared it.
   } else {
     d.controller.kill(state.pid);
@@ -116,6 +122,11 @@ export async function runServerStopCommand({
 
   if (stopped) {
     d.log(successMessage(state.pid));
+    if (endedHard && state.service) {
+      d.log(
+        `Its service (${state.service}) will start it again. Run "mangostudio service stop" to keep it stopped.`
+      );
+    }
     return;
   }
 

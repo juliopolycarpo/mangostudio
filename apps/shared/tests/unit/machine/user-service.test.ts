@@ -296,24 +296,23 @@ describe('Scheduled Task scripts', () => {
     expect(rotate).toBeLessThan(runner.indexOf('Out-File'));
   });
 
-  it('exits with the wrapped program status so a crash is not read as a clean run', () => {
-    const runner = renderScheduledTaskRunnerScript(DEFINITION);
+  // Task Scheduler does not run a task again whose program failed, measured on Windows Server 2025
+  // and Windows 11. `$LASTEXITCODE` is unset when the program never ran, which must not end the loop.
+  it('starts a failed program again, and ends only after a clean exit', () => {
+    const lines = renderScheduledTaskRunnerScript(DEFINITION).split('\n');
+    const loop = lines.slice(lines.indexOf('while ($true) {'));
 
-    // The pipeline's status is `Out-File`'s, and a PowerShell that ends
-    // normally exits 0 — so without this Task Scheduler records every crash as
-    // a success and never spends its RestartCount.
-    expect(runner.endsWith('\nexit $LASTEXITCODE')).toBe(true);
+    expect(loop.findIndex((line) => line.startsWith("& '"))).toBeGreaterThan(0);
+    expect(loop.slice(-3)).toEqual([
+      'if ($LASTEXITCODE -eq 0) { exit 0 }',
+      'Start-Sleep -Seconds 30',
+      '}',
+    ]);
   });
 
-  // `$LASTEXITCODE` is unset when the program never ran — a missing executable
-  // after an upgrade — and `exit $null` is `exit 0`, which is the same lie the
-  // line above exists to stop.
-  it('fails the run when the program never started, rather than exiting null', () => {
-    const runner = renderScheduledTaskRunnerScript(DEFINITION);
-    expect(runner).toContain('if ($null -eq $LASTEXITCODE) { exit 1 }');
-    expect(runner.indexOf('$null -eq $LASTEXITCODE')).toBeLessThan(
-      runner.lastIndexOf('exit $LASTEXITCODE')
-    );
+  it('rotates the log before every start', () => {
+    const runner = renderScheduledTaskRunnerScript({ ...DEFINITION, logFile: 'C:\\hub.log' });
+    expect(runner.indexOf('Move-Item')).toBeGreaterThan(runner.indexOf('while ($true) {'));
   });
 
   it('refuses a command Task Scheduler would silently cut', () => {

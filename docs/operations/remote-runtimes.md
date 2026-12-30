@@ -313,10 +313,11 @@ What the CLI registers:
   interactive session's token, so no password is stored and none has to be
   re-entered after a password change.
 - **Settings** no execution time limit, `-MultipleInstances IgnoreNew`,
-  `-StartWhenAvailable`, the battery flags, and `-RestartCount 3
--RestartInterval 1 minute` for unexpected failures.
+  `-StartWhenAvailable`, and the battery flags. No restart settings: Task Scheduler
+  does not run a task again whose program exited with an error.
 - **Action** a hidden `powershell.exe` wrapper that sets `MANGO_HOME`, invokes
-  the shim, and immediately launches it again after update exit code `75`.
+  the shim, and launches it again after every failed exit: immediately after update
+  exit code `75`, otherwise after 30 seconds. A clean exit ends the task.
   The task command contains no credentials.
 
 `service stop`, `restart`, and `uninstall` wait for an active update to settle

@@ -31,6 +31,25 @@ describe('runKillServer', () => {
     expect(lines).toEqual(['No running instance to kill.']);
   });
 
+  it('says that a service will start the killed hub again', async () => {
+    const controller = new FakeProcessController([42]);
+    const lines: string[] = [];
+    await runKillServer(undefined, {
+      readState: () => Promise.resolve({ ...STATE, service: 'MangoStudio Hub' }),
+      removeState: noop,
+      controller,
+      log: (msg) => lines.push(msg),
+      now: () => 0,
+      sleep: () => {
+        controller.die(42);
+        return Promise.resolve();
+      },
+    });
+    expect(lines.at(-1)).toBe(
+      'Its service (MangoStudio Hub) will start it again. Run "mangostudio service stop" to keep it stopped.'
+    );
+  });
+
   it('force-kills a running instance and removes its state file', async () => {
     const controller = new FakeProcessController([42]);
     const lines: string[] = [];

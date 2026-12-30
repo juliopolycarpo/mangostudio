@@ -177,11 +177,12 @@ asks for `mangostudio killserver`; the service takes over once that pid ends.
 
 Restart policy follows each supervisor: `Restart=on-failure` with `RestartSec=5`
 on systemd, `KeepAlive` on a non-zero exit with a 30-second throttle on launchd,
-and `RestartCount 3` at one-minute intervals with no execution time limit for the
-Scheduled Task. On Windows the task's PowerShell wrapper ends with
-`exit $LASTEXITCODE`, because the pipeline that writes the log file would
-otherwise report its own success and Task Scheduler would read every crash as a
-clean run.
+and the task's own PowerShell wrapper on Windows, which starts the hub again 30
+seconds after a failed exit (Task Scheduler does not retry a task whose program
+failed). So `Running` in `service status` stays true on Windows while a hub that
+fails waits for its next start. Run `service install` again to give a service from
+an older version this behavior. A hub ended by force, by `killserver` or by a `stop` it
+did not answer, comes back too, and the command says so.
 
 `service stop` means "not running until you start it again", and on macOS that
 is `launchctl bootout` rather than a signal: `KeepAlive` on a non-zero exit

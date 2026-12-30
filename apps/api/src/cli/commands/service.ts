@@ -142,16 +142,15 @@ async function install(args: ServiceArgs, unit: string, d: Required<ServiceDeps>
   // that have nothing to do with the running hub — no session bus, a launchctl
   // refusal, a task command over the Windows limit — and stopping it first
   // would leave the user with neither a server nor a service.
+  const wasRunning = (await d.manager.status()).running;
   await d.manager.install(definition);
 
+  // A systemd unit that already ran goes on with its old definition, also while its hub waits for
+  // another instance to go. On launchd and Windows the install has replaced it.
+  if (d.platform === 'linux' && (wasRunning || predecessor?.service)) await d.manager.restart();
   // The unit has started, and its `serve` waits on whatever still holds the
   // state file rather than refusing, so the hand-over happens now.
-  if (predecessor?.service) {
-    // On launchd the install has already replaced the job.
-    if (d.platform !== 'darwin') await d.manager.restart();
-  } else if (predecessor) {
-    await stopPredecessor(d, predecessor, unit);
-  }
+  if (predecessor && !predecessor.service) await stopPredecessor(d, predecessor, unit);
 
   d.log(`Installed and started the MangoStudio service (${unit}).`);
   d.log(`  Runs:    ${definition.argv.join(' ')}`);
@@ -227,8 +226,9 @@ function printStatus(status: UserServiceStatus, json: boolean, d: Required<Servi
   if (status.execPath) d.log(`Runs:      ${status.execPath}`);
   if (status.manager?.unitPath) d.log(`Unit:      ${status.manager.unitPath}`);
   if (status.error) d.log(`Error:     ${status.error}`);
-  // The likely reason for an installed unit that never stays up.
-  const problem = status.running ? undefined : d.configProblem();
+  // The likely reason for an installed unit that never stays up. Shown for a running one too: the
+  // Windows task counts as running while it waits to start a failed hub again.
+  const problem = d.configProblem();
   if (problem !== undefined) d.log(`Config:    ${problem}`);
 }
 

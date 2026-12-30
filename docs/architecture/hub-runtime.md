@@ -438,10 +438,10 @@ runtime through `mangostudio-runtime service` (`crates/mangostudio-runtime/src/c
 and the hub through `mangostudio service` (`apps/shared/src/machine/user-service.ts`) —
 across systemd user units, launchd agents and per-user Scheduled Tasks. A runtime that a
 unit owns exits with the update code on commit and the supervisor's restart-on-failure
-brings it back on the new bytes, without touching the wire contract. On Windows that is
-`-RestartCount 3 -RestartInterval 1 minute`, whose one-minute floor is Task Scheduler's,
-so the card shows a supervised Windows peer disconnected for about that long after a
-commit. The upgrade run waits through it rather than reporting a failure over it: the
+brings it back on the new bytes, without touching the wire contract. On Windows Task
+Scheduler does not retry a failed program, so the task's PowerShell runner does: at once after
+the update code, 30 seconds after any other failure. The card shows the peer disconnected
+until then. The upgrade run waits through it rather than reporting a failure over it: the
 post-commit budget is one minute on every other platform and four on win32, and the
 hub-dialled transports keep dialling for that whole budget instead of taking one refusal
 from a peer that is only mid-interval.

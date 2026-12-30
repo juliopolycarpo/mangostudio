@@ -9,9 +9,11 @@
 import {
   powershellArgv,
   RestartRetargetedError,
+  type UserServiceDefinition,
   type UserServiceExecDeps,
   type UserServiceManager,
 } from '@mangostudio/shared/machine/service';
+import { RuntimeServiceManagementError } from '@mangostudio/shared/runtime-contract';
 
 import { requestHubShutdown, SHUTDOWN_REQUEST_TIMEOUT_MS } from '../../../cli/hub-shutdown-request';
 import {
@@ -89,28 +91,55 @@ function renderHubsUnderScript(runners: readonly number[]): string {
 }
 
 /**
- * Makes `stop`, `uninstall` and both restarts end the hub the service was running.
+ * Makes `stop`, `uninstall`, both restarts and an install over a running service end the hub that
+ * the service was running.
  *
  * The hub is asked to leave first, while its task still runs: on Windows 11, stopping the task kills
- * it with its work unfinished. The caller is always the CLI: under this service, the page refuses to
- * restart, upgrade or remove the hub.
+ * it with its work unfinished. The caller is the CLI: under this service, the page refuses to
+ * restart, upgrade or remove the hub. Only an install can come from the hub on record, when its
+ * task is gone; the page then ends that hub itself, once it has answered.
  * // Usage: endHubWithTask(manager, defaultWindowsHubServiceDeps(exec))
  */
 export function endHubWithTask(
   task: UserServiceManager,
   deps: WindowsHubServiceDeps
 ): UserServiceManager {
-  const withoutOldHubs = async <T>(act: () => Promise<T>): Promise<T> => {
-    // Read before the act, which may start a successor with a runner and a state of its own.
-    const [state, runners] = await Promise.all([deps.readState(), deps.taskRunners()]);
-    const recorded = state?.service ? state : null;
+  const replaceHubs = async <T>(
+    recorded: ServerState | null,
+    runners: readonly number[],
+    act: () => Promise<T>
+  ): Promise<T> => {
     if (recorded) await letHubLeave(recorded, deps);
     const result = await act();
     await endHubs(recorded, runners, deps);
     return result;
   };
+  const withoutOldHubs = async <T>(act: () => Promise<T>): Promise<T> => {
+    // Read before the act, which may start a successor with a runner and a state of its own.
+    const [recorded, runners] = await Promise.all([recordedHub(deps), deps.taskRunners()]);
+    return await replaceHubs(recorded, runners, act);
+  };
+  /**
+   * A task that already runs ignores the start of the new definition, also while it has no hub: it
+   * waits for its next try, or its hub waits for another instance to go. Its runner is only found
+   * by the arguments it was started with, so it is looked up before they are replaced.
+   */
+  const install = async (definition: UserServiceDefinition): Promise<void> => {
+    const [recorded, status] = await Promise.all([recordedHub(deps), task.status()]);
+    if (status.error)
+      throw new RuntimeServiceManagementError('runtime_service_unsupported', status.error);
+    const runners = status.running ? await deps.taskRunners() : [];
+    await task.install(definition);
+    if (status.running) {
+      await replaceHubs(recorded, runners, () => task.restart());
+    } else if (recorded && recorded.pid !== process.pid) {
+      // Its task is gone or was stopped without it. The new one runs already and waits for it.
+      await replaceHubs(recorded, runners, () => Promise.resolve());
+    }
+  };
   return {
     ...task,
+    install,
     stop: () => withoutOldHubs(() => task.stop()),
     uninstall: () => withoutOldHubs(() => task.uninstall()),
     restart: () => withoutOldHubs(() => task.restart()),
@@ -127,6 +156,12 @@ export function endHubWithTask(
       }
     },
   };
+}
+
+/** The hub on record, when a service started it. */
+async function recordedHub(deps: WindowsHubServiceDeps): Promise<ServerState | null> {
+  const state = await deps.readState();
+  return state?.service ? state : null;
 }
 
 /** Asks the hub to shut down and waits for it. Says so when the hub will be ended instead. */

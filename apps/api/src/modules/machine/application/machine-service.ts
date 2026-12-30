@@ -599,7 +599,9 @@ export function createMachineService(deps: Partial<MachineServiceDeps> = {}): Ma
       INSTALL_SERVICE_COMMAND
     );
 
-    if (input.launch === 'service' || state === null) {
+    // On Windows, a service hub that can install has lost its task: the new one waits for it to go.
+    const replaced = input.launch === 'service' && environment.platform !== 'win32';
+    if (replaced || state === null) {
       return { accepted: true, outcome: 'service-installed', unit: unitName };
     }
     // The unit is starting and waiting for this process to let go; nothing
