@@ -48,12 +48,11 @@ describe('mandatory dependency audit', () => {
     expect(job.if).toBeUndefined();
     expect(job['continue-on-error']).toBeUndefined();
     const commands = job.steps?.filter((step) => step.run);
-    // The only ignore is the picomatch ReDoS with no fixed release (#2365); a
-    // new ignore must be added here deliberately, never by widening the level.
+    // An ignore must be added here deliberately, never by widening the level.
     expect(commands).toEqual([
       {
         name: 'Audit bun.lock',
-        run: 'bun audit --audit-level=moderate --ignore=GHSA-fc5q-39xc-vjpf',
+        run: 'bun audit --audit-level=moderate',
       },
     ]);
     expect(readText('.github/workflows/dependency-audit.yml')).toContain(
