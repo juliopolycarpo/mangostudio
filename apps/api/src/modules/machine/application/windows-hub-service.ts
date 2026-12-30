@@ -58,11 +58,13 @@ export function defaultWindowsHubServiceDeps(
   };
 }
 
-/** A runner's command line carries the task's own arguments, which no other process has. */
+/**
+ * A runner's command line carries the task's own arguments, which no other process has. Fails when
+ * the task does not exist, so that nothing is asked to leave for a service that cannot come back.
+ */
 const TASK_RUNNERS_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
-  `$task = Get-ScheduledTask -TaskName '${HUB_SERVICE_IDENTITY.taskName}' -ErrorAction SilentlyContinue`,
-  'if ($null -eq $task) { exit 0 }',
+  `$task = Get-ScheduledTask -TaskName '${HUB_SERVICE_IDENTITY.taskName}'`,
   '$arguments = [string]@($task.Actions)[0].Arguments',
   `Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { $arguments -and $_.CommandLine -and $_.CommandLine.Contains($arguments) } | ForEach-Object { $_.ProcessId }`,
 ].join('\n');
@@ -89,9 +91,9 @@ function renderHubsUnderScript(runners: readonly number[]): string {
 /**
  * Makes `stop`, `uninstall` and both restarts end the hub the service was running.
  *
- * The hub is asked to leave first, while its task still runs, and is ended only after that. Were it
- * ended first, Task Scheduler would read that as a failure and start it again. The caller is always
- * the CLI: under this service, the page refuses to restart, upgrade or remove the hub.
+ * The hub is asked to leave first, while its task still runs: on Windows 11, stopping the task kills
+ * it with its work unfinished. The caller is always the CLI: under this service, the page refuses to
+ * restart, upgrade or remove the hub.
  * // Usage: endHubWithTask(manager, defaultWindowsHubServiceDeps(exec))
  */
 export function endHubWithTask(
@@ -127,19 +129,27 @@ export function endHubWithTask(
   };
 }
 
-/** Asks the hub to shut down and waits for it, without ending one that stays. */
+/** Asks the hub to shut down and waits for it. Says so when the hub will be ended instead. */
 async function letHubLeave(state: ServerState, deps: WindowsHubServiceDeps): Promise<void> {
   if ((await classifyStateProcess(state, deps.controller)) !== 'hub') return;
   const answer = await (deps.requestShutdown ?? requestHubShutdown)(state, {
     timeoutMs: SHUTDOWN_REQUEST_TIMEOUT_MS,
   });
-  if (!answer.accepted) return;
-  await waitForExit(deps.controller, state.pid, {
-    timeoutMs: HUB_SHUTDOWN_WAIT_MS,
-    intervalMs: STOP_POLL_INTERVAL_MS,
-    now: deps.now,
-    sleep: deps.sleep,
-  });
+  const left =
+    answer.accepted &&
+    (await waitForExit(deps.controller, state.pid, {
+      timeoutMs: HUB_SHUTDOWN_WAIT_MS,
+      intervalMs: STOP_POLL_INTERVAL_MS,
+      now: deps.now,
+      sleep: deps.sleep,
+    }));
+  if (left) return;
+  const reason = answer.accepted
+    ? `it did not exit within ${HUB_SHUTDOWN_WAIT_MS / 1000}s`
+    : answer.reason;
+  deps.notice?.(
+    `MangoStudio (PID ${state.pid}) did not shut down by itself: ${reason}. Ending it; in-flight work is not finished.`
+  );
 }
 
 /**
@@ -170,7 +180,8 @@ async function endHubs(
 async function endRecordedHub(state: ServerState, deps: WindowsHubServiceDeps): Promise<void> {
   if ((await classifyStateProcess(state, deps.controller)) === 'stale') return;
   await stopPidOrThrow(
-    { ...deps, platform: 'win32' },
+    // Said already, if the hub was asked before.
+    { ...deps, platform: 'win32', notice: undefined },
     state,
     `The service's task was handled, but its hub (PID ${state.pid}) did not stop within ${HUB_SHUTDOWN_WAIT_MS / 1000}s. Run "mangostudio killserver".`
   );

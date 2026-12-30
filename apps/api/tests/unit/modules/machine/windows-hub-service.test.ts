@@ -35,6 +35,7 @@ function leftoverHub(
   const task = new FakeServiceManager();
   const controller = new FakeProcessController([HUB_PID, ...(options.unrecorded ?? [])]);
   const events: string[] = [];
+  const notices: string[] = [];
   let state = options.state === undefined ? HUB : options.state;
   let now = 0;
   const when = () => (task.calls.length > 0 ? `after ${task.calls.at(-1)}` : 'before the task');
@@ -46,6 +47,7 @@ function leftoverHub(
       return Promise.resolve();
     },
     readState: () => Promise.resolve(state),
+    notice: (message) => notices.push(message),
     removeState: () => {
       state = null;
       return Promise.resolve();
@@ -67,7 +69,7 @@ function leftoverHub(
       return Promise.resolve({ accepted: true });
     },
   });
-  return { service, task, controller, events, now: () => now };
+  return { notices, service, task, controller, events, now: () => now };
 }
 
 describe('endHubWithTask', () => {
@@ -172,6 +174,13 @@ describe('endHubWithTask', () => {
     const failure = await service.restartRetargeted('C:\\new.exe').catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(RestartRetargetedError);
     expect(failure).toMatchObject({ phase: 'restart', unitMoved: true });
+  });
+
+  it('says once that a hub is ended with work unfinished', async () => {
+    const { service, notices } = leftoverHub({ stuck: true });
+    await service.stop().catch(() => undefined);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain(`(PID ${HUB_PID}) did not shut down by itself: it did not exit`);
   });
 
   it('reports a task that could not be handled', async () => {
