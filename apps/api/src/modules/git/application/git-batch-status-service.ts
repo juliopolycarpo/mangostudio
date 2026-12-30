@@ -8,6 +8,7 @@ import {
   isGitAvailable,
   isMissingWorkdirError,
 } from '../infrastructure/git-cli';
+import { gitFailureForLog } from '../infrastructure/git-failure-log';
 import { resolveRepoKey } from './git-repo-key';
 import { getRepoRoot, getRepoStatus } from './git-status-service';
 
@@ -152,7 +153,10 @@ export async function getBatchGitSummaries(
       // without taking the rest of the batch down.
       if (error instanceof GitCliError && error.aborted) return;
       if (isMissingWorkdirError(error) || isEnvironmentUnavailable(error)) return;
-      console.warn('[git] batch summary failed', { workdir: group.workdir, error });
+      console.warn('[git] batch summary failed', {
+        workdir: group.workdir,
+        ...gitFailureForLog(error),
+      });
     }
   });
 

@@ -74,7 +74,7 @@ type NpmPublishProvenanceOutcome =
   | { readonly status: 'disabled' }
   | { readonly status: 'dropped'; readonly package: string }
   | { readonly status: 'explicit' }
-  | { readonly status: 'failed'; readonly package?: string };
+  | { readonly status: 'failed' };
 
 export type NpmPublishFailureKind = 'conflict' | 'fatal' | 'provenance' | 'transient';
 
@@ -93,7 +93,6 @@ interface PublishState {
   /** Whether the next publish attempt should pass `--provenance`. */
   useProvenance: boolean;
   provenanceDroppedAt?: string;
-  provenanceFailedAt?: string;
 }
 
 type PackageOutcome = 'dryRun' | 'published' | 'skipped';
@@ -320,11 +319,6 @@ async function publishOnce(
   if (first.exitCode === 0 || !context.state.useProvenance) return first;
   if (classifyPublishFailure(first) !== 'provenance') return first;
 
-  if (context.policy === 'required') {
-    context.state.provenanceFailedAt = packageSpec(packageInfo);
-    return first;
-  }
-
   if (context.policy !== 'optional') return first;
 
   context.logger.warn(
@@ -416,9 +410,6 @@ function maxPublishAttempts(context: PublishContext): number {
 }
 
 function summarizeProvenance(context: PublishContext): NpmPublishProvenanceOutcome {
-  if (context.state.provenanceFailedAt) {
-    return { status: 'failed', package: context.state.provenanceFailedAt };
-  }
   if (context.policy === 'disabled') return { status: 'disabled' };
   if (context.state.provenanceDroppedAt) {
     return { status: 'dropped', package: context.state.provenanceDroppedAt };
@@ -443,7 +434,6 @@ function summarizeAuth(
 
 function formatProvenanceOutcome(outcome: NpmPublishProvenanceOutcome): string {
   if (outcome.status === 'dropped') return `dropped at ${outcome.package}`;
-  if (outcome.status === 'failed' && outcome.package) return `failed at ${outcome.package}`;
   return outcome.status;
 }
 

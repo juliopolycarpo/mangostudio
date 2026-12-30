@@ -114,6 +114,7 @@ import {
 } from '../application/git-write-service';
 import type { OtherChatWorkdirs } from '../application/worktree-ownership';
 import { GitCliError } from '../infrastructure/git-cli';
+import { gitFailureForLog } from '../infrastructure/git-failure-log';
 
 /**
  * The error codes a chat-scoped Git route can answer with, declared once.
@@ -143,7 +144,14 @@ function shortReason(reason: string): string {
 
 type GitCommandFailure = ElysiaStatus<503, ApiErrorResponse> | ElysiaStatus<500, ApiErrorResponse>;
 
-function gitCommandError(
+/**
+ * Answers a failure `gitWriteError` could not name, and logs it: the response says nothing
+ * about the cause, so the log is the only place it shows.
+ *
+ * @example
+ * catch (error) { return gitCommandError(error, set); }
+ */
+export function gitCommandError(
   error: unknown,
   set: { headers?: Record<string, string | number | string[]> }
 ): GitCommandFailure {
@@ -151,13 +159,11 @@ function gitCommandError(
   if (unavailable) return unavailable;
 
   // A cancelled request is the client hanging up, not a server fault worth logging.
-  if (error instanceof GitCliError && !error.aborted) {
-    console.error('[git] command failed', {
-      args: error.args,
-      exitCode: error.exitCode,
-      stderr: error.stderr,
-    });
-  }
+  const aborted =
+    error instanceof GitCliError
+      ? error.aborted
+      : error instanceof Error && error.name === 'AbortError';
+  if (!aborted) console.error('[git] command failed', gitFailureForLog(error));
   return status(500, { error: 'Git command failed', code: ERROR_CODES.INTERNAL });
 }
 
@@ -292,8 +298,7 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
         const userId = user?.id ?? '';
         // The ownership lookup is a database read, not Git. It stays outside
         // the catch — like `resolveChatWorkdir` on every sibling route — so a
-        // storage failure is not reported (and silently unlogged) as
-        // "Git command failed".
+        // storage failure is not reported as "Git command failed".
         const chats = await listByIdsForUser(body.chatIds, userId, getDb());
         try {
           return {
@@ -437,7 +442,7 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
           }
           // A cancelled request is the client hanging up, not a server fault worth logging.
           if (!request.signal.aborted) {
-            console.error('[git] commit message generation failed', error);
+            console.error('[git] commit message generation failed', gitFailureForLog(error));
           }
           const timedOut = generationDeadlineResponse(error);
           if (timedOut) return timedOut;
