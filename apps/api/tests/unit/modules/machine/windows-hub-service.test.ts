@@ -22,7 +22,6 @@ const HUB: ServerState = {
 function leftoverHub(
   options: {
     state?: ServerState | null;
-    pid?: number;
     stuck?: boolean;
     /** Until when the hub is starting: nothing is on record before. */
     recordedAt?: number;
@@ -50,8 +49,6 @@ function leftoverHub(
       if (!options.stuck) controller.die(asked.pid);
       return Promise.resolve({ accepted: true });
     },
-    pid: options.pid ?? 7,
-    shutdown: () => events.push(`${task.calls.at(-1)}, then leave`),
   });
   return { service, task, controller, events, now: () => now };
 }
@@ -75,13 +72,6 @@ describe('endHubWithTask', () => {
       expect(controller.isAlive(HUB_PID)).toBe(false);
     });
   }
-
-  it('lets a hub that restarts its own task leave by itself', async () => {
-    const { service, controller, events } = leftoverHub({ pid: HUB_PID });
-    await service.restart();
-    expect(events).toEqual(['restart, then leave']);
-    expect(controller.terminated).toEqual([]);
-  });
 
   it('leaves a hub that was not started by the service alone', async () => {
     const { service: _service, ...detached } = HUB;

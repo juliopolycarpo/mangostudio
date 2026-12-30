@@ -130,12 +130,15 @@ async function smokeService(hub: string): Promise<void> {
     await run('service', 'install', `localhost:${PORT}`);
     const installed = await nextHub(null);
     await run('restart');
-    const restarted = await nextHub(installed);
-    await restartFromPage();
-    const fromPage = await nextHub(restarted);
-    console.log('  ✅ restart from the page');
+    let current = await nextHub(installed);
+    // The page refuses to restart a hub that a Scheduled Task runs.
+    if (process.platform !== 'win32') {
+      await restartFromPage();
+      current = await nextHub(current);
+      console.log('  ✅ restart from the page');
+    }
     await run('service', 'stop');
-    await eventually(`hub ${fromPage} stopped`, () => !isAlive(fromPage));
+    await eventually(`hub ${current} stopped`, () => !isAlive(current));
     await run('service', 'start');
     const started = await nextHub(null);
     await run('service', 'install', `localhost:${PORT}`);

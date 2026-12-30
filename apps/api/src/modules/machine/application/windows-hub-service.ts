@@ -19,17 +19,12 @@ import {
 } from '../../../cli/process-control';
 import { sleep } from '../../../cli/sleep';
 import { classifyStateProcess, readState, type ServerState } from '../../../lib/server-state';
-import { requestShutdown } from '../../../server/shutdown-request';
 
 /** How long a hub that has just been started may take to record itself. */
 const HUB_BOOT_WAIT_MS = 20_000;
 
 export interface WindowsHubServiceDeps extends StopDeps {
   readonly readState: typeof readState;
-  /** This process, which cannot wait for itself to go. */
-  readonly pid: number;
-  /** Ends this process once its work is done. */
-  readonly shutdown: () => void;
 }
 
 /**
@@ -37,7 +32,8 @@ export interface WindowsHubServiceDeps extends StopDeps {
  *
  * The task goes first, so Task Scheduler does not read the hub's end as a failure to retry. A
  * restart also starts the new hub first: under a service, `serve` waits for its predecessor for
- * longer than a stop can take. That order is what lets a hub restart its own task.
+ * longer than a stop can take. The caller is always the CLI: under this service, the page refuses
+ * to restart, upgrade or remove the hub.
  * // Usage: endHubWithTask(createUserServiceManager(HUB_SERVICE_IDENTITY))
  */
 export function endHubWithTask(
@@ -47,8 +43,6 @@ export function endHubWithTask(
     now: Date.now,
     sleep,
     readState,
-    pid: process.pid,
-    shutdown: requestShutdown,
     notice: (message) => process.stderr.write(`mangostudio: ${message}\n`),
   }
 ): UserServiceManager {
@@ -100,10 +94,6 @@ async function recordedHub(
 }
 
 async function endHub(state: ServerState, deps: WindowsHubServiceDeps): Promise<void> {
-  if (state.pid === deps.pid) {
-    deps.shutdown();
-    return;
-  }
   if ((await classifyStateProcess(state, deps.controller)) === 'stale') return;
   await stopPidOrThrow(
     { ...deps, platform: 'win32' },
