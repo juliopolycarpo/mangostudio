@@ -172,8 +172,8 @@ jobs:
       # Every step carries a deadline and each leg's total stays below the
       # job's; the Linux assertions take 14 minutes of it, including Alpine's
       # complete artifact harness and Docker-image smoke.
-      # macOS and Windows run nothing after this step, so `smoke_timeout`
-      # gives them the whole 12: a manual rebuild compiles inside it.
+      # macOS and Windows run only the service smoke after this step, so
+      # `smoke_timeout` gives them 12: a manual rebuild compiles inside it.
       - name: Run binary smoke test
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         timeout-minutes: ${{ matrix.smoke_timeout }}
@@ -187,6 +187,15 @@ jobs:
           SKIP_BUILD: ${{ inputs.rebuild && '0' || '1' }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           VERSION: ${{ inputs.version }}
+
+      # launchd and Task Scheduler with a real hub: the unit tests fake both. A
+      # restart inside launchd's 30 s throttle waits it out, twice.
+      - name: Run hub service smoke test
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && !matrix.docker_arch }}
+        timeout-minutes: 7
+        run: bun --no-install ./scripts/release/smoke-service.ts
+        env:
+          PLATFORM: ${{ matrix.platform }}
 
       - name: Assert native binary teardown
         if: ${{ !cancelled() && matrix.docker_arch }}
