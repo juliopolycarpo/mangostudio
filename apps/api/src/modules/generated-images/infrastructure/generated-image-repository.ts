@@ -1,6 +1,6 @@
 import type { GeneratedImageArtifact } from '@mangostudio/shared/chat';
 import type { GalleryItem } from '@mangostudio/shared/types';
-import { type Kysely, sql } from 'kysely';
+import { type ExpressionBuilder, type Kysely, sql } from 'kysely';
 
 import type { Database, GeneratedImageSelect } from '../../../db/types';
 import { safeJsonParse } from '../../../lib/safe-parse';
@@ -93,8 +93,33 @@ export async function belongsToAnotherAccount(
 }
 
 /**
+ * A legacy gallery image: an `ai` message carrying `imageUrl` with no
+ * `generated_images` row for it. The query must alias `messages` as `ai`.
+ *
+ * @example
+ * db.selectFrom('messages as ai').where(isLegacyGalleryImage);
+ */
+export function isLegacyGalleryImage(
+  eb: ExpressionBuilder<Database & { ai: Database['messages'] }, 'ai'>
+) {
+  return eb.and([
+    eb('ai.role', '=', 'ai'),
+    eb('ai.imageUrl', 'is not', null),
+    eb.not(
+      eb.exists(
+        eb
+          .selectFrom('generated_images as artifact')
+          .select('artifact.id')
+          .whereRef('artifact.messageId', '=', 'ai.id')
+          .whereRef('artifact.imageUrl', '=', 'ai.imageUrl')
+      )
+    ),
+  ]);
+}
+
+/**
  * How many entries of the gallery come from one chat: its rows here, and the image
- * messages from before the table, as `listLegacyGalleryImages` finds them.
+ * messages from before the table.
  *
  * @example
  * const imageCount = await countChatGalleryImages(chatId, db);
@@ -112,19 +137,7 @@ export async function countChatGalleryImages(
     .selectFrom('messages as ai')
     .select((eb) => eb.fn.countAll<number>().as('count'))
     .where('ai.chatId', '=', chatId)
-    .where('ai.role', '=', 'ai')
-    .where('ai.imageUrl', 'is not', null)
-    .where((eb) =>
-      eb.not(
-        eb.exists(
-          eb
-            .selectFrom('generated_images as artifact')
-            .select('artifact.id')
-            .whereRef('artifact.messageId', '=', 'ai.id')
-            .whereRef('artifact.imageUrl', '=', 'ai.imageUrl')
-        )
-      )
-    )
+    .where(isLegacyGalleryImage)
     .executeTakeFirstOrThrow();
   return Number(recorded.count) + Number(legacy.count);
 }

@@ -12,7 +12,10 @@ import type { Database, MessageSelect } from '../../../db/types';
 import { appendReplayedAttachmentNames } from '../../../services/providers/core/attachment-content';
 import type { ChatTurnContext } from '../../../services/providers/types';
 import { listAttachmentsByMessageIds } from '../../attachments/infrastructure/attachment-repository';
-import { listGeneratedImagesByMessageIds } from '../../generated-images/infrastructure/generated-image-repository';
+import {
+  isLegacyGalleryImage,
+  listGeneratedImagesByMessageIds,
+} from '../../generated-images/infrastructure/generated-image-repository';
 import { type GalleryCursor, type GalleryEntry, tiedRowidCeiling } from '../domain/gallery-cursor';
 import { GeneratingMessageTextEditError } from '../domain/message-generating';
 import { encodeTranscriptCursor, type TranscriptCursor } from '../domain/transcript-cursor';
@@ -596,19 +599,7 @@ export async function listLegacyGalleryImages(
           .as('prompt'),
     ])
     .where('chats.userId', '=', userId)
-    .where('ai.role', '=', 'ai')
-    .where('ai.imageUrl', 'is not', null)
-    .where((eb) =>
-      eb.not(
-        eb.exists(
-          eb
-            .selectFrom('generated_images as artifact')
-            .select('artifact.id')
-            .whereRef('artifact.messageId', '=', 'ai.id')
-            .whereRef('artifact.imageUrl', '=', 'ai.imageUrl')
-        )
-      )
-    )
+    .where(isLegacyGalleryImage)
     .orderBy('ai.timestamp', 'desc')
     .orderBy(sql`ai.rowid`, 'desc');
 
