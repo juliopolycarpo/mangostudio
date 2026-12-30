@@ -104,6 +104,22 @@ describe('persistChatGptUsageSamples', () => {
       { usedPercent: 6, sampledAt: BASE },
     ]);
   });
+
+  it('leaves the prune to the next stored sample when nothing changed', async () => {
+    const current = snapshot({ capturedAt: BASE, primary: { usedPercent: 6 } });
+    await persistChatGptUsageSamples(ACCOUNT, current);
+    const ancient = BASE - USAGE_SAMPLE_RETENTION_MS - 60_000;
+    await getDb()
+      .updateTable('connector_usage_samples')
+      .set({ sampledAt: ancient })
+      .where('accountId', '=', ACCOUNT)
+      .execute();
+
+    await persistChatGptUsageSamples(ACCOUNT, current);
+    expect(await listChatGptUsageSamples(ACCOUNT, 'primary', 0)).toEqual([
+      { usedPercent: 6, sampledAt: ancient },
+    ]);
+  });
 });
 
 describe('listChatGptUsageSamples', () => {

@@ -9,6 +9,7 @@ import {
   parseChatGptResetCreditsPayload,
   parseChatGptUsageHeaders,
   parseChatGptUsagePayload,
+  recordChatGptUsageFetchFailure,
   recordChatGptUsageSnapshot,
   resetChatGptUsageStoreForTests,
 } from '../../../../src/services/providers/chatgpt/usage';
@@ -402,6 +403,8 @@ describe('parseChatGptProfileStats', () => {
 });
 
 describe('usage snapshot store', () => {
+  const ACCT = { accountId: 'acct', accessToken: 'token-1' };
+
   it('keeps the newest capturedAt regardless of capture path', () => {
     recordChatGptUsageSnapshot('acct', { capturedAt: NOW, source: 'endpoint' });
     recordChatGptUsageSnapshot('acct', { capturedAt: NOW - 1000, source: 'headers' });
@@ -413,10 +416,28 @@ describe('usage snapshot store', () => {
 
   it('reports staleness from the last endpoint snapshot, not from headers', () => {
     recordChatGptUsageSnapshot('acct', { capturedAt: NOW, source: 'endpoint' });
-    expect(isChatGptUsageStale('acct', NOW + 60_000)).toBe(false);
+    expect(isChatGptUsageStale(ACCT, NOW + 60_000)).toBe(false);
 
     recordChatGptUsageSnapshot('acct', { capturedAt: NOW + 5 * 60_000, source: 'headers' });
-    expect(isChatGptUsageStale('acct', NOW + 6 * 60_000)).toBe(true);
+    expect(isChatGptUsageStale(ACCT, NOW + 6 * 60_000)).toBe(true);
+  });
+
+  it('pauses fetching for a minute after a failure, with or without an older snapshot', () => {
+    const neverFetched = { accountId: 'never-fetched', accessToken: 'token-1' };
+    recordChatGptUsageFetchFailure(neverFetched, NOW);
+    expect(isChatGptUsageStale(neverFetched, NOW + 59_000)).toBe(false);
+    expect(isChatGptUsageStale(neverFetched, NOW + 60_000)).toBe(true);
+
+    recordChatGptUsageSnapshot('acct', { capturedAt: NOW - 6 * 60_000, source: 'endpoint' });
+    recordChatGptUsageFetchFailure(ACCT, NOW);
+    expect(isChatGptUsageStale(ACCT, NOW + 59_000)).toBe(false);
+    expect(isChatGptUsageStale(ACCT, NOW - 1)).toBe(true);
+    expect(getChatGptUsageSnapshot('acct')?.capturedAt).toBe(NOW - 6 * 60_000);
+  });
+
+  it('does not pause for a new token, as after signing in again', () => {
+    recordChatGptUsageFetchFailure(ACCT, NOW);
+    expect(isChatGptUsageStale({ ...ACCT, accessToken: 'token-2' }, NOW + 1)).toBe(true);
   });
 
   it('keeps the endpoint-only fields when the reply that hits the limit brings headers', () => {

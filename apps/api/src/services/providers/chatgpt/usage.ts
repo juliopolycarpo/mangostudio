@@ -15,6 +15,7 @@ import type {
   RedeemChatGptResetCreditResponse,
 } from '@mangostudio/shared/connectors';
 
+import type { ChatGptTokenBundle } from '../../../modules/connectors/infrastructure/chatgpt/oauth-client';
 import { persistChatGptUsageSamples } from './usage-sample-store';
 
 type UsageWindow = NonNullable<ChatGptUsageSnapshot['primary']>;
@@ -27,6 +28,9 @@ const HEADER_LIMIT_ID = 'codex';
 
 /** An endpoint snapshot older than this is refreshed on the next status read. */
 const CHATGPT_USAGE_STALE_MS = 5 * 60_000;
+
+/** How long status reads leave the endpoint alone after a failed fetch. */
+const CHATGPT_USAGE_RETRY_MS = 60_000;
 
 /** Coerces a number that may arrive as number or numeric string. */
 function coerceNumber(value: unknown): number | undefined {
@@ -390,7 +394,13 @@ export function parseChatGptProfileStats(payload: unknown): ChatGptUsageStats | 
 // ---------------------------------------------------------------------------
 
 /** The newest snapshot of each capture path; neither path reports every field. */
-type AccountUsage = Partial<Record<ChatGptUsageSnapshot['source'], ChatGptUsageSnapshot>>;
+type AccountUsage = Partial<Record<ChatGptUsageSnapshot['source'], ChatGptUsageSnapshot>> & {
+  /** Names the token, because a new one is worth asking with at once. */
+  readonly endpointFailure?: { readonly at: number; readonly accessToken: string };
+};
+
+/** Who a usage read is for, and the token it asks with. */
+type ChatGptUsageReader = Pick<ChatGptTokenBundle, 'accountId' | 'accessToken'>;
 
 const usageStore = new Map<string, AccountUsage>();
 
@@ -431,12 +441,30 @@ export function getChatGptUsageSnapshot(accountId: string): ChatGptUsageSnapshot
     : { ...endpoint, promoMessage: headers.promoMessage };
 }
 
+/** Records that fetching from the endpoint failed, so status reads pause before retrying. */
+export function recordChatGptUsageFetchFailure(
+  { accountId, accessToken }: ChatGptUsageReader,
+  at = Date.now()
+): void {
+  usageStore.set(accountId, {
+    ...usageStore.get(accountId),
+    endpointFailure: { at, accessToken },
+  });
+}
+
 /**
  * Whether the endpoint is due another fetch. Headers do not count: each reply
  * brings them, and the endpoint-only fields would never refresh during a chat.
  */
-export function isChatGptUsageStale(accountId: string, now = Date.now()): boolean {
-  const endpoint = usageStore.get(accountId)?.endpoint;
+export function isChatGptUsageStale(
+  { accountId, accessToken }: ChatGptUsageReader,
+  now = Date.now()
+): boolean {
+  const { endpoint, endpointFailure } = usageStore.get(accountId) ?? {};
+  if (endpointFailure?.accessToken === accessToken) {
+    const sinceFailure = now - endpointFailure.at;
+    if (sinceFailure >= 0 && sinceFailure < CHATGPT_USAGE_RETRY_MS) return false;
+  }
   return !endpoint || now - endpoint.capturedAt > CHATGPT_USAGE_STALE_MS;
 }
 

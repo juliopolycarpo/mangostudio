@@ -14,6 +14,7 @@ import type {
 } from '@mangostudio/shared/connectors';
 
 import { getConfig } from '../../../lib/config';
+import { createDiagnosticLogger } from '../../../lib/logger';
 import type { ChatGptTokenBundle } from '../../../modules/connectors/infrastructure/chatgpt/oauth-client';
 import { withAbortTimeout } from '../core/probe-timeout';
 import { buildChatGptHeaders } from './client';
@@ -24,9 +25,12 @@ import {
   parseChatGptRedeemResponse,
   parseChatGptResetCreditsPayload,
   parseChatGptUsagePayload,
+  recordChatGptUsageFetchFailure,
   recordChatGptUsageSnapshot,
 } from './usage';
 import { persistChatGptUsageSamples } from './usage-sample-store';
+
+const logger = createDiagnosticLogger('chatgpt-usage');
 
 /** CodexBar uses 4s on these endpoints; they answer fast or not at all. */
 const WHAM_FETCH_TIMEOUT_MS = 4_000;
@@ -89,12 +93,20 @@ export async function fetchChatGptUsage(
 ): Promise<ChatGptUsageSnapshot | null> {
   const capturedAt = Date.now();
   const [usagePayload, creditsPayload] = await Promise.all([
-    fetchWhamJson(bundle, 'usage').catch(() => null),
+    fetchWhamJson(bundle, 'usage').catch((error: unknown) => {
+      logger.warn('usage fetch failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    }),
     fetchWhamJson(bundle, 'rate-limit-reset-credits').catch(() => null),
   ]);
 
   const snapshot = parseChatGptUsagePayload(usagePayload, capturedAt);
-  if (!snapshot) return null;
+  if (!snapshot) {
+    recordChatGptUsageFetchFailure(bundle);
+    return null;
+  }
 
   const resetCredits = parseChatGptResetCreditsPayload(creditsPayload, capturedAt);
   if (resetCredits) snapshot.resetCredits = resetCredits;
@@ -106,12 +118,12 @@ export async function fetchChatGptUsage(
 
 /**
  * Resolves the freshest usage snapshot for an account: refreshes the endpoint
- * data best-effort when it is stale, then returns whatever is stored.
+ * data best-effort when it is due, then returns whatever is stored.
  */
 export async function getChatGptUsage(
   bundle: ChatGptTokenBundle
 ): Promise<ChatGptUsageSnapshot | null> {
-  if (isChatGptUsageStale(bundle.accountId)) await fetchChatGptUsage(bundle);
+  if (isChatGptUsageStale(bundle)) await fetchChatGptUsage(bundle);
   return getChatGptUsageSnapshot(bundle.accountId);
 }
 

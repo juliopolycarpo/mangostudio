@@ -548,8 +548,15 @@ async function waitForChatGptOAuthStatus(
   while (Date.now() < deadline) {
     const response = await fetch(
       `http://127.0.0.1:${port}/api/settings/connectors/chatgpt/oauth/${sessionId}/status`,
-      { headers: { Cookie: sessionCookie } }
-    );
+      {
+        headers: { Cookie: sessionCookie },
+        signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+      }
+    ).catch((error: unknown) => {
+      if (error instanceof Error && error.name === 'TimeoutError') return null;
+      throw error;
+    });
+    if (!response) return lastStatus;
     if (!response.ok) fail(`ChatGPT OAuth status failed with ${response.status}`);
     lastStatus = (await response.json()) as typeof lastStatus;
     if (lastStatus.status !== 'pending') return lastStatus;

@@ -15,7 +15,7 @@ import type {
 import { getDb } from '../../../db/database';
 import { createDiagnosticLogger } from '../../../lib/logger';
 
-/** Samples older than this are pruned on every persist. */
+/** Samples older than this are pruned whenever a new one is stored. */
 export const USAGE_SAMPLE_RETENTION_MS = 90 * 24 * 60 * 60_000;
 
 const WINDOW_KEYS: readonly ChatGptUsageWindowKey[] = ['primary', 'secondary'];
@@ -33,6 +33,7 @@ export async function persistChatGptUsageSamples(
 ): Promise<void> {
   try {
     const db = getDb();
+    let stored = false;
     for (const windowKey of WINDOW_KEYS) {
       const window = snapshot[windowKey];
       if (!window) continue;
@@ -64,8 +65,11 @@ export async function persistChatGptUsageSamples(
           sampledAt: snapshot.capturedAt,
         })
         .execute();
+      stored = true;
     }
 
+    // Every reply with usage headers comes through here, and most change nothing.
+    if (!stored) return;
     await db
       .deleteFrom('connector_usage_samples')
       .where('sampledAt', '<', Date.now() - USAGE_SAMPLE_RETENTION_MS)
