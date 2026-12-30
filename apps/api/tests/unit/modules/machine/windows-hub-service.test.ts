@@ -8,6 +8,7 @@ import { FakeProcessController } from '../../../support/mocks/fake-process-contr
 import { FakeServiceManager } from '../../../support/mocks/fake-service-manager';
 
 const HUB_PID = 42;
+const DEFINITION = { description: 'Hub', argv: ['C:\\hub.exe', 'serve'] };
 const RUNNER_PID = 40;
 const HUB: ServerState = {
   pid: HUB_PID,
@@ -174,6 +175,47 @@ describe('endHubWithTask', () => {
     const failure = await service.restartRetargeted('C:\\new.exe').catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(RestartRetargetedError);
     expect(failure).toMatchObject({ phase: 'restart', unitMoved: true });
+  });
+
+  describe('install', () => {
+    it('only registers a task that does not run', async () => {
+      // Its runners cannot be listed: there may be no task yet.
+      const { service, task, events } = leftoverHub({ state: null, runnersFail: true });
+      await service.install(DEFINITION);
+      expect(task.calls).toEqual(['status', 'install']);
+      expect(events).toEqual([]);
+    });
+
+    it('replaces a running task whose hub is on no record, by the runner of the old definition', async () => {
+      const { service, task, controller, events } = leftoverHub({ state: null, unrecorded: [43] });
+      task.setStatus({ installed: true, running: true });
+      await service.install(DEFINITION);
+      expect(task.calls).toEqual(['status', 'install', 'restart']);
+      expect(events).toEqual([`look under ${RUNNER_PID} after restart`]);
+      expect(controller.killed).toEqual([43]);
+    });
+
+    it('registers the new definition before it asks the recorded hub to leave', async () => {
+      const { service, task, events } = leftoverHub();
+      await service.install(DEFINITION);
+      expect(events).toEqual([`ask ${HUB_PID} after install`]);
+      expect(task.calls).toEqual(['status', 'install', 'restart']);
+    });
+
+    it('keeps the hub when the new definition cannot be registered', async () => {
+      const { service, task, controller, events } = leftoverHub();
+      task.installFailWith = new Error('Access is denied');
+      await expect(service.install(DEFINITION)).rejects.toThrow('Access is denied');
+      expect(events).toEqual([]);
+      expect(controller.isAlive(HUB_PID)).toBe(true);
+    });
+
+    it('changes nothing when the state of the task cannot be read', async () => {
+      const { service, task } = leftoverHub();
+      task.setStatus({ error: 'Get-ScheduledTask failed (exit 1)' });
+      await expect(service.install(DEFINITION)).rejects.toThrow('Get-ScheduledTask failed');
+      expect(task.calls).toEqual(['status']);
+    });
   });
 
   it('says once that a hub is ended with work unfinished', async () => {

@@ -145,10 +145,9 @@ async function install(args: ServiceArgs, unit: string, d: Required<ServiceDeps>
   const wasRunning = (await d.manager.status()).running;
   await d.manager.install(definition);
 
-  // A unit that already ran goes on with its old definition, also while it has no hub to show: it
-  // waits for another instance to go, or for its next try after a failure. On launchd the install
-  // has already replaced the job.
-  if (d.platform !== 'darwin' && (wasRunning || predecessor?.service)) await d.manager.restart();
+  // A systemd unit that already ran goes on with its old definition, also while its hub waits for
+  // another instance to go. On launchd and Windows the install has replaced it.
+  if (d.platform === 'linux' && (wasRunning || predecessor?.service)) await d.manager.restart();
   // The unit has started, and its `serve` waits on whatever still holds the
   // state file rather than refusing, so the hand-over happens now.
   if (predecessor && !predecessor.service) await stopPredecessor(d, predecessor, unit);

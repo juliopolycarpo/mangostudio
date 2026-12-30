@@ -232,12 +232,11 @@ describe('runService install', () => {
     expect(d.manager.calls).toEqual(['status', 'install', 'restart']);
   });
 
-  // Task Scheduler ignores the start of a task that already runs, here with the old definition.
-  it('restarts a service that runs without a hub, waiting to start a failed one again', async () => {
+  it('leaves the replacement of a running task to the Windows manager', async () => {
     const d = baseDeps({ platform: 'win32', readState: () => Promise.resolve(null) });
     d.manager.setStatus(installedAndRunning());
     await runService({ action: 'install', json: false }, d);
-    expect(d.manager.calls).toEqual(['status', 'install', 'restart']);
+    expect(d.manager.calls).toEqual(['status', 'install']);
   });
 
   it('restarts a service that waits for an instance started outside it, then stops that one', async () => {
