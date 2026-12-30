@@ -2286,6 +2286,25 @@ describe('install.ps1 reinstall over an installed version', () => {
       expect(result.stdout, result.stderr).toContain('kept=True');
     }, 60000);
 
+    test(`waits for a new copy that something holds only briefly (${powershell})`, () => {
+      const { installed, script, ...l } = reinstall();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          FAKE_RENAME_ITEM_REFUSING_THE_NEW_COPY,
+          // The first wait is where a virus scan of the new copy ends.
+          "function Start-Sleep { Write-Host 'waited'; Remove-Item function:script:Rename-Item, function:Rename-Item -ErrorAction SilentlyContinue }",
+          script,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.stdout, result.stderr).toContain('waited');
+      expect(result.stdout, result.stderr).not.toContain('install failed');
+      expect(readFileSync(join(installed, 'mangostudio.exe'), 'utf8')).toBe('new hub');
+    }, 90000);
+
     test(`puts the old version back when the new one cannot move in (${powershell})`, () => {
       const { installed, script, ...l } = reinstall();
 
