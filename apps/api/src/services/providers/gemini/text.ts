@@ -10,6 +10,7 @@ import {
   attachmentToBase64,
   selectAttachments,
 } from '../core/attachment-content';
+import { assertReplyFinished } from '../core/cut-short-reply';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
 import type { StreamingChunk, TextGenerationRequest } from '../types';
 import { GEMINI_ATTACHMENT_LIMITS } from './attachments';
@@ -111,6 +112,7 @@ export async function* generateGeminiTextStream(
       config,
     });
 
+    let finished = false;
     for await (const chunk of stream) {
       if (req.signal?.aborted) return;
 
@@ -125,7 +127,9 @@ export async function* generateGeminiTextStream(
       }
       // After the text: the chunk that says why the reply stopped can also hold its end.
       assertGeminiResponse(chunk);
+      if (chunk.candidates?.[0]?.finishReason) finished = true;
     }
+    if (!req.signal?.aborted) assertReplyFinished(finished);
   } catch (error) {
     // The SDK reports the caller's own abort as an error; it is not a failure.
     if (req.signal?.aborted) return;

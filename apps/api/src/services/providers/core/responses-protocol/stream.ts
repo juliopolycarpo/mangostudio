@@ -24,7 +24,7 @@ import {
   serializeContinuationEnvelope,
 } from '../continuation-envelope';
 import { logProviderDegrade } from '../continuation-logger';
-import { describeCutShortReply } from '../cut-short-reply';
+import { assertReplyFinished, describeCutShortReply, ReplyCutOffError } from '../cut-short-reply';
 import { toolDefsToResponsesAPI } from '../tool-mapper';
 import { createResponsesAgentAccumulator } from './agent-accumulator';
 import { parseResponsesLoopState, serializeResponsesTurnState } from './loop-state';
@@ -97,6 +97,7 @@ export async function* streamResponses(
     buildResponsesRequestOptions(req.signal, policy, { sessionId: crypto.randomUUID() })
   );
   const reasoning = createResponsesReasoningTracker();
+  let finished = false;
 
   for await (const ev of stream) {
     if (req.signal?.aborted) break;
@@ -111,11 +112,13 @@ export async function* streamResponses(
     if (ev.type === 'response.output_text.delta') {
       if (ev.delta) yield { type: 'text', text: ev.delta, done: false };
     } else if (ev.type === 'response.completed') {
+      finished = true;
       const fallback = reasoning.consumeCompleted(ev.response);
       if (fallback) yield { type: 'thinking', text: fallback, done: false };
     }
   }
 
+  if (!req.signal?.aborted) assertReplyFinished(finished);
   yield { type: 'text', text: '', done: true };
 }
 
@@ -278,16 +281,20 @@ export async function* streamAgentTurnWithResponses(
     completeOnAbort: true,
     openStream,
     createAccumulator: createResponsesAgentAccumulator,
-    createContext: () => undefined,
-    mapChunk: ({ chunk, accumulator }) => {
+    createContext: () => ({ finished: false }),
+    mapChunk: ({ chunk, accumulator, context }) => {
       throwOnResponsesFailure(chunk);
+      if (chunk.type === 'response.completed') context.finished = true;
       return accumulator.mapEvent(chunk);
     },
     onError: (error) =>
-      error instanceof ResponsesStreamFailure
+      error instanceof ResponsesStreamFailure || error instanceof ReplyCutOffError
         ? [{ type: 'turn_error', error: error.message }]
         : undefined,
-    complete: ({ accumulator }) => {
+    complete: ({ accumulator, context }) => {
+      // `completeOnAbort` brings a turn the user stopped here without its closing event.
+      if (!req.signal?.aborted) assertReplyFinished(context.finished);
+
       if (policy.continuation !== 'previous-response-id') {
         // Stateless replay: carry this turn's items (current input + model
         // output) to the next tool iteration via turn-local providerState.

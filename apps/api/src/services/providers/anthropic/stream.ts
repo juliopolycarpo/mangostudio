@@ -5,6 +5,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 
 import { createDiagnosticLogger } from '../../../lib/logger';
+import { assertReplyFinished } from '../core/cut-short-reply';
 import { describeProviderFailure } from '../core/model-not-offered';
 import { asCredentialRejection } from '../core/provider-credential-rejected';
 import type { AgentEvent, AgentTurnRequest } from '../types';
@@ -70,6 +71,8 @@ export async function* streamAnthropicAgentTurn(
     const accumulator = createAnthropicStreamAccumulator();
     const assistantContent: Anthropic.ContentBlock[] = [];
 
+    let finished = false;
+
     for await (const event of stream) {
       if (req.signal?.aborted) break;
 
@@ -81,10 +84,14 @@ export async function* streamAnthropicAgentTurn(
       if (event.type === 'message_delta') assertCompleteAnthropicReply(event.delta);
 
       if (event.type === 'message_stop') {
+        finished = true;
         const finalMsg = await stream.finalMessage();
         assistantContent.push(...finalMsg.content);
       }
     }
+
+    // Also keeps a half-received tool call from running.
+    if (!req.signal?.aborted) assertReplyFinished(finished);
 
     const providerReportedInputTokens = await reportCacheUsage(stream);
     const newLoopMessages = buildAnthropicLoopMessages(loopState, currentInput, assistantContent);

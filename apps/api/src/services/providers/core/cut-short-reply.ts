@@ -31,3 +31,23 @@ const MESSAGE_BY_REASON: ReadonlyMap<unknown, string> = new Map([
 export function describeCutShortReply(reason: unknown): string | undefined {
   return MESSAGE_BY_REASON.get(reason);
 }
+
+/**
+ * A stream that ended cleanly without the provider's closing event: a proxy or
+ * gateway closed the response early, and the vendor SDK reports a normal end.
+ */
+export class ReplyCutOffError extends Error {
+  constructor() {
+    super('The reply was cut off: it ended before the provider finished it. Try again.');
+    this.name = 'ReplyCutOffError';
+  }
+}
+
+/**
+ * Call after a reply stream ran out, with whether its closing event arrived.
+ * Skip it when the caller aborted: that stream ends early on purpose.
+ */
+// Usage: if (!req.signal?.aborted) assertReplyFinished(sawMessageStop);
+export function assertReplyFinished(finished: boolean): void {
+  if (!finished) throw new ReplyCutOffError();
+}

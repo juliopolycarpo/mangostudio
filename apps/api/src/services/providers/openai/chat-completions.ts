@@ -2,6 +2,7 @@ import type OpenAI from 'openai';
 
 import type { AttachmentRoute } from '../core/attachment-content';
 import { throwOnChatCompletionsFailure } from '../core/chat-completions-errors';
+import { assertReplyFinished } from '../core/cut-short-reply';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
 import type { StreamingChunk, TextGenerationRequest, TextGenerationResult } from '../types';
 import { buildChatMessages } from './message-mapper';
@@ -66,11 +67,14 @@ export async function* streamChatCompletionText(
     { signal: req.signal }
   );
 
+  let finished = false;
   for await (const chunk of stream) {
     if (req.signal?.aborted) break;
     const delta = chunk.choices[0]?.delta?.content;
     if (delta) yield { type: 'text', text: delta, done: false };
     throwOnChatCompletionsFailure(chunk.choices[0]?.finish_reason);
+    if (chunk.choices[0]?.finish_reason) finished = true;
   }
+  if (!req.signal?.aborted) assertReplyFinished(finished);
   yield { type: 'text', text: '', done: true };
 }
