@@ -1,8 +1,8 @@
 /**
- * Per-user service supervision for a long-running MangoStudio binary: systemd
- * user units on Linux, LaunchAgents on macOS, a per-user Scheduled Task on
- * Windows. The hub and the runtime both install through this one manager so a
- * fix to one supervisor's quirk reaches both binaries.
+ * Per-user service supervision for the hub: systemd user units on Linux,
+ * LaunchAgents on macOS, a per-user Scheduled Task on Windows. The runtime has
+ * its own in `crates/mangostudio-runtime/src/cli/user_service.rs`, so a fix to a
+ * supervisor's quirk here usually belongs there too.
  *
  * Unit bodies are dumb string templates; every supervisor command goes through
  * an injected exec seam so tests never touch live systemd, launchd or
@@ -18,6 +18,8 @@ import { HIDDEN_WINDOW } from '../process';
 import { RuntimeServiceManagementError } from '../runtime-contract/service-errors';
 import type { UserServicePlatform, UserServiceStatus } from '../runtime-home';
 import { decodeClixml } from './powershell-output';
+
+export { decodeClixml };
 
 /**
  * How large a background hub's log may grow before what it holds moves to `<name>.1`, so one
@@ -190,9 +192,9 @@ export interface UserServiceManager {
 }
 
 /**
- * The verbs a manager answers to, in the order a CLI should list them. Both
- * the hub's `service` command and the runtime's parse against this, so adding
- * a verb to {@link UserServiceManager} cannot leave either CLI rejecting it.
+ * The verbs a manager answers to, in the order a CLI should list them. The
+ * hub's `service` command parses against this, so adding a verb to
+ * {@link UserServiceManager} cannot leave it rejecting that verb.
  */
 export const USER_SERVICE_ACTIONS = [
   'install',
