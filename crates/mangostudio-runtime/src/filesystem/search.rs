@@ -1656,7 +1656,7 @@ mod tests {
             path_policy: PathPolicy::default(),
         }
     }
-    fn grep_params(root: &Path, pattern: &str) -> GrepParams {
+    pub(super) fn grep_params(root: &Path, pattern: &str) -> GrepParams {
         GrepParams {
             pattern: pattern.to_owned(),
             input_path: ".".to_owned(),

@@ -1196,16 +1196,6 @@ mod tests {
     }
 
     impl WriteIo for CancellingReplayWriteIo {
-        fn write_atomic_if_unchanged(
-            &self,
-            policy: &super::super::policy::CompiledPolicy,
-            path: &Path,
-            expected: &[u8],
-            bytes: &[u8],
-        ) -> Result<f64, RemoteError> {
-            io::write_atomic_if_unchanged(policy, path, expected, bytes)
-        }
-
         fn restore(
             &self,
             policy: &super::super::policy::CompiledPolicy,
@@ -1232,16 +1222,6 @@ mod tests {
     }
 
     impl WriteIo for CountingReplayWriteIo {
-        fn write_atomic_if_unchanged(
-            &self,
-            policy: &super::super::policy::CompiledPolicy,
-            path: &Path,
-            expected: &[u8],
-            bytes: &[u8],
-        ) -> Result<f64, RemoteError> {
-            io::write_atomic_if_unchanged(policy, path, expected, bytes)
-        }
-
         fn restore(
             &self,
             policy: &super::super::policy::CompiledPolicy,
@@ -1263,16 +1243,6 @@ mod tests {
     }
 
     impl WriteIo for BlockingReplayWriteIo {
-        fn write_atomic_if_unchanged(
-            &self,
-            policy: &super::super::policy::CompiledPolicy,
-            path: &Path,
-            expected: &[u8],
-            bytes: &[u8],
-        ) -> Result<f64, RemoteError> {
-            io::write_atomic_if_unchanged(policy, path, expected, bytes)
-        }
-
         fn restore(
             &self,
             policy: &super::super::policy::CompiledPolicy,
@@ -1300,16 +1270,6 @@ mod tests {
 
     #[cfg(unix)]
     impl WriteIo for ParentSwappingWriteIo {
-        fn write_atomic_if_unchanged(
-            &self,
-            policy: &super::super::policy::CompiledPolicy,
-            path: &Path,
-            expected: &[u8],
-            bytes: &[u8],
-        ) -> Result<f64, RemoteError> {
-            io::write_atomic_if_unchanged(policy, path, expected, bytes)
-        }
-
         fn restore(
             &self,
             policy: &super::super::policy::CompiledPolicy,
@@ -2262,16 +2222,6 @@ mod tests {
     }
 
     impl WriteIo for SavingDuringReplayWriteIo {
-        fn write_atomic_if_unchanged(
-            &self,
-            policy: &super::super::policy::CompiledPolicy,
-            path: &Path,
-            expected: &[u8],
-            bytes: &[u8],
-        ) -> Result<f64, RemoteError> {
-            io::write_atomic_if_unchanged(policy, path, expected, bytes)
-        }
-
         fn restore(
             &self,
             policy: &super::super::policy::CompiledPolicy,

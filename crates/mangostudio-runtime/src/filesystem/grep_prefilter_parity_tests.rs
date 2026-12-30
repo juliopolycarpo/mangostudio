@@ -6,6 +6,7 @@
 //! literal-extraction bug is a silently missing match, so these tests are the
 //! only thing standing between the prefilter and a false negative.
 
+use super::tests::grep_params;
 use super::*;
 use crate::filesystem::grep_prefilter::required_literals;
 use crate::test_support::scratch_dir;
@@ -16,22 +17,6 @@ const BACKSLASH: char = '\\';
 
 fn token() -> CancellationToken {
     CancellationToken::new()
-}
-
-fn grep_params(root: &Path, pattern: &str) -> GrepParams {
-    GrepParams {
-        pattern: pattern.to_owned(),
-        input_path: ".".to_owned(),
-        resolved_path: root.to_path_buf(),
-        glob: None,
-        case_insensitive: false,
-        max_results: 100,
-        max_matches_per_file: 10,
-        max_file_size_bytes: 1024 * 1024,
-        include_dotfiles: false,
-        names_a_file: false,
-        path_policy: PathPolicy::default(),
-    }
 }
 
 /// xorshift64*: a fixed seed reproduces a failing case without a new
