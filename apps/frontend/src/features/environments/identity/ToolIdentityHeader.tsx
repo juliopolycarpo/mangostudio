@@ -41,7 +41,7 @@ export function ToolIdentityHeader({
   const { resolve } = useToolIdentities();
 
   const defaultName = displayName(t, id);
-  const identity = resolve(kind, id, defaultName);
+  const identity = resolve(kind, id);
 
   return (
     <header className="flex flex-wrap items-start justify-between gap-3">
