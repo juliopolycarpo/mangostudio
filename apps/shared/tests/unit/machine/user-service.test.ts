@@ -266,7 +266,19 @@ describe('Scheduled Task scripts', () => {
     // and a log path it cannot open keeps the program from starting.
     expect(runner).toContain("Set-Location -LiteralPath 'C:\\Users\\me'");
     expect(runner).toContain(
-      "& 'C:\\Users\\me\\bin\\example.cmd' 'serve' 2>&1 | Out-File -Append -Encoding utf8 -LiteralPath 'C:\\Users\\me\\logs\\example.log'"
+      `& 'C:\\Users\\me\\bin\\example.cmd' 'serve' 2>&1 | % { "$_" } | Out-File -Append -Encoding utf8 -LiteralPath 'C:\\Users\\me\\logs\\example.log'`
+    );
+  });
+
+  it('reads the program output as UTF-8 before it starts the program', () => {
+    // Windows PowerShell decodes a pipe in the old console code page: `✓` was logged as `Γ£ô`.
+    const encoding = '[Console]::OutputEncoding = [Text.Encoding]::UTF8';
+    const runner = renderScheduledTaskRunnerScript({ ...DEFINITION, logFile: 'C:\\example.log' });
+    expect(runner).toContain(encoding);
+    expect(runner.indexOf(encoding)).toBeLessThan(runner.indexOf("\n& '"));
+    // Nothing is piped without a log file.
+    expect(renderScheduledTaskRunnerScript({ ...DEFINITION, logFile: undefined })).not.toContain(
+      encoding
     );
   });
 

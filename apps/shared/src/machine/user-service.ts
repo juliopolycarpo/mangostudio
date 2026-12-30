@@ -475,8 +475,11 @@ export function renderScheduledTaskRunnerScript(definition: UserServiceDefinitio
     ...(definition.logFile ? [rotateLogStatement(definition.logFile)] : []),
     // Windows PowerShell's own redirection writes UTF-16; `logs` and the page
     // read the file as UTF-8, so the pipeline sets the encoding explicitly.
+    // It also decodes the program's output, by default in the old console code page, and
+    // wraps each stderr line in an error report; `"$_"` keeps the line alone.
+    ...(definition.logFile ? ['[Console]::OutputEncoding = [Text.Encoding]::UTF8'] : []),
     definition.logFile
-      ? `${invocation} 2>&1 | Out-File -Append -Encoding utf8 -LiteralPath ${powerShellQuote(definition.logFile)}`
+      ? `${invocation} 2>&1 | % { "$_" } | Out-File -Append -Encoding utf8 -LiteralPath ${powerShellQuote(definition.logFile)}`
       : invocation,
     // The pipeline's own status is `Out-File`'s, which succeeds whatever the
     // program did, and a PowerShell that ends normally exits 0. Task Scheduler

@@ -41,6 +41,7 @@ import {
   resolveHubExecutable,
 } from '../domain/hub-executable';
 import { HUB_SERVICE_IDENTITY } from '../domain/hub-service-identity';
+import { endHubWithTask } from './windows-hub-service';
 
 /**
  * Configuration this hub may hold in its environment that a unit must still not
@@ -371,5 +372,8 @@ export function isAuthSecretPersisted(config: MangoConfig = getConfig()): boolea
  * // Usage: createHubServiceManager().status()
  */
 export function createHubServiceManager(deps?: UserServiceExecDeps): UserServiceManager {
-  return createUserServiceManager(HUB_SERVICE_IDENTITY, deps, { retargetHelperDir: getRunDir() });
+  const manager = createUserServiceManager(HUB_SERVICE_IDENTITY, deps, {
+    retargetHelperDir: getRunDir(),
+  });
+  return (deps?.platform ?? process.platform) === 'win32' ? endHubWithTask(manager) : manager;
 }
