@@ -14,6 +14,7 @@ import type {
 } from '@mangostudio/shared/connectors';
 
 import { getConfig } from '../../../lib/config';
+import { createDiagnosticLogger } from '../../../lib/logger';
 import type { ChatGptTokenBundle } from '../../../modules/connectors/infrastructure/chatgpt/oauth-client';
 import { withAbortTimeout } from '../core/probe-timeout';
 import { buildChatGptHeaders } from './client';
@@ -28,6 +29,8 @@ import {
   recordChatGptUsageSnapshot,
 } from './usage';
 import { persistChatGptUsageSamples } from './usage-sample-store';
+
+const logger = createDiagnosticLogger('chatgpt-usage');
 
 /** CodexBar uses 4s on these endpoints; they answer fast or not at all. */
 const WHAM_FETCH_TIMEOUT_MS = 4_000;
@@ -90,13 +93,18 @@ export async function fetchChatGptUsage(
 ): Promise<ChatGptUsageSnapshot | null> {
   const capturedAt = Date.now();
   const [usagePayload, creditsPayload] = await Promise.all([
-    fetchWhamJson(bundle, 'usage').catch(() => null),
+    fetchWhamJson(bundle, 'usage').catch((error: unknown) => {
+      logger.warn('usage fetch failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    }),
     fetchWhamJson(bundle, 'rate-limit-reset-credits').catch(() => null),
   ]);
 
   const snapshot = parseChatGptUsagePayload(usagePayload, capturedAt);
   if (!snapshot) {
-    recordChatGptUsageFetchFailure(bundle.accountId);
+    recordChatGptUsageFetchFailure(bundle);
     return null;
   }
 
@@ -115,7 +123,7 @@ export async function fetchChatGptUsage(
 export async function getChatGptUsage(
   bundle: ChatGptTokenBundle
 ): Promise<ChatGptUsageSnapshot | null> {
-  if (isChatGptUsageStale(bundle.accountId)) await fetchChatGptUsage(bundle);
+  if (isChatGptUsageStale(bundle)) await fetchChatGptUsage(bundle);
   return getChatGptUsageSnapshot(bundle.accountId);
 }
 
