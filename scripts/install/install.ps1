@@ -560,6 +560,21 @@ function Test-PrunePending([string]$Dir) {
   return -not (Test-ReparsePoint (Get-Item -LiteralPath $Dir -Force))
 }
 
+# Repeats $Action for up to three seconds while it fails, then throws its error. A
+# virus scan or a program that is just exiting holds a file only briefly.
+function Invoke-WhileHeld([scriptblock]$Action) {
+  $waited = [System.Diagnostics.Stopwatch]::StartNew()
+  while ($true) {
+    try {
+      & $Action
+      return
+    } catch {
+      if ($waited.Elapsed.TotalSeconds -ge 3) { throw }
+    }
+    Start-Sleep -Milliseconds 200
+  }
+}
+
 # Whether a program runs from this version directory. Windows refuses to open a
 # running executable for writing, however it was started; Get-Process would name
 # the `current` junction for a hub started through it. A hub whose version was
@@ -575,7 +590,9 @@ function Test-VersionRunning([string]$Dir) {
   foreach ($exePath in $executables) {
     if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) { continue }
     try {
-      [System.IO.File]::Open($exePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None).Dispose()
+      Invoke-WhileHeld {
+        [System.IO.File]::Open($exePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None).Dispose()
+      }
     } catch {
       return $true
     }
@@ -1028,9 +1045,9 @@ function Install-VersionTree([string]$InstallRoot, [string]$Version, [string]$Te
     $versionLock = Enter-VersionLock $InstallRoot $Version
     try {
       if (Test-Path -LiteralPath $installDir) {
-        Rename-Item -LiteralPath $installDir -NewName $replacedName -ErrorAction Stop
+        Invoke-WhileHeld { Rename-Item -LiteralPath $installDir -NewName $replacedName -ErrorAction Stop }
       }
-      Rename-Item -LiteralPath $TempInstall -NewName $Version -ErrorAction Stop
+      Invoke-WhileHeld { Rename-Item -LiteralPath $TempInstall -NewName $Version -ErrorAction Stop }
     } catch {
       Fail "cannot replace ${installDir}: $($_.Exception.Message) Stop MangoStudio, close whatever uses that directory and run the installer again."
     }
@@ -1304,7 +1321,7 @@ function Invoke-Uninstall([string]$InstallRoot, [string]$BinDir) {
   $versions = @($entries | Where-Object { (Test-InstalledVersion $_.FullName) -or (Test-PrunePending $_.FullName) })
   # Before anything goes: Windows cannot delete a running program, and an uninstall that stopped
   # there would have removed the `mangostudio stop` that is needed next.
-  $running = @($versions | Where-Object { Test-VersionRunning $_.FullName })
+  $running = @($versions | Where-Object { Test-VersionRunning $_.FullName } | Select-Object -First 1)
   if ($running.Count -gt 0) {
     Fail "MangoStudio $($running[0].Name) is in use, so nothing was removed. Run 'mangostudio stop', then uninstall again."
   }

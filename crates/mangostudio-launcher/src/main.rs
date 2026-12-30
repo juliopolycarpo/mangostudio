@@ -779,12 +779,15 @@ fn tidy_leftovers(version: &str, platform: Option<&str>, install_root: &Path, in
 fn check_replaceable(install_dir: &Path) -> Result<(), String> {
     use std::os::windows::fs::OpenOptionsExt;
     for name in [BINARY_NAME, RUNTIME_BINARY_NAME] {
-        match fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(install_dir.join(name))
-        {
-            Ok(_) => {}
+        let opened = retry_while_held(Duration::from_millis(100), || {
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(install_dir.join(name))
+                .map(drop)
+        });
+        match opened {
+            Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
                 return Err(format!(
@@ -982,12 +985,12 @@ fn move_tree(from: &Path, to: &Path) -> io::Result<()> {
     retry_while_held(Duration::from_millis(100), || fs::rename(from, to))
 }
 
-/// Repeats `rename` up to ten times while Windows reports a held file: a
+/// Repeats `action` up to ten times while Windows reports a held file: a
 /// sharing violation (32), or an access denial (5), which on Unix is an I/O
 /// error that no wait repairs.
-fn retry_while_held(delay: Duration, mut rename: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+fn retry_while_held(delay: Duration, mut action: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     for _ in 1..10 {
-        match rename() {
+        match action() {
             Err(error)
                 if error.raw_os_error() == Some(32)
                     || (cfg!(windows) && error.raw_os_error() == Some(5)) =>
@@ -997,7 +1000,7 @@ fn retry_while_held(delay: Duration, mut rename: impl FnMut() -> io::Result<()>)
             settled => return settled,
         }
     }
-    rename()
+    action()
 }
 
 /// Put the verified `staging` tree at `install_dir`. The tree being replaced,
@@ -2701,6 +2704,22 @@ mod tests {
                 "expected an in-use failure naming the install | received {outcome:?}"
             );
         }
+    }
+
+    /// Only Windows refuses to replace a file that something holds.
+    #[cfg(windows)]
+    #[test]
+    fn the_replace_check_waits_for_a_file_held_only_briefly() {
+        let fixture = InstallFixture::new();
+        fixture.lay_down_complete_install("binary one");
+        let blocker = block_replace(&fixture);
+        let scan = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            drop(blocker);
+        });
+        let outcome = check_replaceable(&fixture.install_dir());
+        scan.join().expect("the scan ends");
+        assert_eq!(outcome, Ok(()), "expected the check to outwait the scan");
     }
 
     #[test]
