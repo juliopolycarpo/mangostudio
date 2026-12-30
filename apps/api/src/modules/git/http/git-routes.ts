@@ -143,7 +143,14 @@ function shortReason(reason: string): string {
 
 type GitCommandFailure = ElysiaStatus<503, ApiErrorResponse> | ElysiaStatus<500, ApiErrorResponse>;
 
-function gitCommandError(
+/**
+ * Answers a failure `gitWriteError` could not name, and logs it: the response says nothing
+ * about the cause, so the log is the only place it shows.
+ *
+ * @example
+ * catch (error) { return gitCommandError(error, set); }
+ */
+export function gitCommandError(
   error: unknown,
   set: { headers?: Record<string, string | number | string[]> }
 ): GitCommandFailure {
@@ -151,12 +158,16 @@ function gitCommandError(
   if (unavailable) return unavailable;
 
   // A cancelled request is the client hanging up, not a server fault worth logging.
-  if (error instanceof GitCliError && !error.aborted) {
-    console.error('[git] command failed', {
-      args: error.args,
-      exitCode: error.exitCode,
-      stderr: error.stderr,
-    });
+  if (error instanceof GitCliError) {
+    if (!error.aborted) {
+      console.error('[git] command failed', {
+        args: error.args,
+        exitCode: error.exitCode,
+        stderr: withoutUrlSecrets(error.stderr),
+      });
+    }
+  } else if (!(error instanceof Error && error.name === 'AbortError')) {
+    console.error('[git] request failed', withoutUrlSecrets(String(error)));
   }
   return status(500, { error: 'Git command failed', code: ERROR_CODES.INTERNAL });
 }
