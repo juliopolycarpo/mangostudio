@@ -35,6 +35,11 @@ export function runScriptCopy(
     filter: (source) => !source.endsWith('tests'),
   });
   symlinkSync(join(ROOT_DIR, 'node_modules'), join(root, 'node_modules'), 'junction');
+  // Windows does not follow the workspace links inside a linked `node_modules`, so the
+  // workspace package the scripts import gets a direct link of its own.
+  const workspacePackages = join(root, 'scripts', 'node_modules', '@mangostudio');
+  mkdirSync(workspacePackages, { recursive: true });
+  symlinkSync(join(ROOT_DIR, 'apps', 'shared'), join(workspacePackages, 'shared'), 'junction');
   const bin = join(root, 'bin');
   mkdirSync(bin);
   const record = join(root, 'calls');
