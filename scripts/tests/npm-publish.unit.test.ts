@@ -659,7 +659,7 @@ describe('publishPackages', () => {
 
   test.each([
     ['transient', 'npm ERR! 503 Service Unavailable'],
-    ['conflict', 'npm ERR! code E409 Conflict'],
+    ['conflict', 'npm ERR! code E403 previously published'],
   ])(
     'keeps the %s publish error when the registry cannot be asked either',
     async (_kind, reason) => {
