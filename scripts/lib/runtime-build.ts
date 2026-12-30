@@ -587,6 +587,41 @@ export interface VerifyRuntimeBinaryOptions {
   readonly enforceGlibcFloor: boolean;
 }
 
+/** `--version` answers in milliseconds; this only ends a binary that hangs at startup. */
+const VERSION_REPORT_BUDGET_MS = 60_000;
+
+/**
+ * Run `<binary> --version` for at most `budgetMs` and compare what it reports.
+ *
+ * @example
+ * await reportRuntimeVersion(path, '0.1.1', 60_000); // { version: '0.1.1', problem: null }
+ */
+export async function reportRuntimeVersion(
+  path: string,
+  version: string,
+  budgetMs: number
+): Promise<{ version: string; problem: string | null }> {
+  const startedAt = performance.now();
+  const child = Bun.spawn([path, '--version'], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+    timeout: budgetMs,
+    killSignal: 'SIGKILL',
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  const reported = stdout.trim();
+  if (exitCode === 0) return { version: reported, problem: runtimeVersionProblem(stdout, version) };
+  const received =
+    performance.now() - startedAt >= budgetMs
+      ? `no answer within ${budgetMs} ms`
+      : `${exitCode} ${stderr.trim()}`;
+  return { version: reported, problem: `expected --version to exit 0 | received: ${received}` };
+}
+
 /**
  * Check a staged runtime from its bytes, and — when this machine can run it —
  * that it reports the release version. Never throws for a wrong binary: the
@@ -618,19 +653,9 @@ export async function verifyRuntimeBinary(
     return { header, reportedVersion: null, problems };
   }
 
-  const child = Bun.spawn([path, '--version'], { stdout: 'pipe', stderr: 'pipe' });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (exitCode !== 0) {
-    problems.push(`${path}: expected --version to exit 0 | received: ${exitCode} ${stderr.trim()}`);
-  } else {
-    const versionProblem = runtimeVersionProblem(stdout, version);
-    if (versionProblem) problems.push(`${path}: ${versionProblem}`);
-  }
-  return { header, reportedVersion: stdout.trim(), problems };
+  const reported = await reportRuntimeVersion(path, version, VERSION_REPORT_BUDGET_MS);
+  if (reported.problem) problems.push(`${path}: ${reported.problem}`);
+  return { header, reportedVersion: reported.version, problems };
 }
 
 /**

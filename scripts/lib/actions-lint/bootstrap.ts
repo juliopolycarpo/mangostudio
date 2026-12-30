@@ -5,9 +5,15 @@
 // executed, and a populated cache works fully offline.
 
 import { chmod, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
-import { dirname, isAbsolute, join, win32 } from 'node:path';
+import { dirname, join } from 'node:path';
 
-import { extractTarArchive, extractZipArchive, openTarArchive, openZipArchive } from '../archive';
+import {
+  extractTarArchive,
+  extractZipArchive,
+  isSafeArchiveEntry,
+  openTarArchive,
+  openZipArchive,
+} from '../archive';
 import { ROOT_DIR } from '../config';
 import { sha256OfBytes } from '../script-guards';
 import {
@@ -68,12 +74,7 @@ export interface BootstrapOptions {
  */
 export function assertSafeArchiveEntries(entries: string[]): void {
   for (const entry of entries) {
-    const unsafe =
-      isAbsolute(entry) ||
-      win32.isAbsolute(entry) ||
-      /^[a-zA-Z]:/.test(entry) ||
-      entry.split(/[\\/]/).includes('..');
-    if (unsafe) {
+    if (!isSafeArchiveEntry(entry)) {
       throw new Error(
         `Refusing to extract archive with unsafe entry path: ${entry}. ` +
           `Expected a relative path without a drive prefix or '..' segments.`
@@ -152,6 +153,7 @@ export async function installTool(
   }
 
   await mkdir(cacheDir, { recursive: true });
+  let publishFailure: Error | undefined;
   const stagingDir = await mkdtemp(join(cacheDir, `.${entry.name}-`));
   try {
     const archivePath = join(stagingDir, asset.assetName);
@@ -174,16 +176,22 @@ export async function installTool(
     await mkdir(dirname(installDir), { recursive: true });
     try {
       await rename(extractDir, installDir);
-    } catch {
-      // Lost an install race with another process; the winner's copy is
-      // equally verified, so fall through to the existence check below.
+    } catch (error) {
+      // Usually a lost install race with another process, whose copy is equally
+      // verified. The existence check below reports anything else.
+      publishFailure = error instanceof Error ? error : new Error(String(error));
     }
   } finally {
     await rm(stagingDir, { recursive: true, force: true });
   }
 
   if (!(await Bun.file(binaryPath).exists())) {
-    throw new Error(`Bootstrap of ${entry.name}@${entry.version} left no binary at ${binaryPath}`);
+    const reason = publishFailure ? `: ${publishFailure.message}` : '';
+    throw new Error(
+      `Bootstrap of ${entry.name}@${entry.version} left no binary at ${binaryPath}${reason}. ` +
+        `Remove ${installDir} if it is an incomplete install.`,
+      { cause: publishFailure }
+    );
   }
   return binaryPath;
 }

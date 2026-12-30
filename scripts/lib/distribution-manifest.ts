@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
+import { isSafeArchiveEntry } from './archive';
 import type { BinaryCompilerMode } from './build';
 import { NPM_PLATFORMS, platformPackageName } from './npm-pack';
 import { isInside } from './path-containment';
@@ -343,15 +344,7 @@ export function distributionArtifactName(
 
 export function assertSafeDistributionArchiveEntries(entries: readonly string[]): void {
   for (const entry of entries) {
-    const normalized = entry.replaceAll('\\', '/');
-    const segments = normalized.split('/').filter(Boolean);
-    if (
-      normalized.length === 0 ||
-      normalized.startsWith('/') ||
-      /^[A-Za-z]:/.test(normalized) ||
-      normalized.includes('\0') ||
-      segments.includes('..')
-    ) {
+    if (!isSafeArchiveEntry(entry)) {
       throw new Error(`Unsafe distribution archive entry: ${entry}`);
     }
   }

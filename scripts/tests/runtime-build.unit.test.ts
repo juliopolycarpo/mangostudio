@@ -15,6 +15,7 @@ import {
   GLIBC_FLOOR,
   hostPlatformId,
   prebuiltRuntimePath,
+  reportRuntimeVersion,
   resolveCargoHome,
   resolveRuntimeSource,
   runtimeBuildHint,
@@ -466,6 +467,26 @@ describe('runtime version check', () => {
       'expected --version: 0.1.1 | received: (empty)'
     );
   });
+
+  test.skipIf(process.platform === 'win32')(
+    'a binary that never answers --version is named instead of stalling the build',
+    async () => {
+      const path = join(makeDir('runtime-version-'), 'mangostudio-runtime');
+      const report = (body: string, budgetMs: number) => {
+        writeFileSync(path, `#!/bin/sh\n${body}\n`);
+        chmodSync(path, 0o755);
+        return reportRuntimeVersion(path, '0.1.1', budgetMs);
+      };
+
+      expect(await report('echo 0.1.1', 20_000)).toEqual({ version: '0.1.1', problem: null });
+      expect((await report('echo broken >&2; exit 3', 20_000)).problem).toBe(
+        'expected --version to exit 0 | received: 3 broken'
+      );
+      expect((await report('exec sleep 30', 200)).problem).toBe(
+        'expected --version to exit 0 | received: no answer within 200 ms'
+      );
+    }
+  );
 
   test('verifyRuntimeBinary reports a file that is not an executable', async () => {
     const dir = makeDir('runtime-verify-');
