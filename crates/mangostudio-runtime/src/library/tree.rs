@@ -22,6 +22,7 @@ use super::reader::{
     MAX_LIBRARY_FILE_BYTES, MAX_LIBRARY_INSTANCE_BYTES, WalkError, collect_leaf_files,
 };
 use super::types::{ReadTreeResult, TreeFile};
+use crate::probing::detection::path_env::separator;
 
 /// Why a tree read stopped without files.
 #[derive(Debug, Clone, PartialEq)]
@@ -97,7 +98,7 @@ fn check(cancel: &CancellationToken) -> Result<(), TreeError> {
 /// equal, or `root` followed by this platform's separator. Case-insensitive
 /// only for a Windows drive path.
 fn is_lexically_within(root: &str, candidate: &str, platform: &str) -> bool {
-    let separator = if platform == "win32" { '\\' } else { '/' };
+    let separator = separator(platform);
     let bytes = root.as_bytes();
     let drive = bytes.len() >= 3
         && bytes[0].is_ascii_alphabetic()
