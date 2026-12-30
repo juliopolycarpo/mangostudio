@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import {
+  latestNodeVersionsByMajor,
   normalizeNodeVersion,
   parseExactNodeVersion,
 } from '@mangostudio/shared/environments/detection';
@@ -40,15 +41,6 @@ interface CachedNodeReleaseMetadata {
   readonly latestByMajor: Record<string, string>;
 }
 
-function compareVersions(left: string, right: string): number {
-  const leftVersion = parseExactNodeVersion(left);
-  const rightVersion = parseExactNodeVersion(right);
-  if (!leftVersion || !rightVersion) return left.localeCompare(right);
-  if (leftVersion.major !== rightVersion.major) return leftVersion.major - rightVersion.major;
-  if (leftVersion.minor !== rightVersion.minor) return leftVersion.minor - rightVersion.minor;
-  return leftVersion.patch - rightVersion.patch;
-}
-
 function parseLatestVersions(value: unknown): ReadonlyMap<number, string> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
 
@@ -74,24 +66,6 @@ function parseCachedMetadata(contents: string): NodeReleaseMetadata | null {
   } catch {
     return null;
   }
-}
-
-function parseReleaseIndex(value: unknown): ReadonlyMap<number, string> | null {
-  if (!Array.isArray(value)) return null;
-
-  const latestByMajor = new Map<number, string>();
-  for (const entry of value) {
-    if (!entry || typeof entry !== 'object' || !('version' in entry)) continue;
-    const version = typeof entry.version === 'string' ? normalizeNodeVersion(entry.version) : null;
-    const parsed = version ? parseExactNodeVersion(version) : null;
-    if (!version || !parsed) continue;
-
-    const existing = latestByMajor.get(parsed.major);
-    if (!existing || compareVersions(version, existing) > 0) {
-      latestByMajor.set(parsed.major, version);
-    }
-  }
-  return latestByMajor.size > 0 ? latestByMajor : null;
 }
 
 function serializeMetadata(metadata: NodeReleaseMetadata): string {
@@ -171,8 +145,8 @@ export async function loadNodeReleaseMetadata(
   }
 
   try {
-    const latestByMajor = parseReleaseIndex(await io.fetchIndex());
-    if (!latestByMajor) return cached;
+    const latestByMajor = latestNodeVersionsByMajor(await io.fetchIndex());
+    if (!latestByMajor?.size) return cached;
     const metadata = { fetchedAtMs: now, latestByMajor };
     await writeCachedMetadata(options.cacheFile, metadata, io);
     return metadata;

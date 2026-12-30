@@ -101,6 +101,13 @@ describe('update-node-release-schedule', () => {
     ).toBe(committed);
   });
 
+  it('rejects a release index it cannot take versions from', () => {
+    expect(() => latestVersionsFromIndex({})).toThrow('Node release index must be an array.');
+    expect(() => latestVersionsFromIndex([{ version: 'latest' }])).toThrow(
+      'Node release index has no valid versions.'
+    );
+  });
+
   it('rejects malformed upstream lifecycle dates', () => {
     expect(() =>
       scheduleLinesFromUpstream(
