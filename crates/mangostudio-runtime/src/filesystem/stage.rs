@@ -463,22 +463,33 @@ fn drop_dir_if_idle(entries: &mut Entries) {
 /// the OS temp directory when that cannot be created and secured.
 fn create_store_dir(preferred: Option<&Path>) -> std::io::Result<PathBuf> {
     if let Some(parent) = preferred
-        && let Ok(dir) = prepare_private_dir(parent).and_then(|()| create_fresh_dir(parent))
+        && let Ok(dir) = prepare_private_dir(parent).and_then(|()| create_fresh_store_dir(parent))
     {
         return Ok(dir);
     }
-    create_fresh_dir(&std::env::temp_dir())
+    create_fresh_store_dir(&std::env::temp_dir())
 }
 
-/// Creates `<parent>/mangostudio-stage-<random>` as a directory only this
-/// account can enter. `create_dir` fails when the name exists, so a name is
-/// never adopted: a directory someone else planted is skipped, not used.
-fn create_fresh_dir(parent: &Path) -> std::io::Result<PathBuf> {
+/// Sweeps what a crashed runtime left under `parent`, then creates a fresh
+/// store directory there.
+fn create_fresh_store_dir(parent: &Path) -> std::io::Result<PathBuf> {
     sweep_abandoned_stores(parent);
-    for _ in 0..STORE_DIR_ATTEMPTS {
+    create_fresh_private_dir(parent, STORE_DIR_PREFIX, STORE_DIR_ATTEMPTS)
+}
+
+/// Creates `<parent>/<prefix><random>` as a directory only this account can
+/// enter, trying up to `attempts` names. The creating call fails when the name
+/// exists, so a name is never adopted: a directory someone else planted is
+/// skipped, not used.
+pub(crate) fn create_fresh_private_dir(
+    parent: &Path,
+    prefix: &str,
+    attempts: usize,
+) -> std::io::Result<PathBuf> {
+    for _ in 0..attempts {
         let mut random = [0; 8];
         getrandom::fill(&mut random).map_err(|error| std::io::Error::other(error.to_string()))?;
-        let candidate = parent.join(format!("{STORE_DIR_PREFIX}{}", hex(&random)));
+        let candidate = parent.join(format!("{prefix}{}", hex(&random)));
         match create_private_dir(&candidate) {
             Ok(()) => return Ok(candidate),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -488,7 +499,7 @@ fn create_fresh_dir(parent: &Path) -> std::io::Result<PathBuf> {
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
         format!(
-            "no unused staging directory name under {} after {STORE_DIR_ATTEMPTS} attempts",
+            "no unused {prefix}<random> directory name under {} after {attempts} attempts",
             parent.display()
         ),
     ))
@@ -718,6 +729,36 @@ mod tests {
 
     fn pattern(len: usize) -> Vec<u8> {
         (0..len).map(|index| (index % 251) as u8).collect()
+    }
+
+    #[test]
+    fn a_fresh_private_dir_is_new_prefixed_and_owner_only() {
+        let root = crate::test_support::ScratchDir::created("fresh-private-dir");
+        let first = create_fresh_private_dir(&root, "probe-", 1).unwrap();
+        let second = create_fresh_private_dir(&root, "probe-", 1).unwrap();
+        assert_ne!(first, second, "(fresh dir): expected two different names");
+        for dir in [&first, &second] {
+            let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(
+                dir.is_dir() && dir.parent() == Some(&*root) && name.starts_with("probe-"),
+                "(fresh dir): expected a directory {:?}/probe-<random> | received {dir:?}",
+                &*root
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mode = fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o700, "(fresh dir {dir:?}): expected mode 0700");
+            }
+        }
+
+        let error = create_fresh_private_dir(&root, "probe-", 0).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(
+            error.to_string().contains("probe-<random>")
+                && error.to_string().contains("after 0 attempts"),
+            "(fresh dir exhausted): expected the prefix and attempt count | received {error}"
+        );
     }
 
     fn kind_of(error: &RemoteError) -> Option<&str> {
