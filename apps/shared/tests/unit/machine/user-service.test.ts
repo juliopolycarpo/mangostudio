@@ -549,7 +549,7 @@ describe('createUserServiceManager status errors', () => {
 });
 
 describe('createUserServiceManager on darwin', () => {
-  it('bootstraps the agent and kickstarts it', async () => {
+  it('loads the agent, which starts it', async () => {
     const host = new FakeServiceHost({ platform: 'darwin' });
     await createUserServiceManager(IDENTITY, host.deps()).install(DEFINITION);
     const plistPath = '/home/test/Library/LaunchAgents/com.example.unit.plist';
@@ -558,9 +558,8 @@ describe('createUserServiceManager on darwin', () => {
       ['launchctl', 'bootout', 'gui/1000/com.example.unit'],
       ['launchctl', 'print', 'gui/1000/com.example.unit'],
       ['launchctl', 'bootstrap', 'gui/1000', plistPath],
-      // The load has started the job. With `-k`, launchd would hold it back for
-      // ThrottleInterval, and the install would run into its own limit.
-      ['launchctl', 'kickstart', 'gui/1000/com.example.unit'],
+      // Nothing after the load, which starts the job. launchd holds a `kickstart -k`
+      // back for ThrottleInterval, and the install ran into its own limit.
     ]);
   });
 
@@ -665,7 +664,7 @@ describe('createUserServiceManager on darwin', () => {
     });
   }
 
-  it('bootstraps before kickstarting on restart, so a stopped job comes back', async () => {
+  it('loads a stopped job on restart, so it comes back', async () => {
     const host = stoppedJobHost();
 
     await createUserServiceManager(IDENTITY, host.deps()).restart();
@@ -681,11 +680,10 @@ describe('createUserServiceManager on darwin', () => {
         'gui/1000',
         '/home/test/Library/LaunchAgents/com.example.unit.plist',
       ],
-      ['launchctl', 'kickstart', 'gui/1000/com.example.unit'],
     ]);
   });
 
-  it('bootstraps before kickstarting, since a stopped job has left the domain', async () => {
+  it('loads a stopped job on start, since it has left the domain', async () => {
     const host = stoppedJobHost();
 
     await createUserServiceManager(IDENTITY, host.deps()).start();
@@ -698,7 +696,6 @@ describe('createUserServiceManager on darwin', () => {
         'gui/1000',
         '/home/test/Library/LaunchAgents/com.example.unit.plist',
       ],
-      ['launchctl', 'kickstart', 'gui/1000/com.example.unit'],
     ]);
   });
 
@@ -995,7 +992,7 @@ describe('createUserServiceManager restartRetargeted', () => {
     expect(host.files.size).toBe(0);
   });
 
-  it('on darwin rewrites the plist, boots the job out, bootstraps it again and kicks it', async () => {
+  it('on darwin rewrites the plist, boots the job out, and loads it again', async () => {
     const host = darwinHost();
 
     expect(await createUserServiceManager(IDENTITY, host.deps()).restartRetargeted(STABLE)).toBe(
@@ -1007,7 +1004,6 @@ describe('createUserServiceManager restartRetargeted', () => {
       ['launchctl', 'bootout', LAUNCHD_TARGET],
       ['launchctl', 'print', LAUNCHD_TARGET],
       BOOTSTRAP,
-      ['launchctl', 'kickstart', LAUNCHD_TARGET],
     ]);
   });
 
@@ -1039,7 +1035,6 @@ describe('createUserServiceManager restartRetargeted', () => {
       'print',
       'print',
       'bootstrap',
-      'kickstart',
     ]);
     expect(host.sleeps).toHaveLength(2);
   });
@@ -1066,7 +1061,7 @@ describe('createUserServiceManager restartRetargeted', () => {
 
     await createUserServiceManager(IDENTITY, host.deps()).restartRetargeted(STABLE);
 
-    expect(host.argv.at(-1)).toEqual(['launchctl', 'kickstart', LAUNCHD_TARGET]);
+    expect(host.argv.at(-1)).toEqual(BOOTSTRAP);
   });
 
   it('on darwin only restarts a plist that already runs the program', async () => {

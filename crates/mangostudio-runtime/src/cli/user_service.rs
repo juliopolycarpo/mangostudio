@@ -678,9 +678,6 @@ fn operate_launchd(
             write_unit(&path, &render_launchd(&binary, home, mode))?;
             stop_launchd(exec, &target)?;
             require(exec, "launchctl", &["bootstrap", &domain, &path_text])?;
-            // No `-k`: the load has just started the job, and launchd would hold a second start
-            // back for its throttle interval.
-            require(exec, "launchctl", &["kickstart", &target])?;
         }
         ServiceAction::Uninstall => {
             stop_launchd(exec, &target)?;
@@ -706,12 +703,11 @@ fn operate_launchd(
             ));
         }
         ServiceAction::Start | ServiceAction::Restart => {
-            // A loaded job is not bootstrapped again, which only fails.
-            let loaded = launchd_job_loaded(exec, &target)?;
-            if !loaded {
+            // A loaded job cannot be loaded again. Loading a job starts it (`RunAtLoad`). A `kickstart -k` on top would be held back
+            // for launchd's throttle interval.
+            if !launchd_job_loaded(exec, &target)? {
                 require(exec, "launchctl", &["bootstrap", &domain, &path_text])?;
-            }
-            if loaded && action == ServiceAction::Restart {
+            } else if action == ServiceAction::Restart {
                 restart_launchd(exec, &target)?;
             } else {
                 require(exec, "launchctl", &["kickstart", &target])?;
@@ -2687,8 +2683,6 @@ mod tests {
                     "launchctl bootstrap gui/501 {}",
                     launchd_plist_path(&home).display()
                 ),
-                // With `-k`, launchd holds the job it has just started back for ten seconds.
-                format!("launchctl kickstart {TARGET}"),
             ]
         );
         assert_eq!(*exec.sleeps.lock().unwrap(), [250, 500]);
@@ -2773,7 +2767,6 @@ mod tests {
                     "launchctl bootstrap gui/501 {}",
                     launchd_plist_path(&home).display()
                 ),
-                format!("launchctl kickstart {TARGET}"),
             ]
         );
     }

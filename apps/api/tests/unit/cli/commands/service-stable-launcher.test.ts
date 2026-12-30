@@ -181,7 +181,7 @@ describe('a unit written before the launcher was recorded', () => {
         expect(execPathFromUnitBody(host.unitBody() ?? '')).toBe(layout.launcher);
         // The supervisor rereads the rewritten file before the bounce.
         const reread = host.commands.findIndex((c) => /daemon-reload|bootout/.test(c));
-        const bounce = host.commands.findIndex((c) => /restart|kickstart/.test(c));
+        const bounce = host.commands.findIndex((c) => /restart|kickstart|bootstrap/.test(c));
         expect(reread).toBeGreaterThanOrEqual(0);
         expect(reread).toBeLessThan(bounce);
       }
@@ -377,7 +377,7 @@ describe('a unit written before the launcher was recorded', () => {
       return { host, manager, layout: DARWIN };
     }
 
-    it('loads the rewritten plist only once the old job is gone, then kicks the job', async () => {
+    it('loads the rewritten plist only once the old job is gone', async () => {
       const { host, manager, layout } = await staleDarwinUnit();
       // The old job is still listed while it exits.
       host.lingerAfterBootout = 2;
@@ -393,7 +393,6 @@ describe('a unit written before the launcher was recorded', () => {
         'print',
         'print', // gone
         'bootstrap',
-        'kickstart',
       ]);
       expect(host.sleeps).toHaveLength(2);
       expect(host.jobLoaded).toBe(true);
@@ -478,7 +477,7 @@ describe('mangostudio restart with a stale unit', () => {
         now: () => now,
         sleep: (ms) => {
           now += ms;
-          started = host.commands.some((c) => /start|kickstart/i.test(c));
+          started = host.commands.some((c) => /start|bootstrap/i.test(c));
           return Promise.resolve();
         },
       });

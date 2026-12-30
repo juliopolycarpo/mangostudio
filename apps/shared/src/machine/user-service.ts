@@ -1072,27 +1072,22 @@ export function createUserServiceManager(
       'launchctl bootstrap'
     );
   /**
-   * Replace the loaded job with the plist on disk and start it. No `-k`: the load has just
-   * started the job, and launchd would hold a second start back for `ThrottleInterval`.
+   * Replace the loaded job with the plist on disk. The load starts it (`RunAtLoad`); a
+   * `kickstart -k` on top would be held back for `ThrottleInterval`.
    */
   const darwinReload = async (): Promise<void> => {
     await darwinBootout();
     await darwinBootstrap();
-    await requireCommand(['launchctl', 'kickstart', darwinTarget], 'launchctl kickstart');
   };
   /**
-   * Kick the job, loading it into the domain first when it is not there (after
-   * a `stop`, or a bootout whose bootstrap never landed). That load is the
-   * required one: it used to be a single tolerated attempt, so a job that
-   * failed to load reported a kickstart error for a job that never existed
-   * instead of the refusal that explains it. A loaded job is not bootstrapped
-   * again, which only fails. `force` bounces one that was already loaded.
+   * Start the job: load it when it is not in the domain (after a `stop`, or a
+   * bootout whose bootstrap failed), or else kick it, since a loaded job cannot
+   * be loaded again. `force` bounces one that is running.
    */
   const darwinBounce = async (force: boolean): Promise<void> => {
-    const loaded = await darwinJobLoaded();
-    if (!loaded) await darwinBootstrap();
+    if (!(await darwinJobLoaded())) return await darwinBootstrap();
     await requireCommand(
-      ['launchctl', 'kickstart', ...(force && loaded ? ['-k'] : []), darwinTarget],
+      ['launchctl', 'kickstart', ...(force ? ['-k'] : []), darwinTarget],
       'launchctl kickstart'
     );
   };

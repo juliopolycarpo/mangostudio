@@ -250,9 +250,9 @@ the process in `tmux`/`screen`.
 The CLI uses modern verbs only:
 
 ```bash
-launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.mangostudio.runtime.plist
-launchctl kickstart gui/$UID/com.mangostudio.runtime
-launchctl bootout gui/$UID/com.mangostudio.runtime   # uninstall
+launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.mangostudio.runtime.plist # start
+launchctl kickstart -k gui/$UID/com.mangostudio.runtime # restart
+launchctl bootout gui/$UID/com.mangostudio.runtime      # stop, uninstall
 ```
 
 `KeepAlive` restarts the job after crashes with a throttle interval.
