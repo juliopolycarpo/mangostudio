@@ -102,6 +102,23 @@ describe('ChipSelect', () => {
     expect(document.getElementById(active as string)).toHaveTextContent('low');
   });
 
+  it('leaves the keyboard cursor alone when the list appears under a resting pointer', () => {
+    const { props } = renderSelect();
+
+    fireEvent.keyDown(trigger(), { key: 'ArrowDown' });
+    fireEvent.keyDown(trigger(), { key: 'ArrowDown' });
+    const underPointer = screen.getByRole('option', { name: 'high' });
+    // The browser enters the row that appears there; nobody moved the mouse.
+    fireEvent.mouseEnter(underPointer);
+    fireEvent.keyDown(trigger(), { key: 'Enter' });
+    expect(props.onChange).toHaveBeenLastCalledWith('medium');
+
+    fireEvent.keyDown(trigger(), { key: 'ArrowDown' });
+    fireEvent.mouseMove(screen.getByRole('option', { name: 'high' }));
+    fireEvent.keyDown(trigger(), { key: 'Enter' });
+    expect(props.onChange).toHaveBeenLastCalledWith('high');
+  });
+
   it('scrolls the row under the keyboard cursor into view', () => {
     const scrolled: (string | null)[] = [];
     const scrollIntoView = spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
