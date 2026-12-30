@@ -49,8 +49,8 @@
 //     the declared intent, the observation is what ran.
 //   - Build recipe: the exact cargo argv from `cargoRuntimeBuildCommand` (target
 //     triple with its `.2.17` glibc suffix, `--release --locked`, zigbuild or
-//     build), with the cargo home replaced by a placeholder: it only feeds a
-//     `--remap-path-prefix`, the binary never contains it, and a runner that
+//     build), with the cargo home replaced by a placeholder: it only feeds
+//     path-mapping flags, the binary never contains it, and a runner that
 //     moved its home would otherwise read as a changed input. The profile
 //     variant (shipping or light) and the environment that reaches cargo,
 //     rustc, the C toolchain and the linker (see `BUILD_ENV_PATTERNS`).
@@ -336,10 +336,12 @@ const BUILD_ENV_PATTERNS: readonly RegExp[] = [
   /^CARGO_TARGET_[A-Z0-9_]+_(?:LINKER|RUSTFLAGS)$/,
   /^CARGO_ZIGBUILD_[A-Z0-9_]+$/,
   /^ZIG_[A-Z0-9_]+$/,
-  // The `cc` crate (ring's C and assembly) and the system linker driver.
+  // The `cc` crate (AWS-LC's and ring's C and assembly) and the system linker driver.
   /^(?:CC|CXX|AR|LD|CFLAGS|CXXFLAGS|LDFLAGS|CPPFLAGS|ASMFLAGS|ARFLAGS)$/,
   /^(?:CC|CXX|AR|CFLAGS|CXXFLAGS|ASMFLAGS|ARFLAGS)_[A-Za-z0-9_]+$/,
   /^(?:TARGET|HOST)_(?:CC|CXX|AR|CFLAGS|CXXFLAGS|ASMFLAGS|ARFLAGS)$/,
+  // Compiler, flag and prebuilt-library overrides that only `aws-lc-sys` reads.
+  /^AWS_LC_SYS_[A-Za-z0-9_]+$/,
   // `cc` ignores its built-in flags when this is set, so it changes every -sys crate.
   /^CRATE_CC_NO_DEFAULTS$/,
   // The MSVC compiler and linker read these before the command line.
@@ -514,7 +516,7 @@ export interface RuntimeProducer {
 }
 
 /**
- * The banner of the C compiler the -sys crates (ring's C and assembly) would
+ * The banner of the C compiler the -sys crates (AWS-LC's and ring's C and assembly) would
  * use, for the receipt only. Best effort and never throws: `zig cc` for a zig
  * link, the `CC` the environment names, `cl` on Windows (its banner goes to
  * stderr and it exits non-zero without arguments), `cc` elsewhere. `cl` is

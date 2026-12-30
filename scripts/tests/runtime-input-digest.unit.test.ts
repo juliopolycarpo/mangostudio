@@ -240,6 +240,7 @@ describe('observeBuildEnv and observeBuildTools', () => {
   test('keeps the C toolchain variables the cc crate and MSVC read, host and target forms alike', () => {
     expect(
       observeBuildEnv({
+        AWS_LC_SYS_PREBUILT_NASM: '0',
         CRATE_CC_NO_DEFAULTS: '1',
         ARFLAGS: 'rcs',
         ARFLAGS_x86_64_unknown_linux_gnu: 'rcs',
@@ -256,6 +257,7 @@ describe('observeBuildEnv and observeBuildTools', () => {
         CLIPPY_CONF_DIR: '/c',
       })
     ).toEqual({
+      AWS_LC_SYS_PREBUILT_NASM: '0',
       ARFLAGS: 'rcs',
       ARFLAGS_x86_64_unknown_linux_gnu: 'rcs',
       CL: '/MP',

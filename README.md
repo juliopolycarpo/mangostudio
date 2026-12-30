@@ -43,7 +43,7 @@ signs everyone out. The data is in the `mango-data` volume. Stop with
 [Docker deployment](docs/operations/deployment.md#docker).
 
 The prebuilt app needs no local Rust compiler. `cargo install mangostudio` compiles the launcher
-and requires Rust 1.100.0 or newer. See the
+and requires Rust 1.100.0 or newer and a C compiler. See the
 [Rust support and release policy](docs/reference/releasing.md#rust-support-and-releases) when
 upgrading from Rust 1.96 or 1.97.
 
