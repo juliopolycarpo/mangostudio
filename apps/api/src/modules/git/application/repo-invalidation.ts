@@ -91,16 +91,14 @@ export async function publishRepoInvalidation(
  */
 export async function publishRepoInvalidationForChat(
   chat: { readonly userId: string; readonly chatId: string },
-  scopes: readonly GitScope[],
-  options: RepoInvalidationOptions = {}
+  scopes: readonly GitScope[]
 ): Promise<void> {
   try {
     const record = await getById(chat.chatId, getDb());
     if (record?.userId !== chat.userId || !record.workdir) return;
     await publishRepoInvalidation(
       { userId: chat.userId, environmentId: record.environmentId, workdir: record.workdir },
-      scopes,
-      options
+      scopes
     );
   } catch (error) {
     logger.error('repo_publish_failed', {

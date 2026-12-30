@@ -466,12 +466,10 @@ export function getProviderObservabilityMetrics(
   };
 }
 
-export function getProviderObservabilityLogs(
-  limit = MAX_LOG_ENTRIES
-): ProviderObservabilityLogsResponse {
+export function getProviderObservabilityLogs(): ProviderObservabilityLogsResponse {
   return {
     generatedAt: Date.now(),
-    entries: recentLogs.slice(0, limit),
+    entries: recentLogs.slice(),
   };
 }
 
