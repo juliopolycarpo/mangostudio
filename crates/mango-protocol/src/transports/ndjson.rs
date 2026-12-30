@@ -595,9 +595,10 @@ enum IpcClose {
 #[derive(Debug)]
 struct WriterState<W> {
     /// Taken and dropped when the port ends. Dropping is what actually closes
-    /// the underlying handle: `poll_shutdown` is a no-op on a child's stdin
-    /// and a flush on a Windows named pipe, so a peer waiting for end of file
-    /// would wait for ever on a handle that was only "shut down".
+    /// the underlying handle: `poll_shutdown` only flushes a Windows named
+    /// pipe, and is a no-op on a child's stdin before tokio 1.55, so a peer
+    /// waiting for end of file could wait for ever on a handle that was only
+    /// "shut down".
     writer: Option<W>,
     /// False once the stream ended, refused a write or was left holding part
     /// of a record; every later write is reported as the transport being gone
@@ -757,10 +758,11 @@ impl<W: AsyncWrite + Unpin + Send> SharedWriter<W> {
 
     /// Ends the writable half once, whatever ended the port.
     ///
-    /// The handle is dropped, not merely shut down. `poll_shutdown` is a no-op
-    /// on a child's stdin and a flush on a Windows named pipe, so a peer that
-    /// treats end of file as the session ending — which spawn.md says a
-    /// conforming child does — only ever sees it because the handle went.
+    /// The handle is dropped, not merely shut down. `poll_shutdown` only
+    /// flushes a Windows named pipe, and is a no-op on a child's stdin before
+    /// tokio 1.55. A peer that treats end of file as the session ending — which
+    /// spawn.md says a conforming child does — sees it on every supported tokio
+    /// because the handle went.
     async fn shut_down(&self) {
         // Flipped before the lock is asked for, never after: a write blocked
         // on a peer that stopped reading holds the guard, and the whole point
