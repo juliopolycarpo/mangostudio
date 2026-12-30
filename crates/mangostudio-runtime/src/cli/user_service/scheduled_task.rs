@@ -38,20 +38,27 @@ fn capture_runners(name: &str) -> String {
     )
 }
 
+/// How old a runner is before it can count as waiting. `Start-ScheduledTask` returns before the
+/// hidden PowerShell has launched the shim, which took over 15 s on a hosted ARM machine.
+pub(super) const RUNNER_START_ALLOWANCE: Duration = Duration::from_secs(20);
+
 /// Sets `$waiting` when the task's runner has no runtime under it: it waits to
 /// start a failed one again. The task's own state stays `Running` meanwhile.
 ///
 /// The runner launches the slot's `.cmd` shim, so a runtime means a `cmd.exe`
-/// child. Processes that cannot be listed leave `$waiting` false.
-pub(super) fn capture_waiting(name: &str) -> String {
+/// child. The second look spares the moment between an update's exit and the
+/// new start. Processes that cannot be listed leave `$waiting` false.
+pub(super) fn capture_waiting(name: &str, start_allowance: Duration) -> String {
     format!(
         "$waiting = $false\n\
          try {{\n\
          {capture}\n\
-         $shims = @(Get-CimInstance Win32_Process -Filter \"Name = 'cmd.exe'\" | Where-Object {{ @($runners.ProcessId) -contains $_.ParentProcessId }})\n\
-         $waiting = ($runners.Count -gt 0) -and ($shims.Count -eq 0)\n\
-         }} catch {{}}",
+         $startedBefore = (Get-Date).AddSeconds(-{allowance})\n\
+         $runnerWaits = {{ @(Get-CimInstance Win32_Process -Filter \"Name = 'cmd.exe'\" | Where-Object {{ @($runners.ProcessId) -contains $_.ParentProcessId }}).Count -eq 0 }}\n\
+         if ((@($runners | Where-Object {{ $_.CreationDate -lt $startedBefore }}).Count -gt 0) -and (& $runnerWaits)) {{ Start-Sleep -Seconds 1; $waiting = & $runnerWaits }}\n\
+         }} catch {{ $waiting = $false }}",
         capture = capture_runners(name),
+        allowance = start_allowance.as_secs(),
     )
 }
 

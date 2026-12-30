@@ -759,7 +759,8 @@ pub(super) fn run(
 #[cfg(windows)]
 mod windows {
     use super::scheduled_task::{
-        KILL_GRACE, SlotProcesses, TASK, TREE_PASS_ALLOWANCE, capture_waiting, verb_script,
+        KILL_GRACE, RUNNER_START_ALLOWANCE, SlotProcesses, TASK, TREE_PASS_ALLOWANCE,
+        capture_waiting, verb_script,
     };
     use super::*;
     use crate::powershell::ps_quote;
@@ -903,7 +904,7 @@ mod windows {
     }
 
     pub(super) fn status_script() -> String {
-        let waiting = capture_waiting(&ps_quote(TASK));
+        let waiting = capture_waiting(&ps_quote(TASK), RUNNER_START_ALLOWANCE);
         format!(
             "$ErrorActionPreference = 'Stop'\n$task = Get-ScheduledTask -TaskPath '\\' -TaskName {} -ErrorAction SilentlyContinue\nif ($null -eq $task) {{ '{{\"installed\":false}}'; exit 0 }}\n$action = @($task.Actions)[0]\n$principal = [string]$task.Principal.UserId\n$principalSid = $null\ntry {{ if ($principal -match '^S-\\d+(?:-\\d+)+$') {{ $principalSid = $principal }} else {{ $principalSid = ([System.Security.Principal.NTAccount]::new($principal)).Translate([System.Security.Principal.SecurityIdentifier]).Value }} }} catch {{}}\n{waiting}\n@{{ installed = $true; state = [string]$task.State; enabled = [bool]$task.Settings.Enabled; execute = [string]$action.Execute; arguments = [string]$action.Arguments; principal = $principal; principalSid = $principalSid; currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; waiting = $waiting }} | ConvertTo-Json -Compress",
             ps_quote(TASK)
@@ -1760,23 +1761,32 @@ mod windows_tests {
         });
     }
 
-    /// Only the runner that has started the shim counts as running; one that sleeps between two
-    /// tries does not. Task Scheduler is stubbed, the processes are real.
+    /// A runner that sleeps between two tries waits; one with the shim under it does not, nor does
+    /// one that has only just started. Task Scheduler is stubbed, the processes are real.
     #[test]
-    fn a_runner_waits_exactly_when_it_has_no_shim_under_it() {
+    fn a_runner_waits_once_it_is_settled_and_has_no_shim_under_it() {
         use super::scheduled_task::capture_waiting;
         use super::windows::ProcessExec;
 
-        for (marker, command, waiting) in [
+        const JUST_STARTED: Duration = Duration::from_secs(600);
+        for (marker, command, allowance, waiting) in [
             (
                 "ping -n 118",
                 "& cmd.exe /d /c 'ping -n 118 127.0.0.1 >nul'",
+                Duration::ZERO,
                 "False",
             ),
             (
                 "Start-Sleep -Seconds 117",
                 "Start-Sleep -Seconds 117",
+                Duration::ZERO,
                 "True",
+            ),
+            (
+                "Start-Sleep -Seconds 116",
+                "Start-Sleep -Seconds 116",
+                JUST_STARTED,
+                "False",
             ),
         ] {
             let request = ProcessRequest::new(
@@ -1788,7 +1798,7 @@ mod windows_tests {
                 format!("function Get-ScheduledTask {{ [pscustomobject]@{{ State = 'Running'; Actions = @([pscustomobject]@{{ Arguments = '{marker}' }}) }} }}"),
                 "$until = (Get-Date).AddSeconds(20)".to_owned(),
                 "do {".to_owned(),
-                capture_waiting("'stub'"),
+                capture_waiting("'stub'", allowance),
                 format!("$settled = ($runners.Count -eq 1) -and ([string]$waiting -eq '{waiting}')"),
                 "} while ((-not $settled) -and ((Get-Date) -lt $until))".to_owned(),
                 "\"$($runners.Count) $waiting\"".to_owned(),
