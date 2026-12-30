@@ -49,8 +49,8 @@
 //     the declared intent, the observation is what ran.
 //   - Build recipe: the exact cargo argv from `cargoRuntimeBuildCommand` (target
 //     triple with its `.2.17` glibc suffix, `--release --locked`, zigbuild or
-//     build), with the cargo home replaced by a placeholder: it only feeds a
-//     `--remap-path-prefix`, the binary never contains it, and a runner that
+//     build), with the cargo home replaced by a placeholder: it only feeds
+//     `--remap-path-prefix` and `/d1trimfile`, the binary never contains it, and a runner that
 //     moved its home would otherwise read as a changed input. The profile
 //     variant (shipping or light) and the environment that reaches cargo,
 //     rustc, the C toolchain and the linker (see `BUILD_ENV_PATTERNS`).

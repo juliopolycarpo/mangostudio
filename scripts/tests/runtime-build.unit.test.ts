@@ -127,6 +127,26 @@ describe('runtime target mapping', () => {
   });
 
   test.each([
+    [
+      'both spellings, since cl uses both',
+      String.raw`C:\Users\ci\.cargo`,
+      String.raw`/d1trimfile:C:\Users\ci\.cargo /d1trimfile:C:\Users\ci\CARGO~1`,
+    ],
+    [
+      'only the short one when the long one has a space',
+      String.raw`C:\Users\c i\.cargo`,
+      String.raw`/d1trimfile:C:\Users\ci\CARGO~1`,
+    ],
+  ])('trims a Cargo home that has a short name by %s', (_name, cargoHome, flags) => {
+    const command = cargoRuntimeBuildCommand('windows-x64', {
+      zig: false,
+      cargoHome,
+      shortCargoHome: String.raw`C:\Users\ci\CARGO~1`,
+    });
+    expect(Bun.TOML.parse(command.at(-1) as string)).toEqual({ env: { AWS_LC_SYS_CFLAGS: flags } });
+  });
+
+  test.each([
     ['linux-x64', '/home/ci/.cargo'],
     ['darwin-arm64', '/Users/ci/.cargo'],
     ['windows-arm64', String.raw`C:\Users\ci\.cargo`],
@@ -134,6 +154,35 @@ describe('runtime target mapping', () => {
   ] as const)('passes no AWS-LC flag for %s with Cargo home %s', (platform, cargoHome) => {
     const command = cargoRuntimeBuildCommand(platform, { zig: false, cargoHome });
     expect(command.join(' ')).not.toContain('AWS_LC_SYS_CFLAGS');
+  });
+
+  test.each(ALL_BINARY_TARGETS.map((built) => built.arch))(
+    'compiles the locked AWS-LC for %s, not an installed one',
+    (platform) => {
+      const command = cargoRuntimeBuildCommand(platform, {
+        zig: false,
+        cargoHome: '/home/ci/.cargo',
+      });
+      const useSystem = command.indexOf('env.AWS_LC_SYS_USE_SYSTEM="0"');
+      expect(command[useSystem - 1]).toBe('--config');
+    }
+  );
+
+  test('flags the short Windows name of the Cargo home, which C code embeds', () => {
+    const received = (text: string, needles: string[]) =>
+      embeddedBuildPathProblems(Buffer.from(text), needles).map((p) => p.split('received: ')[1]);
+    expect(
+      received(
+        String.raw`C:\Users\ci\CARGO~1\registry\src\INDEX~1\AWS-LC~1.0\x.c`,
+        buildPathNeedles('/usr/local/cargo')
+      )
+    ).toEqual(['CARGO~1\\registry\\ (1 occurrence)']);
+    expect(
+      received(
+        String.raw`E:\ANAMAR~1\RUST~1\registry\src\x.c`,
+        buildPathNeedles(String.raw`E:\Ana Maria\rust.home`, String.raw`E:\ANAMAR~1\RUST~1`)
+      )
+    ).toEqual(['E:\\ANAMAR~1\\RUST~1 (1 occurrence)']);
   });
 
   test('flags a Windows-shaped binary that embeds either spelling of the builder paths', () => {

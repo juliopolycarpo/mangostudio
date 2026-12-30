@@ -23,6 +23,7 @@ import {
   runtimeBinaryName,
 } from './release-targets';
 import { readReleaseStamp } from './runtime-stamp';
+import { windowsShortPath } from './windows-short-path';
 
 /** The cargo package (and binary) that ships as `mangostudio-runtime[.exe]`. */
 const RUNTIME_CARGO_PACKAGE = 'mangostudio-runtime';
@@ -142,12 +143,18 @@ function runtimeTargetOs(platform: ReleasePlatformId): RuntimeOs {
  */
 export function cargoRuntimeBuildCommand(
   platform: ReleasePlatformId,
-  options: { readonly zig: boolean; readonly cargoHome?: string }
+  options: {
+    readonly zig: boolean;
+    readonly cargoHome?: string;
+    /** The {@link windowsShortPath} of the Cargo home; `cargoHome` itself when that is given alone. */
+    readonly shortCargoHome?: string;
+  }
 ): string[] {
   const spec = RUNTIME_TARGETS[platform];
   const zig = options.zig && spec.os === 'linux';
   const target = zig && spec.libc === 'gnu' ? `${spec.triple}.${GLIBC_FLOOR}` : spec.triple;
   const cargoHome = options.cargoHome ?? resolveCargoHome();
+  const shortCargoHome = options.shortCargoHome ?? options.cargoHome ?? windowsShortPath(cargoHome);
   return [
     'cargo',
     zig ? 'zigbuild' : 'build',
@@ -157,8 +164,9 @@ export function cargoRuntimeBuildCommand(
     RUNTIME_CARGO_PACKAGE,
     '--target',
     target,
+    ...BUNDLED_AWS_LC_CONFIG_ARGS,
     ...remapCargoHomeConfigArgs(cargoHome),
-    ...remapAwsLcSourceConfigArgs(platform, cargoHome),
+    ...remapAwsLcSourceConfigArgs(platform, [cargoHome, shortCargoHome]),
   ];
 }
 
@@ -176,6 +184,12 @@ export function resolveCargoHome(
   const home = platform === 'win32' ? env.USERPROFILE : env.HOME;
   return join(home?.trim() || homedir(), '.cargo');
 }
+
+/**
+ * Compiles the AWS-LC that `Cargo.lock` names. Without this, `aws-lc-sys` links an AWS-LC it finds
+ * installed on the machine, which the runtime input digest cannot see.
+ */
+const BUNDLED_AWS_LC_CONFIG_ARGS = ['--config', 'env.AWS_LC_SYS_USE_SYSTEM="0"'] as const;
 
 /** What a remapped Cargo home reads as in panic locations and strings. */
 const CARGO_HOME_REMAP_TARGET = '/cargo';
@@ -210,16 +224,25 @@ function remapCargoHomeConfigArgs(cargoHome: string): string[] {
  * error macros embed `__FILE__`, which rustc's remap does not reach. `aws-lc-sys` remaps it on
  * the other platforms, but not for MSVC's `cl`, which needs `/d1trimfile`.
  *
- * `AWS_LC_SYS_CFLAGS` reaches that crate alone. It is split on whitespace, so a Cargo home with a
- * space gets no flag and {@link embeddedBuildPathProblems} reports the path.
+ * `spellings` are the Cargo home as given and as {@link windowsShortPath} spells it. The crate
+ * names its sources to `cl` by the short one, and `cl` spells the files those include by the long
+ * one. `AWS_LC_SYS_CFLAGS` reaches the crate alone and is split on whitespace, so a spelling with
+ * a space gets no flag and {@link embeddedBuildPathProblems} reports the path.
  *
  * @example
- * remapAwsLcSourceConfigArgs('windows-x64', 'C:\\Users\\me\\.cargo');
- * // → ['--config', 'env.AWS_LC_SYS_CFLAGS="/d1trimfile:C:\\\\Users\\\\me\\\\.cargo"']
+ * remapAwsLcSourceConfigArgs('windows-x64', ['C:\\Users\\me\\.cargo', 'C:\\Users\\me\\CARGO~1']);
+ * // → ['--config', 'env.AWS_LC_SYS_CFLAGS="/d1trimfile:C:\\\\Users\\\\me\\\\.cargo /d1trimfile:…"']
  */
-function remapAwsLcSourceConfigArgs(platform: ReleasePlatformId, cargoHome: string): string[] {
-  if (platform !== 'windows-x64' || /\s/.test(cargoHome)) return [];
-  return ['--config', `env.AWS_LC_SYS_CFLAGS=${JSON.stringify(`/d1trimfile:${cargoHome}`)}`];
+function remapAwsLcSourceConfigArgs(
+  platform: ReleasePlatformId,
+  spellings: readonly string[]
+): string[] {
+  if (platform !== 'windows-x64') return [];
+  const flags = [...new Set(spellings)]
+    .filter((cargoHome) => !/\s/.test(cargoHome))
+    .map((cargoHome) => `/d1trimfile:${cargoHome}`);
+  if (flags.length === 0) return [];
+  return ['--config', `env.AWS_LC_SYS_CFLAGS=${JSON.stringify(flags.join(' '))}`];
 }
 
 /**
@@ -472,12 +495,17 @@ export function runtimeVersionProblem(stdout: string, expected: string): string 
  * the machine (a prebuilt runtime is verified on a different machine than it
  * was built on), in both path spellings: `/` for Linux and macOS, `\` for
  * Windows (`C:\Users\runneradmin\…`, `D:\a\…`). The rest is this machine's own
- * Cargo home, which may be custom such as `/usr/local/cargo`, in both spellings.
+ * Cargo home, which may be custom such as `/usr/local/cargo`, in both spellings, and its short
+ * Windows name, which C code embeds (`C:\Users\me\CARGO~1`).
  */
-export function buildPathNeedles(cargoHome: string = resolveCargoHome()): string[] {
+export function buildPathNeedles(
+  cargoHome: string = resolveCargoHome(),
+  shortCargoHome: string = windowsShortPath(cargoHome)
+): string[] {
   const needles = [
     '.cargo/registry/',
     '.cargo\\registry\\',
+    'CARGO~1\\registry\\',
     '/home/runner/',
     '/Users/runner/',
     '\\Users\\runneradmin\\',
@@ -485,6 +513,7 @@ export function buildPathNeedles(cargoHome: string = resolveCargoHome()): string
   ];
   if (cargoHome.length >= 8 && cargoHome !== CARGO_HOME_REMAP_TARGET) {
     needles.push(cargoHome, cargoHome.replaceAll('\\', '/'), cargoHome.replaceAll('/', '\\'));
+    needles.push(shortCargoHome);
   }
   return [...new Set(needles)];
 }
