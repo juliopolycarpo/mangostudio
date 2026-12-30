@@ -293,21 +293,19 @@ async function publishWithRetries(
   packageInfo: NpmPublishPackage,
   context: PublishContext
 ): Promise<void> {
-  for (let attempt = 1; attempt <= maxPublishAttempts(context); attempt += 1) {
+  for (let attempt = 1; ; attempt += 1) {
     const result = await publishOnce(packageInfo, context, attempt);
     if (result.exitCode === 0) return context.logger.info(`Published ${packageSpec(packageInfo)}.`);
 
     const kind = classifyPublishFailure(result);
     if (kind === 'conflict') return handleConflict(packageInfo, context, result);
-    if (kind === 'transient' && hasPublishRetry(context, attempt)) {
-      await waitForRetry(context, `npm publish failed for ${packageSpec(packageInfo)}`, attempt);
-      continue;
-    }
     if (kind !== 'transient') throw publishError(packageInfo, result);
+    if (!hasRetry(context, attempt)) {
+      const failure = `${packageSpec(packageInfo)} remains unpublished after retry exhaustion.${formatOutput(result)}`;
+      return assertPublishedDespite(new Error(failure), packageInfo, context);
+    }
+    await waitForRetry(context, `npm publish failed for ${packageSpec(packageInfo)}`, attempt);
   }
-
-  if (await isPackagePublished(packageInfo, context, false)) return;
-  throw new Error(`${packageSpec(packageInfo)} remains unpublished after retry exhaustion.`);
 }
 
 async function publishOnce(
@@ -351,8 +349,21 @@ async function handleConflict(
   result: NpmCommandResult
 ): Promise<void> {
   context.logger.warn(`npm reported a conflict for ${packageSpec(packageInfo)}; re-checking.`);
-  if (await isPackagePublished(packageInfo, context, false)) return;
-  throw publishError(packageInfo, result);
+  return assertPublishedDespite(publishError(packageInfo, result), packageInfo, context);
+}
+
+/** Throws `failure` unless the registry has the version, also when the registry cannot say. */
+async function assertPublishedDespite(
+  failure: Error,
+  packageInfo: NpmPublishPackage,
+  context: PublishContext
+): Promise<void> {
+  const published = await isPackagePublished(packageInfo, context, false).catch(
+    (viewError: Error) => {
+      throw new Error(`${failure.message}\n${viewError.message}`, { cause: viewError });
+    }
+  );
+  if (!published) throw failure;
 }
 
 async function isPackagePublished(
@@ -371,15 +382,13 @@ async function runView(
   packageInfo: NpmPublishPackage,
   context: PublishContext
 ): Promise<NpmCommandResult> {
-  for (let attempt = 1; attempt <= maxViewAttempts(context); attempt += 1) {
+  for (let attempt = 1; ; attempt += 1) {
     const result = await context.runner.run(['view', packageSpec(packageInfo), 'version'], {
       cwd: packageInfo.dir,
     });
     if (!shouldRetryView(result, context, attempt)) return result;
     await waitForRetry(context, `npm view failed for ${packageSpec(packageInfo)}`, attempt);
   }
-
-  throw new Error(`npm view retry loop exhausted for ${packageSpec(packageInfo)}.`);
 }
 
 function shouldRetryView(
@@ -388,7 +397,7 @@ function shouldRetryView(
   attempt: number
 ): boolean {
   if (result.exitCode === 0 || isMissingPackageViewResult(result)) return false;
-  return isTransientNpmFailure(result) && attempt <= context.retryDelaysMs.length;
+  return isTransientNpmFailure(result) && hasRetry(context, attempt);
 }
 
 async function waitForRetry(
@@ -401,7 +410,7 @@ async function waitForRetry(
   await context.sleep(delay);
 }
 
-function hasPublishRetry(context: PublishContext, attempt: number): boolean {
+function hasRetry(context: PublishContext, attempt: number): boolean {
   return attempt <= context.retryDelaysMs.length;
 }
 
@@ -435,10 +444,6 @@ function summarizeAuth(
 function formatProvenanceOutcome(outcome: NpmPublishProvenanceOutcome): string {
   if (outcome.status === 'dropped') return `dropped at ${outcome.package}`;
   return outcome.status;
-}
-
-function maxViewAttempts(context: PublishContext): number {
-  return context.retryDelaysMs.length + 1;
 }
 
 function isTransientNpmFailure(result: NpmCommandResult): boolean {

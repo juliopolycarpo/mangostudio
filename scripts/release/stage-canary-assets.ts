@@ -76,8 +76,10 @@ export function stageCanaryAssets(options: StageCanaryAssetsOptions): readonly s
     staged.push(stageAsset(assetName, { inDir, outDir }));
   }
 
+  // Kept for the checksums, so about a gigabyte of assets is read once.
+  const digests = new Map(staged.map((name) => [name, sha256OfFile(join(outDir, name))]));
   const manifest = createCanaryManifestFromDigests({
-    digests: new Map(staged.map((name) => [name, sha256OfFile(join(outDir, name))])),
+    digests,
     version,
     sourceSha,
     builtAt: options.builtAt ?? new Date().toISOString(),
@@ -87,7 +89,8 @@ export function stageCanaryAssets(options: StageCanaryAssetsOptions): readonly s
 
   // The manifest is checksummed like every other asset: a provenance record
   // nobody can verify is decoration.
-  writeChecksums(outDir, staged);
+  digests.set(MANIFEST_NAME, sha256OfFile(join(outDir, MANIFEST_NAME)));
+  writeChecksums(outDir, digests);
   return staged;
 }
 
@@ -152,9 +155,9 @@ function prepareOutDir(outDir: string): void {
  * Same manifest format the release job publishes — install.sh, the Cargo launcher
  * and verify-checksum.ts all parse it, so the shape is a pinned contract.
  */
-function writeChecksums(outDir: string, assetNames: readonly string[]): void {
-  const lines = [...assetNames]
-    .sort((a, b) => a.localeCompare(b))
-    .map((name) => `${sha256OfFile(join(outDir, name))}  ${name}`);
+function writeChecksums(outDir: string, digests: ReadonlyMap<string, string>): void {
+  const lines = [...digests]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, digest]) => `${digest}  ${name}`);
   writeFileSync(join(outDir, 'SHA256SUMS'), `${lines.join('\n')}\n`);
 }

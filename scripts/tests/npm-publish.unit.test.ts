@@ -640,15 +640,37 @@ describe('publishPackages', () => {
     expect(logger.messages.join('\n')).toContain('would publish @mangostudio/cli-linux-x64@1.2.3');
   });
 
-  test('fails when transient publish retries do not make the version visible', async () => {
-    const runner = new FakeNpmRunner([missing(), fail('ETIMEDOUT'), fail('ETIMEDOUT'), missing()]);
+  test('fails with the last registry error when no publish retry makes the version visible', async () => {
+    const runner = new FakeNpmRunner([
+      missing(),
+      fail('ETIMEDOUT'),
+      fail('npm ERR! 503 Service Unavailable'),
+      missing(),
+    ]);
     const { result, sleeper } = publishWithFakes(runner, [PLATFORM_PACKAGE], {
       retryDelaysMs: [5],
     });
 
-    await expect(result).rejects.toThrow(/remains unpublished/);
+    await expect(result).rejects.toThrow(
+      /remains unpublished after retry exhaustion\.\n.*503 Service Unavailable/
+    );
     expect(sleeper.delays).toEqual([5]);
   });
+
+  test.each([
+    ['transient', 'npm ERR! 503 Service Unavailable'],
+    ['conflict', 'npm ERR! code E403 previously published'],
+  ])(
+    'keeps the %s publish error when the registry cannot be asked either',
+    async (_kind, reason) => {
+      const runner = new FakeNpmRunner([missing(), fail(reason), fail('VIEW ETIMEDOUT')]);
+      const { result } = publishWithFakes(runner, [PLATFORM_PACKAGE], { retryDelaysMs: [] });
+
+      const message = await result.then(String, String);
+      expect(message).toContain(reason);
+      expect(message).toContain('VIEW ETIMEDOUT');
+    }
+  );
 
   test('writes auth and provenance to GITHUB_OUTPUT', () => {
     const dir = makeDir('npm-publish-out-');
