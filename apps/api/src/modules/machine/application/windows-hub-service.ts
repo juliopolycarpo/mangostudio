@@ -64,9 +64,9 @@ const TASK_RUNNERS_SCRIPT = [
 ].join('\n');
 
 /**
- * Every `serve` below the runners: the hub, and a package manager's shim between them. What a hub
- * itself started, such as a terminal this command may run in, is not one. A process keeps its
- * parent's pid after the parent is gone.
+ * The last `serve` in each line below the runners, which is the hub: a package manager's launcher
+ * between them ends with it. What a hub itself started, such as a terminal this command may run
+ * in, does not count. A process keeps its parent's pid after the parent is gone.
  */
 function renderHubsUnderScript(runners: readonly number[]): string {
   return [
@@ -78,7 +78,7 @@ function renderHubsUnderScript(runners: readonly number[]): string {
     '  $parents = @($serving | Where-Object { ($parents -contains $_.ParentProcessId) -and ($seen -notcontains $_.ProcessId) } | ForEach-Object { $_.ProcessId })',
     '  $seen += $parents',
     '}',
-    '$seen',
+    '$seen | Where-Object { @($serving.ParentProcessId) -notcontains $_ }',
   ].join('\n');
 }
 
@@ -99,8 +99,7 @@ export function endHubWithTask(
     // Read before the act, which may start a successor with a runner and a state of its own.
     const [state, runners] = await Promise.all([deps.readState(), deps.taskRunners()]);
     const result = await act();
-    if (state?.service) await endRecordedHub(state, deps);
-    if (runners.length > 0) await endUnrecordedHubs(runners, deps);
+    await endHubs(state?.service ? state : null, runners, deps);
     return result;
   };
   return {
@@ -122,20 +121,28 @@ export function endHubWithTask(
 }
 
 /**
- * Ends what the old runners started and no record named: a hub that was still starting, or one
- * that waited for the recorded hub to go. Looked for now, when those runners can start no more.
+ * Ends the hubs of the old runners, looked for now that those runners can start no more.
+ *
+ * Only a hub that serves has work to finish. One that is still starting, or waits for the recorded
+ * hub to go, is on no record. It goes first, or it would race the new hub of a restart for the port.
  */
-async function endUnrecordedHubs(
+async function endHubs(
+  recorded: ServerState | null,
   runners: readonly number[],
   deps: WindowsHubServiceDeps
 ): Promise<void> {
-  const hubs = await deps.hubsUnder(runners);
-  if (hubs.length === 0) return;
-  // One of them may have begun to serve since, and then has work to finish.
-  const state = await deps.readState();
-  const serving = state && hubs.includes(state.pid) ? state : null;
-  for (const pid of hubs) if (pid !== serving?.pid) deps.controller.kill(pid);
-  if (serving) await endRecordedHub(serving, deps);
+  let serving = recorded;
+  try {
+    const hubs = runners.length > 0 ? await deps.hubsUnder(runners) : [];
+    if (!serving && hubs.length > 0) {
+      // One of them may have begun to serve since.
+      const state = await deps.readState();
+      if (state && hubs.includes(state.pid)) serving = state;
+    }
+    for (const pid of hubs) if (pid !== serving?.pid) deps.controller.kill(pid);
+  } finally {
+    if (serving) await endRecordedHub(serving, deps);
+  }
 }
 
 async function endRecordedHub(state: ServerState, deps: WindowsHubServiceDeps): Promise<void> {

@@ -57,7 +57,8 @@ function leftoverHub(
         : Promise.resolve(options.unrecorded ?? []);
     },
     requestShutdown: (asked) => {
-      events.push(`${task.calls.at(-1)}, then ask ${asked.pid}`);
+      const ended = controller.killed.length > 0 ? ` with ${controller.killed.join()} ended` : '';
+      events.push(`${task.calls.at(-1)}, then ask ${asked.pid}${ended}`);
       if (!options.stuck) controller.die(asked.pid);
       return Promise.resolve({ accepted: true });
     },
@@ -118,10 +119,13 @@ describe('endHubWithTask', () => {
     expect(controller.killed).toEqual([43]);
   });
 
-  it('ends a successor that waits for the recorded hub, after that one has left by itself', async () => {
-    const { service, controller, events } = leftoverHub({ unrecorded: [43] });
-    await service.stop();
-    expect(events).toEqual([`stop, then ask ${HUB_PID}`, `stop, then look under ${RUNNER_PID}`]);
+  it('ends a waiting successor before the recorded hub, so it cannot take the port', async () => {
+    const { service, controller, events } = leftoverHub({ unrecorded: [HUB_PID, 43] });
+    await service.restart();
+    expect(events).toEqual([
+      `restart, then look under ${RUNNER_PID}`,
+      `restart, then ask ${HUB_PID} with 43 ended`,
+    ]);
     expect(controller.killed).toEqual([43]);
   });
 
@@ -132,7 +136,7 @@ describe('endHubWithTask', () => {
       recordedMeanwhile: HUB,
     });
     await service.stop();
-    expect(events.at(-1)).toBe(`stop, then ask ${HUB_PID}`);
+    expect(events.at(-1)).toBe(`stop, then ask ${HUB_PID} with 41 ended`);
     expect(controller.killed).toEqual([41]);
   });
 
@@ -142,7 +146,7 @@ describe('endHubWithTask', () => {
       recordedMeanwhile: { ...HUB, pid: 44 },
     });
     await service.restart();
-    expect(events).not.toContain('restart, then ask 44');
+    expect(events.join()).not.toContain('44');
     expect(controller.killed).toEqual([]);
   });
 
