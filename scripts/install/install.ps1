@@ -565,19 +565,25 @@ function Test-PrunePending([string]$Dir) {
 # the `current` junction for a hub started through it. A hub whose version was
 # installed again runs from the copy Install-VersionTree set aside, and still
 # starts its runtime from $Dir. An executable that cannot be opened for another
-# reason counts as running: keeping a version is the side to err on.
+# reason counts as running: keeping a version is the side to err on. A virus scan
+# or a program that is just exiting holds its file only briefly, so it gets a few
+# seconds to let go.
 function Test-VersionRunning([string]$Dir) {
   $replaced = Join-Path (Split-Path $Dir -Parent) ".rollback-$(Split-Path $Dir -Leaf)-*"
   $copies = @($Dir) + @(Get-ChildItem -Path $replaced -Directory -Force | ForEach-Object { $_.FullName })
   $executables = foreach ($copy in $copies) {
     foreach ($name in @('mangostudio.exe', 'mangostudio-runtime.exe')) { Join-Path $copy $name }
   }
+  $waited = [System.Diagnostics.Stopwatch]::StartNew()
   foreach ($exePath in $executables) {
-    if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) { continue }
-    try {
-      [System.IO.File]::Open($exePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None).Dispose()
-    } catch {
-      return $true
+    while (Test-Path -LiteralPath $exePath -PathType Leaf) {
+      try {
+        [System.IO.File]::Open($exePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None).Dispose()
+        break
+      } catch {
+        if ($waited.Elapsed.TotalSeconds -ge 3) { return $true }
+      }
+      Start-Sleep -Milliseconds 200
     }
   }
   return $false

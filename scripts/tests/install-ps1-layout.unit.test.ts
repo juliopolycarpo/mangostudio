@@ -682,6 +682,27 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
       expect(existsSync(join(l.binLinux, 'mangostudio.cmd'))).toBe(true);
     }, 30000);
 
+    test(`-Uninstall waits for a file that something holds only briefly (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0');
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          // As a virus scan does. It ends during the first wait.
+          `$scan = [System.IO.File]::Open(${psQuote(`${l.root}\\0.2.0\\mangostudio.exe`)}, 'Open', 'Read', 'Read')`,
+          "function Start-Sleep { Write-Host 'waited'; $scan.Dispose() }",
+          FAKE_REMOVE_USER_PATH,
+          `try { Invoke-Uninstall ${psQuote(l.root)} ${psQuote(l.bin)} } finally { $scan.Dispose() }`,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(result.stdout).toContain('waited');
+      expect(existsSync(l.rootLinux), `expected ${l.root} removed | received: kept`).toBe(false);
+    }, 30000);
+
     test(`-Uninstall removes the default layout, bin directory and PATH entry included (${powershell})`, () => {
       const l = layout();
       craftInstalledState(l, '0.2.0');
