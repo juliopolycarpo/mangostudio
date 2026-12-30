@@ -99,13 +99,8 @@ export function endHubWithTask(
     // Read before the act, which may start a successor with a runner and a state of its own.
     const [state, runners] = await Promise.all([deps.readState(), deps.taskRunners()]);
     const result = await act();
-    // Looked for after it, when the old runners can start no more. A hub records itself only once
-    // it serves; one that is still starting, or waiting for its predecessor, is found here alone.
-    const hubs = runners.length > 0 ? await identified(await deps.hubsUnder(runners), deps) : [];
     if (state?.service) await endRecordedHub(state, deps);
-    for (const hub of hubs) {
-      if ((await deps.controller.startToken(hub.pid)) === hub.token) deps.controller.kill(hub.pid);
-    }
+    if (runners.length > 0) await endUnrecordedHubs(runners, deps);
     return result;
   };
   return {
@@ -126,15 +121,21 @@ export function endHubWithTask(
   };
 }
 
-/** The pids with their start tokens, so that one reused meanwhile is not ended. */
-async function identified(
-  pids: readonly number[],
-  { controller }: WindowsHubServiceDeps
-): Promise<{ pid: number; token: string }[]> {
-  const hubs = await Promise.all(
-    pids.map(async (pid) => ({ pid, token: await controller.startToken(pid) }))
-  );
-  return hubs.flatMap(({ pid, token }) => (token === undefined ? [] : [{ pid, token }]));
+/**
+ * Ends what the old runners started and no record named: a hub that was still starting, or one
+ * that waited for the recorded hub to go. Looked for now, when those runners can start no more.
+ */
+async function endUnrecordedHubs(
+  runners: readonly number[],
+  deps: WindowsHubServiceDeps
+): Promise<void> {
+  const hubs = await deps.hubsUnder(runners);
+  if (hubs.length === 0) return;
+  // One of them may have begun to serve since, and then has work to finish.
+  const state = await deps.readState();
+  const serving = state && hubs.includes(state.pid) ? state : null;
+  for (const pid of hubs) if (pid !== serving?.pid) deps.controller.kill(pid);
+  if (serving) await endRecordedHub(serving, deps);
 }
 
 async function endRecordedHub(state: ServerState, deps: WindowsHubServiceDeps): Promise<void> {

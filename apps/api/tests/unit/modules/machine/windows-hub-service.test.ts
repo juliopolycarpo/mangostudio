@@ -26,8 +26,9 @@ function leftoverHub(
     stuck?: boolean;
     /** Hubs the task started that are not on record: starting, or waiting for their predecessor. */
     unrecorded?: number[];
-    /** A pid that another process holds once the recorded hub has left. */
-    reusedMeanwhile?: number;
+    /** The state that a starting hub writes while the task is being handled. */
+    recordedMeanwhile?: ServerState;
+    listingFails?: boolean;
   } = {}
 ) {
   const task = new FakeServiceManager();
@@ -50,14 +51,14 @@ function leftoverHub(
     taskRunners: () => Promise.resolve(options.unrecorded ? [RUNNER_PID] : []),
     hubsUnder: (runners) => {
       events.push(`${task.calls.at(-1)}, then look under ${runners.join()}`);
-      return Promise.resolve(options.unrecorded ?? []);
+      state = options.recordedMeanwhile ?? state;
+      return options.listingFails
+        ? Promise.reject(new Error('no WMI'))
+        : Promise.resolve(options.unrecorded ?? []);
     },
     requestShutdown: (asked) => {
       events.push(`${task.calls.at(-1)}, then ask ${asked.pid}`);
       if (!options.stuck) controller.die(asked.pid);
-      if (options.reusedMeanwhile) {
-        controller.startTokenOf(options.reusedMeanwhile, 'another-process');
-      }
       return Promise.resolve({ accepted: true });
     },
   });
@@ -118,16 +119,37 @@ describe('endHubWithTask', () => {
   });
 
   it('ends a successor that waits for the recorded hub, after that one has left by itself', async () => {
-    const { service, controller, events } = leftoverHub({ unrecorded: [HUB_PID, 43] });
+    const { service, controller, events } = leftoverHub({ unrecorded: [43] });
     await service.stop();
-    expect(events.at(-1)).toBe(`stop, then ask ${HUB_PID}`);
+    expect(events).toEqual([`stop, then ask ${HUB_PID}`, `stop, then look under ${RUNNER_PID}`]);
     expect(controller.killed).toEqual([43]);
   });
 
-  it('spares a process that has taken the pid of a hub since', async () => {
-    const { service, controller } = leftoverHub({ unrecorded: [43], reusedMeanwhile: 43 });
+  it('lets a hub that began to serve meanwhile leave by itself', async () => {
+    const { service, controller, events } = leftoverHub({
+      state: null,
+      unrecorded: [41, HUB_PID],
+      recordedMeanwhile: HUB,
+    });
     await service.stop();
+    expect(events.at(-1)).toBe(`stop, then ask ${HUB_PID}`);
+    expect(controller.killed).toEqual([41]);
+  });
+
+  it('does not touch the successor that a restart has just started', async () => {
+    const { service, controller, events } = leftoverHub({
+      unrecorded: [],
+      recordedMeanwhile: { ...HUB, pid: 44 },
+    });
+    await service.restart();
+    expect(events).not.toContain('restart, then ask 44');
     expect(controller.killed).toEqual([]);
+  });
+
+  it('ends the recorded hub even when the others cannot be listed, and says so', async () => {
+    const { service, controller } = leftoverHub({ unrecorded: [43], listingFails: true });
+    await expect(service.stop()).rejects.toThrow('no WMI');
+    expect(controller.isAlive(HUB_PID)).toBe(false);
   });
 
   it('names a hub that does not stop as a failed restart, not as a failed move', async () => {
