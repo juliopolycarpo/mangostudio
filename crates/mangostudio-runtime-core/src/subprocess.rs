@@ -199,7 +199,7 @@ pub const MAX_CONCURRENT_CHILD_PROCESSES: usize = 4;
 
 /// How many [`ProcessPool::Shell`] children this process runs at once.
 ///
-/// A shell command may run for ten minutes and mostly waits on something else, so its pool is
+/// A shell command or an install may run for minutes and mostly waits on something else, so their pool is
 /// larger than the short one and separate from it: long commands never hold a slot Git needs.
 pub const MAX_CONCURRENT_SHELL_COMMANDS: usize = 16;
 

@@ -235,9 +235,29 @@ impl Service {
     }
 
     fn diagnostic(&self, event: &str, detail: &[(&str, &str)]) {
-        match self.events() {
-            Some(events) => events.diagnostic(event, detail),
-            None => eprintln!("{}", super::events::diagnostic_line(event, detail)),
+        write_diagnostic(self.events(), event, detail);
+    }
+
+    /// Closes one session's client. A failed close may leave the server's process tree
+    /// running, and no request reports it, so it is logged as `mcp_close_left_a_process`.
+    ///
+    /// The future borrows nothing, so it can be awaited or spawned.
+    fn close_and_log(
+        &self,
+        entry_slug: &str,
+        client: Arc<dyn McpClient>,
+    ) -> impl std::future::Future<Output = ()> + Send + use<> {
+        let events = self.events();
+        let slug = entry_slug.to_owned();
+        async move {
+            let Err(failure) = client.close().await else {
+                return;
+            };
+            write_diagnostic(
+                events,
+                "mcp_close_left_a_process",
+                &[("serverSlug", &slug), ("detail", &failure.message)],
+            );
         }
     }
 
@@ -337,9 +357,7 @@ impl Service {
         };
         self.cancel_elicitations(Some(entry));
         self.publish_session(server_id, "closed");
-        tokio::spawn(async move {
-            let _ = removed.client.close().await;
-        });
+        tokio::spawn(self.close_and_log(&removed.config.slug, Arc::clone(&removed.client)));
     }
 
     /// Parks one question, publishes it, and waits for its single answer.
@@ -471,7 +489,8 @@ impl Service {
         let previous = self.sessions().remove(&config.id);
         if let Some(previous) = previous {
             self.cancel_elicitations(Some(previous.id));
-            let _ = previous.client.close().await;
+            self.close_and_log(&previous.config.slug, Arc::clone(&previous.client))
+                .await;
         }
         if cancel.is_cancelled() {
             return Err(cancelled("mcp.connect"));
@@ -489,7 +508,7 @@ impl Service {
             .await
             .map_err(|failure| self.remote("mcp.connect", &config, failure))?;
         if cancel.is_cancelled() {
-            let _ = client.close().await;
+            self.close_and_log(&config.slug, client).await;
             return Err(cancelled("mcp.connect"));
         }
         let capabilities = client.capabilities();
@@ -500,7 +519,8 @@ impl Service {
             timeout,
         });
         if let Err(refusal) = self.register(Arc::clone(&entry), &lost) {
-            let _ = entry.client.close().await;
+            self.close_and_log(&config.slug, Arc::clone(&entry.client))
+                .await;
             return Err(match refusal {
                 RegisterRefusal::TornDown => cancelled("mcp.connect"),
                 RegisterRefusal::Lost => self.remote(
@@ -698,7 +718,8 @@ impl Service {
         let entry = self.sessions().remove(&params.server_id);
         if let Some(entry) = entry {
             self.cancel_elicitations(Some(entry.id));
-            let _ = entry.client.close().await;
+            self.close_and_log(&entry.config.slug, Arc::clone(&entry.client))
+                .await;
         }
         json!({ "ok": true })
     }
@@ -717,9 +738,7 @@ impl Service {
             if announce {
                 self.publish_session(&entry.config.id, "closed");
             }
-            closes.spawn(async move {
-                let _ = entry.client.close().await;
-            });
+            closes.spawn(self.close_and_log(&entry.config.slug, Arc::clone(&entry.client)));
         }
         while closes.join_next().await.is_some() {}
     }
@@ -784,6 +803,14 @@ impl Service {
             FailureKind::Cancelled => cancelled(method),
             FailureKind::Denied => self.consent.denial(method),
         }
+    }
+}
+
+/// Writes a diagnostic to the bound sink, or to stderr before a hub session is bound.
+fn write_diagnostic(events: Option<Arc<dyn McpEvents>>, event: &str, detail: &[(&str, &str)]) {
+    match events {
+        Some(events) => events.diagnostic(event, detail),
+        None => eprintln!("{}", super::events::diagnostic_line(event, detail)),
     }
 }
 
@@ -972,6 +999,7 @@ mod tests {
         generation: usize,
         hooks: SessionHooks,
         closes: Arc<AtomicUsize>,
+        close_failure: Option<&'static str>,
         hold: Option<Arc<tokio::sync::Notify>>,
         calls: Arc<Mutex<Vec<String>>>,
         timeouts: Arc<Mutex<Vec<Duration>>>,
@@ -1121,7 +1149,12 @@ mod tests {
         fn close(&self) -> ClientFuture<'_, ()> {
             self.closes.fetch_add(1, Ordering::SeqCst);
             self.closed.cancel();
-            Box::pin(async { Ok(()) })
+            let failure = self.close_failure;
+            Box::pin(async move {
+                failure.map_or(Ok(()), |message| {
+                    Err(McpFailure::call(CallFailure::Other, message))
+                })
+            })
         }
     }
 
@@ -1130,6 +1163,8 @@ mod tests {
     #[derive(Default)]
     struct FakeConnector {
         closes: Arc<AtomicUsize>,
+        /// What every client's `close` fails with.
+        close_failure: Option<&'static str>,
         connects: Arc<AtomicUsize>,
         park_id: Option<String>,
         entered: Arc<tokio::sync::Notify>,
@@ -1176,6 +1211,7 @@ mod tests {
                     generation,
                     hooks: context.hooks,
                     closes: Arc::clone(&self.closes),
+                    close_failure: self.close_failure,
                     hold: self.hold_lists.clone(),
                     calls: Arc::clone(&self.calls),
                     timeouts: Arc::clone(&self.timeouts),
@@ -1393,6 +1429,61 @@ mod tests {
         assert_eq!(detail(&call, "mcpFailure"), Some(&json!("timeout")));
         let denied = service.remote("mcp.connect", &config, McpFailure::denied("revoked"));
         assert_eq!(denied.code, codes::DENIED);
+    }
+
+    /// A close that fails may have left the server's process tree running, and no caller reads
+    /// its error, so every path that closes a client has to log it.
+    #[tokio::test]
+    async fn every_path_that_closes_a_client_logs_a_failed_close() {
+        const PATHS: [&str; 6] = [
+            "disconnect",
+            "replace",
+            "lost",
+            "cancelled",
+            "refused",
+            "close_all",
+        ];
+        for path in PATHS {
+            let events = Arc::new(RecordingEvents::new(true));
+            let connector = FakeConnector {
+                close_failure: Some("MCP server process tree cleanup failed: fixture"),
+                cancel_during_connect: path == "cancelled",
+                lose_during_connect: path == "refused",
+                ..FakeConnector::default()
+            };
+            let hooks = Arc::clone(&connector.hooks);
+            let service = service_with(connector, Arc::clone(&events));
+            let cancel = CancellationToken::new();
+            let connected = service.connect(params("server-1"), &cancel).await;
+            match path {
+                "disconnect" => {
+                    service.disconnect(server("server-1")).await;
+                }
+                "replace" => {
+                    service.connect(params("server-1"), &cancel).await.unwrap();
+                }
+                "lost" => (hooks.lock().unwrap()[0].closed)(),
+                "close_all" => service.close_all(false).await,
+                _ => assert!(
+                    connected.is_err(),
+                    "({path}): expected the connect to fail | received {connected:?}"
+                ),
+            }
+            // The `lost` path closes on its own task.
+            for _ in 0..8 {
+                tokio::task::yield_now().await;
+            }
+
+            let lines = events.diagnostics.lock().unwrap().clone();
+            assert!(
+                matches!(lines.as_slice(), [line]
+                    if line.contains("mcp_close_left_a_process")
+                        && line.contains("\"serverSlug\":\"local\"")
+                        && line.contains("tree cleanup failed: fixture")),
+                "({path}): expected one mcp_close_left_a_process line naming the server and the \
+                 failure | received {lines:?}"
+            );
+        }
     }
 
     /// The hub does not read the message of a request it cancelled, so a cancelled connect whose

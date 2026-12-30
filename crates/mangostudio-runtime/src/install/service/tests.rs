@@ -26,8 +26,8 @@ use crate::ports::wall_clock::FixedWallClock;
 use crate::probing::detection::path_env::PathEnv;
 use crate::subprocess::{
     LaunchCheck, PendingSettler, ProcessCapture, ProcessControl, ProcessExit, ProcessFuture,
-    ProcessOutputChunk, ProcessOutputTap, ProcessRequest, ProcessSignal, ProcessSpawner,
-    ProcessStartError, ProcessStream, ProcessTerminal, ProcessTerminalCause,
+    ProcessOutputChunk, ProcessOutputTap, ProcessPool, ProcessRequest, ProcessSignal,
+    ProcessSpawner, ProcessStartError, ProcessStream, ProcessTerminal, ProcessTerminalCause,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -1006,6 +1006,12 @@ async fn the_hub_built_argv_reaches_the_supervisor_exactly() {
         "expected the runtime's own cwd, as Bun.spawn used"
     );
     assert_eq!(request.budget.deadline, Duration::from_millis(2500));
+    assert_eq!(
+        request.pool,
+        ProcessPool::Shell,
+        "expected the install in ProcessPool::Shell, away from Git's slots | received {:?}",
+        request.pool
+    );
     assert_eq!(
         (
             request.budget.max_stdout_bytes,
