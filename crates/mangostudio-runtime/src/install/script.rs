@@ -9,8 +9,7 @@ use base64::engine::general_purpose::STANDARD;
 use mango_protocol::error::RemoteError;
 use serde::Deserialize;
 
-use crate::filesystem::{create_private_dir, open_new_private};
-use crate::hex::hex;
+use crate::filesystem::{create_fresh_private_dir, open_new_private};
 use crate::tool_argument::invalid_argument;
 
 /// `INSTALL_SCRIPT_MAX_BYTES`: the largest script one run may carry.
@@ -69,11 +68,7 @@ impl InstallScript {
     /// request.args.push(file.path().into());
     /// ```
     pub(super) fn write_private(&self, parent: &Path) -> io::Result<ScriptFile> {
-        let mut random = [0u8; 16];
-        getrandom::fill(&mut random).map_err(|error| io::Error::other(error.to_string()))?;
-        let dir = parent.join(format!("{SCRIPT_DIR_PREFIX}{}", hex(&random)));
-        // Creation fails on an existing name, so a directory planted there is never used.
-        create_private_dir(&dir)?;
+        let dir = create_fresh_private_dir(parent, SCRIPT_DIR_PREFIX, 1)?;
         let name = match self.extension {
             ScriptExtension::Sh => "installer.sh",
             ScriptExtension::Ps1 => "installer.ps1",
