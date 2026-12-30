@@ -35,12 +35,7 @@ function AssistantProsePartComponent({ text, isStreaming, incomplete }: Assistan
           — is the trust boundary: raw html is escaped, link and image targets
           are scheme-checked, and an image is downgraded to an anchor, so no
           vendor markup reaches the DOM live. */}
-      <MarkdownContent
-        content={text}
-        isStreaming={isStreaming}
-        copyCodeLabel={t.chat.copyCode}
-        codeCopiedLabel={t.chat.codeCopied}
-      />
+      <MarkdownContent content={text} isStreaming={isStreaming} />
       {incomplete ? (
         <span className="mt-1 block text-xs italic text-fg-subtle">
           {t.externalAgents.turn.incomplete}

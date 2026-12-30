@@ -20,7 +20,6 @@ import { useToolIdentities } from '../identity/use-tool-identities';
 
 interface FindingListProps {
   findings: readonly RuntimeFinding[];
-  className?: string;
 }
 
 const SEVERITY_STYLES: Record<FindingSeverity, string> = {
@@ -52,7 +51,7 @@ export function FindingIcon({
   return <Icon size={size} className={`mt-0.5 shrink-0 ${SEVERITY_STYLES[severity]}`} />;
 }
 
-export function FindingList({ findings, className = '' }: FindingListProps) {
+export function FindingList({ findings }: FindingListProps) {
   const { t } = useI18n(environmentsMessages);
   // A finding that names a tool must call it whatever the user calls it, or the
   // sentence stops matching the card it sits under.
@@ -61,7 +60,7 @@ export function FindingList({ findings, className = '' }: FindingListProps) {
   if (findings.length === 0) return null;
 
   return (
-    <ul className={`space-y-2 ${className}`.trim()} data-testid="finding-list">
+    <ul className="space-y-2" data-testid="finding-list">
       {keyedFindings(findings).map(({ key, finding }) => {
         const remedy = finding.params?.remedy;
         // A remedy that is itself a URL (winget's own install page, for a

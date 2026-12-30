@@ -33,7 +33,6 @@ export interface MarkdownContentProps {
   /** Trails the last rendered line with a blinking caret. */
   isStreaming?: boolean;
   copyCodeLabel?: string;
-  codeCopiedLabel?: string;
 }
 
 /** Renders sanitized markdown once the markdown parser chunk has loaded. */
@@ -43,7 +42,6 @@ export function MarkdownContentRenderer({
   className,
   isStreaming = false,
   copyCodeLabel,
-  codeCopiedLabel,
 }: MarkdownContentProps) {
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -55,7 +53,6 @@ export function MarkdownContentRenderer({
   // colours rather than dropping to plain text.
   const [loadedCodeTheme, setLoadedCodeTheme] = useState<CodeThemeId | null>(null);
   const resolvedCopyLabel = copyCodeLabel ?? t.chat.copyCode;
-  const resolvedCopiedLabel = codeCopiedLabel ?? t.chat.codeCopied;
   // Key keeps the array identity stable while the language set is unchanged, so
   // streaming new content does not re-fire the highlighter effect every chunk.
   const tokens = useMarkdownTokens(content);
@@ -70,7 +67,7 @@ export function MarkdownContentRenderer({
     setHighlightVersion,
     setLoadedCodeTheme,
   });
-  useCopyCodeButtons(containerRef, resolvedCopyLabel, resolvedCopiedLabel);
+  useCopyCodeButtons(containerRef, resolvedCopyLabel, t.chat.codeCopied);
   useReleaseSessionsWhenStreamEnds(isStreaming, highlighter);
 
   const parser = useMemo(

@@ -119,11 +119,7 @@ export function UserMessageBubble({ msg, isImageTurn }: UserMessageBubbleProps) 
               ))}
             </div>
           )}
-          <MarkdownContent
-            content={msg.text}
-            copyCodeLabel={t.chat.copyCode}
-            codeCopiedLabel={t.chat.codeCopied}
-          />
+          <MarkdownContent content={msg.text} />
         </MessageBubble>
         {isImageTurn && (
           <Badge>

@@ -35,7 +35,6 @@ interface ToolCardProps {
   readonly kind: ToolIdentityKind;
   /** Wire id — a runtime id, agent target id, or version manager id. */
   readonly id: string;
-  readonly fallbackName?: string;
   readonly avatarSize?: ToolAvatarSize;
   readonly subtitle?: ReactNode;
   /** Status affordances that sit opposite the name: health badge, probe. */
@@ -57,7 +56,6 @@ interface ToolCardProps {
 export function ToolCard({
   kind,
   id,
-  fallbackName,
   avatarSize,
   subtitle,
   actions,
@@ -77,7 +75,6 @@ export function ToolCard({
       <ToolIdentityHeader
         kind={kind}
         id={id}
-        fallbackName={fallbackName}
         avatarSize={avatarSize}
         density={density}
         subtitle={subtitle}

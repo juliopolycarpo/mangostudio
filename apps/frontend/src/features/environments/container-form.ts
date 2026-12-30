@@ -46,8 +46,16 @@ export function emptyContainerMount(): ContainerMountFields {
   return { hostPath: '', containerPath: '', readonly: false };
 }
 
-export function defaultContainerForm(engine: ContainerEngine = 'docker'): ContainerFormFields {
-  return { image: '', engine, network: true, cpus: '', memoryMib: '', runAs: '', mounts: [] };
+export function defaultContainerForm(): ContainerFormFields {
+  return {
+    image: '',
+    engine: 'docker',
+    network: true,
+    cpus: '',
+    memoryMib: '',
+    runAs: '',
+    mounts: [],
+  };
 }
 
 /** Reads a stored config back into form state, tolerating an unknown shape. */

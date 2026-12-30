@@ -21,8 +21,6 @@ interface ToolIdentityHeaderProps {
   readonly kind: ToolIdentityKind;
   /** Wire id — a runtime id, agent target id, version manager id, or MCP slug. */
   readonly id: string;
-  /** Default name for subjects the i18n dictionary does not know (MCP servers). */
-  readonly fallbackName?: string;
   readonly avatarSize?: ToolAvatarSize;
   /** A card in a grid names itself at card-title size; a full-width one at section size. */
   readonly density?: 'comfortable' | 'compact';
@@ -34,7 +32,6 @@ interface ToolIdentityHeaderProps {
 export function ToolIdentityHeader({
   kind,
   id,
-  fallbackName,
   avatarSize = 'md',
   density = 'comfortable',
   subtitle,
@@ -43,7 +40,7 @@ export function ToolIdentityHeader({
   const { t } = useI18n();
   const { resolve } = useToolIdentities();
 
-  const defaultName = fallbackName ?? displayName(t, id);
+  const defaultName = displayName(t, id);
   const identity = resolve(kind, id, defaultName);
 
   return (

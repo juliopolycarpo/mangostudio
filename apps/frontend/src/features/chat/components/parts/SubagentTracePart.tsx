@@ -101,11 +101,7 @@ export function SubagentTracePart({ part }: SubagentTracePartProps) {
                     key={`${part.toolCallId}-message-${index}`}
                     className="rounded-sm bg-canvas px-3 py-2 text-fg-muted"
                   >
-                    <MarkdownContent
-                      content={message.text}
-                      copyCodeLabel={t.chat.copyCode}
-                      codeCopiedLabel={t.chat.codeCopied}
-                    />
+                    <MarkdownContent content={message.text} />
                   </div>
                 ))}
               </div>
@@ -131,16 +127,11 @@ export function SubagentTracePart({ part }: SubagentTracePartProps) {
 }
 
 function TraceSection({ title, body }: { title: string; body: string }) {
-  const { t } = useI18n();
   return (
     <div className="space-y-2">
       <MicroLabel as="h4">{title}</MicroLabel>
       <div className="rounded-sm bg-canvas px-3 py-2 text-fg-muted">
-        <MarkdownContent
-          content={body}
-          copyCodeLabel={t.chat.copyCode}
-          codeCopiedLabel={t.chat.codeCopied}
-        />
+        <MarkdownContent content={body} />
       </div>
     </div>
   );
