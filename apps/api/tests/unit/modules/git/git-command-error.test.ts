@@ -18,18 +18,25 @@ describe('gitCommandError', () => {
     const answer = gitCommandError(new Error('database is locked'), {});
 
     expect(answer).toMatchObject({ status: 500, response: { error: 'Git command failed' } });
-    expect(logged.mock.calls).toEqual([['[git] request failed', 'Error: database is locked']]);
+    // The stack, so an unexpected error can be found in the source.
+    expect(logged.mock.calls).toEqual([
+      [
+        '[git] command failed',
+        { error: expect.stringMatching(/^Error: database is locked\n +at /) },
+      ],
+    ]);
   });
 
   it('keeps credentials in a remote URL out of the log', () => {
-    const stderr = "fatal: unable to access 'https://ada:pw@git.test/repo.git/'";
-    gitCommandError(new GitCliError(['fetch'], 128, stderr), {});
+    // The "?" belongs to the password; read as a query, it would leave the start behind.
+    const url = 'https://ada:p?wSECRET@git.test/repo.git/';
+    gitCommandError(new GitCliError(['fetch', url], 128, `fatal: unable to access '${url}'`), {});
 
     expect(logged.mock.calls).toEqual([
       [
         '[git] command failed',
         {
-          args: ['fetch'],
+          args: ['fetch', 'https://git.test/repo.git/'],
           exitCode: 128,
           stderr: "fatal: unable to access 'https://git.test/repo.git/'",
         },
