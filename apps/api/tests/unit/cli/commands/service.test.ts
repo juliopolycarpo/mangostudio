@@ -289,18 +289,17 @@ describe('runService other actions', () => {
     expect(JSON.parse(json.lines.join('\n'))).toMatchObject({ installed: true, running: true });
   });
 
-  it('says why the unit is not running when the configuration cannot be loaded', async () => {
-    const configProblem = () => 'Cannot parse config file /x/config.toml';
-    const stopped = { ...baseDeps(), configProblem };
-    stopped.manager.setStatus({ ...installedAndRunning(), running: false });
-    await runService({ action: 'status', json: false }, stopped);
-    expect(stopped.lines.at(-1)).toBe('Config:    Cannot parse config file /x/config.toml');
-
-    const running = { ...baseDeps(), configProblem };
-    running.manager.setStatus(installedAndRunning());
-    await runService({ action: 'status', json: false }, running);
-    expect(running.lines.join('\n')).not.toContain('Config:');
-  });
+  // The Windows task counts as running while it waits to start a failed hub again.
+  it.each([false, true])(
+    'names a configuration that cannot be loaded when running is %p',
+    async (running) => {
+      const configProblem = () => 'Cannot parse config file /x/config.toml';
+      const d = { ...baseDeps(), configProblem };
+      d.manager.setStatus({ ...installedAndRunning(), running });
+      await runService({ action: 'status', json: false }, d);
+      expect(d.lines.at(-1)).toBe('Config:    Cannot parse config file /x/config.toml');
+    }
+  );
 
   it.each(['uninstall', 'start', 'stop', 'restart'] as const)(
     'routes %s to the manager and names the unit',

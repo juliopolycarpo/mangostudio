@@ -227,8 +227,9 @@ function printStatus(status: UserServiceStatus, json: boolean, d: Required<Servi
   if (status.execPath) d.log(`Runs:      ${status.execPath}`);
   if (status.manager?.unitPath) d.log(`Unit:      ${status.manager.unitPath}`);
   if (status.error) d.log(`Error:     ${status.error}`);
-  // The likely reason for an installed unit that never stays up.
-  const problem = status.running ? undefined : d.configProblem();
+  // The likely reason for an installed unit that never stays up. Shown for a running one too: the
+  // Windows task counts as running while it waits to start a failed hub again.
+  const problem = d.configProblem();
   if (problem !== undefined) d.log(`Config:    ${problem}`);
 }
 

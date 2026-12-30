@@ -859,9 +859,12 @@ mod windows {
         STANDARD.encode(utf16)
     }
 
+    /// Runs the shim again after every failed exit: at once for the update code (75), otherwise after
+    /// 30 s. Task Scheduler does not run a task again whose program failed, whatever its restart
+    /// settings say. Stopping the task ends this runner.
     pub(super) fn task_runner(shim: &Path, home: &Path, mode: ServiceMode) -> String {
         format!(
-            "$ErrorActionPreference = 'Stop'\n$env:MANGO_HOME = {}\nwhile ($true) {{\n  $global:LASTEXITCODE = $null\n  & {} {}\n  if ($null -eq $LASTEXITCODE) {{ exit 1 }}\n  if ($LASTEXITCODE -ne 75) {{ exit $LASTEXITCODE }}\n  Start-Sleep -Milliseconds 250\n}}",
+            "$ErrorActionPreference = 'Stop'\n$env:MANGO_HOME = {}\nwhile ($true) {{\n  $global:LASTEXITCODE = $null\n  try {{ & {} {} }} catch {{ }}\n  if ($LASTEXITCODE -eq 0) {{ exit 0 }}\n  Start-Sleep -Milliseconds $(if ($LASTEXITCODE -eq 75) {{ 250 }} else {{ 30000 }})\n}}",
             ps_quote(&home.to_string_lossy()),
             ps_quote(&shim.to_string_lossy()),
             ps_quote(mode.as_str())
@@ -891,7 +894,7 @@ mod windows {
             ));
         }
         Ok(format!(
-            "$ErrorActionPreference = 'Stop'\n$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()\n$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument {} -WorkingDirectory {}\n$trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.User.Value\n$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)\n$principal = New-ScheduledTaskPrincipal -UserId $identity.User.Value -LogonType Interactive -RunLevel Limited\nRegister-ScheduledTask -TaskPath '\\' -TaskName {} -Description 'MangoStudio remote runtime' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null\nStart-ScheduledTask -TaskPath '\\' -TaskName {}",
+            "$ErrorActionPreference = 'Stop'\n$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()\n$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument {} -WorkingDirectory {}\n$trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.User.Value\n$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries\n$principal = New-ScheduledTaskPrincipal -UserId $identity.User.Value -LogonType Interactive -RunLevel Limited\nRegister-ScheduledTask -TaskPath '\\' -TaskName {} -Description 'MangoStudio remote runtime' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null\nStart-ScheduledTask -TaskPath '\\' -TaskName {}",
             ps_quote(&args),
             ps_quote(&shim.parent().unwrap_or(Path::new(".")).to_string_lossy()),
             ps_quote(TASK),
@@ -2339,15 +2342,17 @@ mod windows_tests {
     }
 
     #[test]
-    fn encoded_runner_relaunches_on_exit_75_without_exposing_credentials() {
+    fn encoded_runner_relaunches_after_failures_without_exposing_credentials() {
         use super::windows::{install_script, task_runner};
         let shim =
             Path::new(r"C:\Users\O'Brien & Sons\Mango\runtime\remote\mangostudio-runtime.cmd");
         let home = Path::new(r"C:\Users\O'Brien & Sons\Mango");
         let runner = task_runner(shim, home, ServiceMode::Connect);
         assert!(runner.contains("O''Brien & Sons"));
-        assert!(runner.contains("$LASTEXITCODE -ne 75"));
-        assert!(runner.contains("exit $LASTEXITCODE"));
+        // Only a clean exit ends the runner: Task Scheduler does not retry a failed task.
+        assert_eq!(runner.matches("exit 0").count(), 1);
+        assert!(runner.contains("if ($LASTEXITCODE -eq 0) { exit 0 }"));
+        assert!(runner.contains("if ($LASTEXITCODE -eq 75) { 250 } else { 30000 }"));
         assert!(runner.contains("$env:MANGO_HOME"));
         let install = install_script(shim, home, ServiceMode::Connect).unwrap();
         assert!(install.contains("New-ScheduledTaskPrincipal"));

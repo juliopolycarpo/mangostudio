@@ -1098,13 +1098,10 @@ const WINDOWS_RESTART_BUDGET_MS = 240_000;
 /**
  * How long a committed peer has to come back before the run calls it failed.
  *
- * A supervised Windows runtime is a Scheduled Task with `-RestartInterval 1
- * minute` — Task Scheduler's own floor, not a number this repo picked — so a
- * win32 peer that exits for its restart is deliberately gone for about that
- * minute before the supervisor even tries. The POSIX budget of one minute is
- * exactly that interval with nothing left for the boot and hello after it, so
- * win32 gets four: the interval, a retry of it if the first launch loses a
- * race with the swap, and room to hand shake.
+ * A supervised Windows runtime is started again by its task's own runner: at once after an update,
+ * but only after 30 seconds when that launch fails, e.g. when it loses a race with the swap. The
+ * POSIX budget of one minute has little left for the boot and hello after such a retry, so win32
+ * gets four.
  *
  * @example
  * restartBudgetMs('win32'); // 240_000

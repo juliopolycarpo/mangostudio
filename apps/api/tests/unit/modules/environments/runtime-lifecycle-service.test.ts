@@ -520,11 +520,10 @@ describe('failureLineFor', () => {
 });
 
 describe('restartBudgetMs', () => {
-  // Regression: the post-commit wait was one minute on every platform, which is
-  // exactly the `-RestartInterval 1 minute` a supervised Windows peer sits out
-  // before Task Scheduler even tries the new bytes. Every win32 live upgrade
+  // Regression: the post-commit wait was one minute on every platform, too short for a
+  // Windows peer whose first launch fails and is retried. Every win32 live upgrade
   // committed and then reported failed.
-  it('gives a Windows peer more than the Task Scheduler restart interval', () => {
+  it('gives a Windows peer time for a second launch', () => {
     expect(restartBudgetMs('win32')).toBeGreaterThan(60_000);
   });
 
