@@ -1114,37 +1114,13 @@ mod tests {
 
     #[tokio::test]
     async fn probe_winget_ownership_is_attempted_through_run_bounded_child_and_never_hangs() {
-        // Cross-platform proof: on any host without a real `winget` binary
-        // on `PATH` (every CI runner but Windows), this exercises the
-        // `SpawnFailed` branch of `run_bounded_child` and must still
-        // resolve promptly to `Unknown` rather than hang — proving the
-        // call is genuinely attempted through the bounded child runner,
-        // not skipped. The real, positive parse path (`Owned`/`NotOwned`
-        // against actual `winget list` output) already has full coverage
-        // in `crate::probing::detection::winget_ownership`'s own pure
-        // tests; what is unverified outside an actual Windows host is
-        // only that the *subprocess* half — argv, budget, exit-code
-        // plumbing — behaves the same way there, which this crate has no
-        // way to exercise from this test suite.
+        // Without a real `winget` on `PATH` (every CI runner but Windows) this takes the
+        // `SpawnFailed` branch of `run_bounded_child`, which proves the probe goes through the
+        // bounded runner. `winget_ownership`'s own tests cover parsing real output.
         //
-        // The outer guard here is deliberately far wider than
-        // `WINGET_OWNERSHIP_TIMEOUT_MS` itself, not a tight latency bound:
-        // on real Windows CI, a real `winget list` can legitimately run
-        // right up against the full 8s budget before `run_bounded_child`
-        // gives up on it, and `mangostudio_runtime_core::subprocess::REAP_TIMEOUT`'s own doc
-        // comment already reserves up to a further 2s past that for a
-        // real `TerminateProcess`-then-`wait` teardown to actually
-        // complete — this function's own documented contract is "at most
-        // `budget.deadline` plus a real OS's own process-teardown time",
-        // not "at most `budget.deadline`". A guard set to only
-        // `budget.deadline + 1s` (as this one originally was) leaves no
-        // room for that documented teardown allowance on top of ordinary
-        // process-spawn and CI-scheduling jitter, and fires before the
-        // real behavior underneath it ever gets a chance to — exactly the
-        // "guard narrower than the thing it guards" shape this plan has
-        // already found and fixed twice elsewhere. This guard exists only
-        // to catch a genuine, unbounded hang (the regression this test is
-        // actually for), never to assert or bound this call's latency.
+        // The outer limit only catches a hang. On Windows a real `winget list` can use its whole
+        // 8 s budget, and stopping its process tree can take 5 s more, so a tight limit would
+        // fail healthy runs.
         let cancel = CancellationToken::new();
         let outcome =
             tokio::time::timeout(Duration::from_secs(20), probe_winget_ownership(&cancel))

@@ -29,7 +29,7 @@ use super::types::{
     Instance, InvalidReason, LocationDiagnostic, ResourceRef, ScanEntry, ScanResult,
     UnreadableEntry,
 };
-use crate::probing::detection::path_env::normalize_path;
+use crate::probing::detection::path_env::{normalize_path, separator};
 use crate::probing::locations::{LocationDefinition, LocationLayout};
 
 /// `MAX_LIBRARY_FILE_BYTES`: one leaf, or one file-backed instance.
@@ -191,10 +191,6 @@ pub(crate) fn read_location_instances(
         )?);
     }
     Ok(result)
-}
-
-fn separator(platform: &str) -> char {
-    if platform == "win32" { '\\' } else { '/' }
 }
 
 fn round_ms(mtime_ms: f64) -> u64 {

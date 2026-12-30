@@ -19,7 +19,7 @@ mod windows_access_list;
 
 pub(crate) use io::open_read;
 pub(crate) use service::register;
-pub(crate) use stage::{create_private_dir, open_new_private};
+pub(crate) use stage::{create_fresh_private_dir, open_new_private};
 
 /// Why [`open_contained_file`] refused a path.
 #[derive(Debug)]

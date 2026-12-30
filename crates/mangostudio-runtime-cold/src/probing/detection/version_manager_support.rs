@@ -3,7 +3,8 @@
 //! comparing and sorting the version strings both managers write as
 //! directory names, turning a raw installed-version scan into the
 //! [`crate::probing::detection::types::ManagedVersion`] shape the schema
-//! wants, and the two findings every version-manager status can raise. Each
+//! wants, the two findings every version-manager status can raise, and the
+//! absent and installed status built from them. Each
 //! detector's own file layout, alias resolution and root discovery stay in
 //! that detector's own module — those differ enough between the two
 //! managers that sharing them would cost more than it saves.
@@ -21,7 +22,8 @@ use super::lts_policy::{
     parse_exact_node_version,
 };
 use super::types::{
-    ManagedVersion, RuntimeFinding, RuntimeFindingCode, VersionManagerId, wire_str,
+    ManagedVersion, RuntimeFinding, RuntimeFindingCode, VersionManagerId, VersionManagerStatus,
+    wire_str,
 };
 
 /// The filesystem seams both detectors need: read a directory
@@ -285,6 +287,60 @@ pub fn to_managed_versions(
         .collect()
 }
 
+/// The status of a manager with no install root. `named_by_setting` says
+/// whether this machine points at one anyway, which
+/// [`RuntimeFinding::absent_manager`] reports more loudly.
+pub(super) fn absent_manager_status(
+    id: VersionManagerId,
+    named_by_setting: bool,
+) -> VersionManagerStatus {
+    VersionManagerStatus {
+        id,
+        installed: false,
+        root: None,
+        manager_version: None,
+        versions: Vec::new(),
+        default_alias: None,
+        default_version: None,
+        current_version: None,
+        findings: vec![RuntimeFinding::absent_manager(
+            wire_str(&id).as_str(),
+            named_by_setting,
+        )],
+    }
+}
+
+/// The status of a manager installed at `root`: its versions classified
+/// against `options`, and the findings that follow from them.
+pub(super) fn installed_manager_status(
+    id: VersionManagerId,
+    root: String,
+    manager_version: Option<String>,
+    default_alias: Option<String>,
+    installed: &[InstalledVersion],
+    options: ManagedVersionListOptions<'_>,
+) -> VersionManagerStatus {
+    let versions = to_managed_versions(installed, &options);
+    let findings = create_managed_version_findings(
+        id,
+        default_alias.as_deref(),
+        options.default_version.as_deref(),
+        options.current_version.as_deref(),
+        &versions,
+    );
+    VersionManagerStatus {
+        id,
+        installed: true,
+        root: Some(root),
+        manager_version,
+        versions,
+        default_alias,
+        default_version: options.default_version,
+        current_version: options.current_version,
+        findings,
+    }
+}
+
 /// Findings both detectors raise from the same shape of answer: a
 /// configured default that never landed on `PATH`, and any managed version
 /// whose LTS classification has fallen behind.
@@ -458,6 +514,47 @@ mod tests {
         assert!(managed[0].is_default);
         assert!(managed[0].is_current);
         assert_eq!(managed[0].lts_codename.as_deref(), Some("krypton"));
+    }
+
+    #[test]
+    fn absent_manager_status_names_the_manager_and_reports_nothing_installed() {
+        let status = absent_manager_status(VersionManagerId::Fnm, true);
+        assert!(!status.installed && status.root.is_none() && status.versions.is_empty());
+        assert_eq!(
+            status.findings,
+            vec![RuntimeFinding::absent_manager("fnm", true)]
+        );
+    }
+
+    #[test]
+    fn installed_manager_status_publishes_the_versions_and_their_findings() {
+        let schedule = tiny_schedule();
+        let status = installed_manager_status(
+            VersionManagerId::Nvm,
+            "/root".to_string(),
+            Some("0.40.3".to_string()),
+            Some("lts/*".to_string()),
+            &[version("24.18.0", "/root/24.18.0/bin/node")],
+            ManagedVersionListOptions {
+                schedule: &schedule,
+                now: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_785_000_000),
+                latest_by_major: BTreeMap::new(),
+                live_data_available: false,
+                default_version: Some("24.18.0".to_string()),
+                current_version: None,
+            },
+        );
+        assert!(status.installed);
+        assert_eq!(status.root.as_deref(), Some("/root"));
+        assert_eq!(status.manager_version.as_deref(), Some("0.40.3"));
+        assert_eq!(status.default_alias.as_deref(), Some("lts/*"));
+        assert_eq!(status.default_version.as_deref(), Some("24.18.0"));
+        assert_eq!(status.current_version, None);
+        assert!(status.versions[0].is_default);
+        assert_eq!(
+            status.findings[0].code,
+            RuntimeFindingCode::ManagedButNotOnPath
+        );
     }
 
     #[test]

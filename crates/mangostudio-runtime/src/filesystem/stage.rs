@@ -61,8 +61,8 @@ const STAGE_TOTAL_MAX_BYTES: u64 = 2 * SNAPSHOT_HARD_MAX_BYTES;
 const STAGE_MAX_FILES: usize = 256;
 /// How long an untouched staged file survives.
 pub(super) const STAGE_TTL: Duration = Duration::from_secs(15 * 60);
-/// An abandoned store directory older than this belongs to a dead runtime.
-const ABANDONED_STORE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+/// A private directory untouched for this long was left by a dead runtime.
+const ABANDONED_DIR_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const STORE_DIR_PREFIX: &str = "mangostudio-stage-";
 /// Fresh names tried before giving up on creating a store directory.
 const STORE_DIR_ATTEMPTS: usize = 8;
@@ -463,22 +463,34 @@ fn drop_dir_if_idle(entries: &mut Entries) {
 /// the OS temp directory when that cannot be created and secured.
 fn create_store_dir(preferred: Option<&Path>) -> std::io::Result<PathBuf> {
     if let Some(parent) = preferred
-        && let Ok(dir) = prepare_private_dir(parent).and_then(|()| create_fresh_dir(parent))
+        && let Ok(dir) = prepare_private_dir(parent).and_then(|()| create_store_dir_in(parent))
     {
         return Ok(dir);
     }
-    create_fresh_dir(&std::env::temp_dir())
+    create_store_dir_in(&std::env::temp_dir())
 }
 
-/// Creates `<parent>/mangostudio-stage-<random>` as a directory only this
-/// account can enter. `create_dir` fails when the name exists, so a name is
-/// never adopted: a directory someone else planted is skipped, not used.
-fn create_fresh_dir(parent: &Path) -> std::io::Result<PathBuf> {
-    sweep_abandoned_stores(parent);
-    for _ in 0..STORE_DIR_ATTEMPTS {
+fn create_store_dir_in(parent: &Path) -> std::io::Result<PathBuf> {
+    create_fresh_private_dir(parent, STORE_DIR_PREFIX, STORE_DIR_ATTEMPTS)
+}
+
+/// Creates `<parent>/<prefix><random>` as a directory only this account can
+/// enter, trying up to `attempts` names. The creating call fails when the name
+/// exists, so a name is never adopted: a directory someone else planted is
+/// skipped, not used.
+///
+/// First removes the directories a crashed runtime left under `parent` with
+/// this prefix, so nothing may rely on one untouched for [`ABANDONED_DIR_AGE`].
+pub(crate) fn create_fresh_private_dir(
+    parent: &Path,
+    prefix: &str,
+    attempts: usize,
+) -> std::io::Result<PathBuf> {
+    sweep_abandoned_dirs(parent, prefix);
+    for _ in 0..attempts {
         let mut random = [0; 8];
         getrandom::fill(&mut random).map_err(|error| std::io::Error::other(error.to_string()))?;
-        let candidate = parent.join(format!("{STORE_DIR_PREFIX}{}", hex(&random)));
+        let candidate = parent.join(format!("{prefix}{}", hex(&random)));
         match create_private_dir(&candidate) {
             Ok(()) => return Ok(candidate),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -488,7 +500,7 @@ fn create_fresh_dir(parent: &Path) -> std::io::Result<PathBuf> {
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
         format!(
-            "no unused staging directory name under {} after {STORE_DIR_ATTEMPTS} attempts",
+            "no unused {prefix}<random> directory name under {} after {attempts} attempts",
             parent.display()
         ),
     ))
@@ -497,7 +509,7 @@ fn create_fresh_dir(parent: &Path) -> std::io::Result<PathBuf> {
 /// Creates one directory only this account can enter: mode `0700` from the
 /// creating call on Unix, an owner-only DACL on Windows (removed again when it
 /// cannot be applied).
-pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
+fn create_private_dir(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt as _;
@@ -597,17 +609,17 @@ fn open_existing(path: &Path, append: bool) -> std::io::Result<File> {
     options.open(path)
 }
 
-/// Removes store directories a crashed runtime left behind. Age, not
-/// ownership, decides: a live store's directory only exists while it holds a
-/// staged file, and every file expires within [`STAGE_TTL`], far below
-/// [`ABANDONED_STORE_AGE`].
-fn sweep_abandoned_stores(parent: &Path) {
+/// Removes the directories a crashed runtime left behind. Age, not ownership,
+/// decides, since no user needs one for [`ABANDONED_DIR_AGE`]: staged files
+/// expire within [`STAGE_TTL`], an installer step has a deadline of its own, and
+/// a shell reads its startup files once.
+fn sweep_abandoned_dirs(parent: &Path, prefix: &str) {
     let Ok(listing) = fs::read_dir(parent) else {
         return;
     };
     for entry in listing.flatten() {
         let name = entry.file_name();
-        if !name.to_string_lossy().starts_with(STORE_DIR_PREFIX) {
+        if !name.to_string_lossy().starts_with(prefix) {
             continue;
         }
         let abandoned = entry
@@ -615,7 +627,7 @@ fn sweep_abandoned_stores(parent: &Path) {
             .and_then(|metadata| metadata.modified())
             .ok()
             .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-            .is_some_and(|age| age >= ABANDONED_STORE_AGE);
+            .is_some_and(|age| age >= ABANDONED_DIR_AGE);
         if abandoned {
             let _ = fs::remove_dir_all(entry.path());
         }
@@ -718,6 +730,72 @@ mod tests {
 
     fn pattern(len: usize) -> Vec<u8> {
         (0..len).map(|index| (index % 251) as u8).collect()
+    }
+
+    #[test]
+    fn a_fresh_private_dir_is_new_prefixed_and_owner_only() {
+        let root = crate::test_support::ScratchDir::created("fresh-private-dir");
+        let first = create_fresh_private_dir(&root, "probe-", 1).unwrap();
+        let second = create_fresh_private_dir(&root, "probe-", 1).unwrap();
+        assert_ne!(first, second, "(fresh dir): expected two different names");
+        for dir in [&first, &second] {
+            let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(
+                dir.is_dir() && dir.parent() == Some(&*root) && name.starts_with("probe-"),
+                "(fresh dir): expected a directory {:?}/probe-<random> | received {dir:?}",
+                &*root
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mode = fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o700, "(fresh dir {dir:?}): expected mode 0700");
+            }
+        }
+
+        let error = create_fresh_private_dir(&root, "probe-", 0).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(
+            error.to_string().contains("probe-<random>")
+                && error.to_string().contains("after 0 attempts"),
+            "(fresh dir exhausted): expected the prefix and attempt count | received {error}"
+        );
+    }
+
+    #[test]
+    fn a_fresh_private_dir_replaces_only_abandoned_ones_of_its_prefix() {
+        let root = crate::test_support::ScratchDir::created("abandoned-dirs");
+        let abandoned = root.join("probe-old");
+        let live = root.join("probe-live");
+        let foreign = root.join("other-old");
+        for dir in [&abandoned, &live, &foreign] {
+            fs::create_dir(dir).unwrap();
+        }
+        let long_ago = SystemTime::now() - ABANDONED_DIR_AGE - Duration::from_secs(60);
+        for dir in [&abandoned, &foreign] {
+            age_dir(dir, long_ago);
+        }
+
+        create_fresh_private_dir(&root, "probe-", 1).unwrap();
+
+        let kept = [&abandoned, &live, &foreign].map(|dir| dir.exists());
+        assert_eq!(
+            kept,
+            [false, true, true],
+            "(sweep): expected only the old probe directory gone, as [old, live, other prefix]"
+        );
+    }
+
+    fn age_dir(dir: &Path, modified: SystemTime) {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            // Setting a directory's times needs FILE_WRITE_ATTRIBUTES and a backup-semantics open.
+            options.access_mode(0x0100).custom_flags(0x0200_0000);
+        }
+        options.open(dir).unwrap().set_modified(modified).unwrap();
     }
 
     fn kind_of(error: &RemoteError) -> Option<&str> {
