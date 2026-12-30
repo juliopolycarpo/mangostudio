@@ -126,6 +126,21 @@ describe('runtime target mapping', () => {
     });
   });
 
+  test('maps the Cargo home for clang-cl, which AWS-LC uses on windows-arm64', () => {
+    const command = cargoRuntimeBuildCommand('windows-arm64', {
+      zig: false,
+      cargoHome: String.raw`C:\Users\ci\.cargo`,
+      shortCargoHome: String.raw`C:\Users\ci\CARGO~1`,
+    });
+    expect(Bun.TOML.parse(command.at(-1) as string)).toEqual({
+      env: {
+        AWS_LC_SYS_CFLAGS:
+          String.raw`/clang:-ffile-prefix-map=C:\Users\ci\.cargo=/cargo ` +
+          String.raw`/clang:-ffile-prefix-map=C:\Users\ci\CARGO~1=/cargo`,
+      },
+    });
+  });
+
   test.each([
     [
       'both spellings, since cl uses both',
@@ -149,7 +164,7 @@ describe('runtime target mapping', () => {
   test.each([
     ['linux-x64', '/home/ci/.cargo'],
     ['darwin-arm64', '/Users/ci/.cargo'],
-    ['windows-arm64', String.raw`C:\Users\ci\.cargo`],
+    ['windows-arm64', String.raw`C:\Users\Ana Maria\.cargo`],
     ['windows-x64', String.raw`C:\Users\Ana Maria\.cargo`],
   ] as const)('passes no AWS-LC flag for %s with Cargo home %s', (platform, cargoHome) => {
     const command = cargoRuntimeBuildCommand(platform, { zig: false, cargoHome });

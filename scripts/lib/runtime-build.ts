@@ -220,14 +220,24 @@ function remapCargoHomeConfigArgs(cargoHome: string): string[] {
 }
 
 /**
- * `--config` arguments that keep the Cargo home out of AWS-LC's C code on `windows-x64`. Its
- * error macros embed `__FILE__`, which rustc's remap does not reach. `aws-lc-sys` remaps it on
- * the other platforms, but not for MSVC's `cl`, which needs `/d1trimfile`.
+ * The flag that takes `cargoHome` out of `__FILE__`, for the compiler `aws-lc-sys` uses on each
+ * Windows platform: MSVC's `cl` on x64, `clang-cl` on arm64, which ignores `/d1trimfile` and only
+ * takes `-ffile-prefix-map` through `/clang:`. The crate maps its own paths elsewhere.
+ */
+const AWS_LC_PATH_FLAG: Partial<Record<ReleasePlatformId, (cargoHome: string) => string>> = {
+  'windows-x64': (cargoHome) => `/d1trimfile:${cargoHome}`,
+  'windows-arm64': (cargoHome) =>
+    `/clang:-ffile-prefix-map=${cargoHome}=${CARGO_HOME_REMAP_TARGET}`,
+};
+
+/**
+ * `--config` arguments that keep the Cargo home out of AWS-LC's C code on Windows. Its error
+ * macros embed `__FILE__`, which rustc's remap does not reach.
  *
  * `spellings` are the Cargo home as given and as {@link windowsShortPath} spells it. The crate
- * names its sources to `cl` by the short one, and `cl` spells the files those include by the long
- * one. `AWS_LC_SYS_CFLAGS` reaches the crate alone and is split on whitespace, so a spelling with
- * a space gets no flag and {@link embeddedBuildPathProblems} reports the path.
+ * names its sources to the compiler by the short one, and `cl` spells the files those include by
+ * the long one. `AWS_LC_SYS_CFLAGS` reaches the crate alone and is split on whitespace, so a
+ * spelling with a space gets no flag and {@link embeddedBuildPathProblems} reports the path.
  *
  * @example
  * remapAwsLcSourceConfigArgs('windows-x64', ['C:\\Users\\me\\.cargo', 'C:\\Users\\me\\CARGO~1']);
@@ -237,10 +247,9 @@ function remapAwsLcSourceConfigArgs(
   platform: ReleasePlatformId,
   spellings: readonly string[]
 ): string[] {
-  if (platform !== 'windows-x64') return [];
-  const flags = [...new Set(spellings)]
-    .filter((cargoHome) => !/\s/.test(cargoHome))
-    .map((cargoHome) => `/d1trimfile:${cargoHome}`);
+  const pathFlag = AWS_LC_PATH_FLAG[platform];
+  if (!pathFlag) return [];
+  const flags = [...new Set(spellings)].filter((cargoHome) => !/\s/.test(cargoHome)).map(pathFlag);
   if (flags.length === 0) return [];
   return ['--config', `env.AWS_LC_SYS_CFLAGS=${JSON.stringify(flags.join(' '))}`];
 }
