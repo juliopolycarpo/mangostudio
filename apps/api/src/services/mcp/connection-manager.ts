@@ -37,6 +37,8 @@ interface ManagedConnection {
   error?: string;
   /** listTools cache for the live session; null until first listing. */
   tools: McpToolDescriptor[] | null;
+  /** Goes up with every `tools/list_changed`, so a listing already under way is not cached. */
+  toolsRevision: number;
 }
 
 const connections = new Map<string, ManagedConnection>();
@@ -91,6 +93,7 @@ export function getMcpClient(
     connectPromise: null,
     status: 'connecting',
     tools: null,
+    toolsRevision: 0,
   };
   connections.set(key, entry);
   setStatus(key, entry, 'connecting');
@@ -106,6 +109,7 @@ export function getMcpClient(
       setStatus(key, entry, 'disconnected');
     },
     onToolListChanged: () => {
+      entry.toolsRevision += 1;
       entry.tools = null;
     },
   }).then(
@@ -167,9 +171,10 @@ export async function listMcpToolsCached(
   if (cached?.handle && cached.tools) return cached.tools;
 
   return await readFromMcpServer(userId, config, async (handle) => {
-    const tools = await handle.listTools(options);
     const entry = connections.get(key);
-    if (entry?.handle === handle) entry.tools = tools;
+    const revisionBefore = entry?.toolsRevision;
+    const tools = await handle.listTools(options);
+    if (entry?.handle === handle && entry.toolsRevision === revisionBefore) entry.tools = tools;
     return tools;
   });
 }
@@ -218,6 +223,7 @@ export async function failMcpServer(
     status: 'error',
     error: message,
     tools: null,
+    toolsRevision: 0,
   };
   connections.set(key, entry);
   setStatus(key, entry, 'error');

@@ -477,12 +477,26 @@ async function replayedTextReader(
  * Whether the user has sent a message the model can still see, an image request
  * included. A compaction drops everything before it from the history, rule files
  * sent with a prompt among it, so the next message counts as the first again.
+ *
+ * Starts from the newest user message, so only the rows of the last turn have their
+ * `parts` searched, not every stored tool result of the chat.
  */
 export async function chatHasUserMessage(chatId: string, db: Kysely<Database>): Promise<boolean> {
-  const boundary = await db
+  const newestUserMessage = await db
     .selectFrom('messages')
-    .select((eb) => eb.fn.max('timestamp').as('timestamp'))
+    .select('timestamp')
     .where('chatId', '=', chatId)
+    .where('role', '=', 'user')
+    .orderBy('timestamp', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+  if (!newestUserMessage) return false;
+
+  const laterBoundary = await db
+    .selectFrom('messages')
+    .select('id')
+    .where('chatId', '=', chatId)
+    .where('timestamp', '>=', newestUserMessage.timestamp)
     .where((eb) =>
       eb.or(
         [...CONTEXT_BOUNDARY_EVENTS].map(
@@ -490,16 +504,9 @@ export async function chatHasUserMessage(chatId: string, db: Kysely<Database>): 
         )
       )
     )
-    .executeTakeFirst();
-  const row = await db
-    .selectFrom('messages')
-    .select('id')
-    .where('chatId', '=', chatId)
-    .where('role', '=', 'user')
-    .where('timestamp', '>', boundary?.timestamp ?? 0)
     .limit(1)
     .executeTakeFirst();
-  return row !== undefined;
+  return laterBoundary === undefined;
 }
 
 /** The same messages as {@link loadHistory}, with the same fold of a generating row. */
