@@ -16,6 +16,8 @@ use toml::Table;
 const SIZE_OPTIMISED: &[&str] = &[
     "agent-client-protocol-schema",
     "aho-corasick",
+    "aws-lc-rs",
+    "aws-lc-sys",
     "cap-primitives",
     "cap-std",
     "fancy-regex",

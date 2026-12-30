@@ -4,7 +4,11 @@
  */
 
 import type { RuntimeManualCommands } from '@mangostudio/shared/environments';
-import { DOWNLOADED_RUNTIME_COMMAND, shellQuote } from '@mangostudio/shared/environments/values';
+import {
+  DOWNLOADED_RUNTIME_COMMAND,
+  powerShellQuote,
+  shellQuote,
+} from '@mangostudio/shared/environments/values';
 
 type RuntimeShell = keyof typeof DOWNLOADED_RUNTIME_COMMAND;
 
@@ -20,9 +24,7 @@ const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/;
  */
 export function installedRuntimeCommand(path: string, args: string): string {
   if (WINDOWS_PATH.test(path)) {
-    return /[^\w.:\\/-]/.test(path)
-      ? `& '${path.replaceAll("'", "''")}' ${args}`
-      : `${path} ${args}`;
+    return /[^\w.:\\/-]/.test(path) ? `& ${powerShellQuote(path)} ${args}` : `${path} ${args}`;
   }
   const binary = path.startsWith('~/') ? `~/${shellQuote(path.slice(2))}` : shellQuote(path);
   return `${binary} ${args}`;
