@@ -320,3 +320,24 @@ describe('GET /settings/connectors/:id/usage/history', () => {
     expect(response.status).toBe(404);
   });
 });
+
+describe('GET /settings/connectors', () => {
+  it('does not ask a failing usage endpoint again on every listing', async () => {
+    await connectChatGpt();
+    resetChatGptUsageStoreForTests();
+    harness.fakeChatGpt.backendRequests.length = 0;
+
+    for (let listing = 0; listing < 2; listing += 1) {
+      const response = await harness.app.handle(
+        new Request('http://localhost/settings/connectors')
+      );
+      expect(response.status).toBe(200);
+    }
+
+    // The fake answers 404 on this path until a test sets a payload.
+    const usageReads = harness.fakeChatGpt.backendRequests.filter(
+      (request) => request.path === '/wham/usage'
+    );
+    expect(usageReads).toHaveLength(1);
+  });
+});

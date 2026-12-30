@@ -9,6 +9,7 @@ import {
   parseChatGptResetCreditsPayload,
   parseChatGptUsageHeaders,
   parseChatGptUsagePayload,
+  recordChatGptUsageFetchFailure,
   recordChatGptUsageSnapshot,
   resetChatGptUsageStoreForTests,
 } from '../../../../src/services/providers/chatgpt/usage';
@@ -417,6 +418,18 @@ describe('usage snapshot store', () => {
 
     recordChatGptUsageSnapshot('acct', { capturedAt: NOW + 5 * 60_000, source: 'headers' });
     expect(isChatGptUsageStale('acct', NOW + 6 * 60_000)).toBe(true);
+  });
+
+  it('pauses fetching for a minute after a failure, with or without an older snapshot', () => {
+    recordChatGptUsageFetchFailure('never-fetched', NOW);
+    expect(isChatGptUsageStale('never-fetched', NOW + 59_000)).toBe(false);
+    expect(isChatGptUsageStale('never-fetched', NOW + 60_000)).toBe(true);
+
+    recordChatGptUsageSnapshot('acct', { capturedAt: NOW - 6 * 60_000, source: 'endpoint' });
+    recordChatGptUsageFetchFailure('acct', NOW);
+    expect(isChatGptUsageStale('acct', NOW + 59_000)).toBe(false);
+    expect(isChatGptUsageStale('acct', NOW - 1)).toBe(true);
+    expect(getChatGptUsageSnapshot('acct')?.capturedAt).toBe(NOW - 6 * 60_000);
   });
 
   it('keeps the endpoint-only fields when the reply that hits the limit brings headers', () => {

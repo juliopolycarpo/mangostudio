@@ -24,6 +24,7 @@ import {
   parseChatGptRedeemResponse,
   parseChatGptResetCreditsPayload,
   parseChatGptUsagePayload,
+  recordChatGptUsageFetchFailure,
   recordChatGptUsageSnapshot,
 } from './usage';
 import { persistChatGptUsageSamples } from './usage-sample-store';
@@ -94,7 +95,10 @@ export async function fetchChatGptUsage(
   ]);
 
   const snapshot = parseChatGptUsagePayload(usagePayload, capturedAt);
-  if (!snapshot) return null;
+  if (!snapshot) {
+    recordChatGptUsageFetchFailure(bundle.accountId);
+    return null;
+  }
 
   const resetCredits = parseChatGptResetCreditsPayload(creditsPayload, capturedAt);
   if (resetCredits) snapshot.resetCredits = resetCredits;
@@ -106,7 +110,7 @@ export async function fetchChatGptUsage(
 
 /**
  * Resolves the freshest usage snapshot for an account: refreshes the endpoint
- * data best-effort when it is stale, then returns whatever is stored.
+ * data best-effort when it is due, then returns whatever is stored.
  */
 export async function getChatGptUsage(
   bundle: ChatGptTokenBundle

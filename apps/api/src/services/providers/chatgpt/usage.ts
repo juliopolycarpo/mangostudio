@@ -28,6 +28,9 @@ const HEADER_LIMIT_ID = 'codex';
 /** An endpoint snapshot older than this is refreshed on the next status read. */
 const CHATGPT_USAGE_STALE_MS = 5 * 60_000;
 
+/** How long status reads leave the endpoint alone after a failed fetch. */
+const CHATGPT_USAGE_RETRY_MS = 60_000;
+
 /** Coerces a number that may arrive as number or numeric string. */
 function coerceNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -390,7 +393,9 @@ export function parseChatGptProfileStats(payload: unknown): ChatGptUsageStats | 
 // ---------------------------------------------------------------------------
 
 /** The newest snapshot of each capture path; neither path reports every field. */
-type AccountUsage = Partial<Record<ChatGptUsageSnapshot['source'], ChatGptUsageSnapshot>>;
+type AccountUsage = Partial<Record<ChatGptUsageSnapshot['source'], ChatGptUsageSnapshot>> & {
+  readonly endpointFailedAt?: number;
+};
 
 const usageStore = new Map<string, AccountUsage>();
 
@@ -431,12 +436,21 @@ export function getChatGptUsageSnapshot(accountId: string): ChatGptUsageSnapshot
     : { ...endpoint, promoMessage: headers.promoMessage };
 }
 
+/** Records that fetching from the endpoint failed, so status reads pause before retrying. */
+export function recordChatGptUsageFetchFailure(accountId: string, failedAt = Date.now()): void {
+  usageStore.set(accountId, { ...usageStore.get(accountId), endpointFailedAt: failedAt });
+}
+
 /**
  * Whether the endpoint is due another fetch. Headers do not count: each reply
  * brings them, and the endpoint-only fields would never refresh during a chat.
  */
 export function isChatGptUsageStale(accountId: string, now = Date.now()): boolean {
-  const endpoint = usageStore.get(accountId)?.endpoint;
+  const { endpoint, endpointFailedAt } = usageStore.get(accountId) ?? {};
+  if (endpointFailedAt !== undefined) {
+    const sinceFailure = now - endpointFailedAt;
+    if (sinceFailure >= 0 && sinceFailure < CHATGPT_USAGE_RETRY_MS) return false;
+  }
   return !endpoint || now - endpoint.capturedAt > CHATGPT_USAGE_STALE_MS;
 }
 
