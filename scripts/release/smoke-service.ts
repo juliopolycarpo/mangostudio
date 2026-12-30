@@ -12,7 +12,7 @@
  *   PLATFORM - Target platform (for example darwin-arm64), staged in `.mango/out`. Required.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -32,11 +32,20 @@ export function serviceSmokeRefusal(env: NodeJS.ProcessEnv): string | null {
   return 'Service smoke: expected a GitHub-hosted runner, since it installs a real service for this user.';
 }
 
+/** A file's text, or null while there is none: a leaving hub removes its state at any moment. */
+function readIfPresent(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
 /** The pid the hub recorded. Nothing else of the file is read out: it holds the control token. */
 function recordedPid(): number | null {
-  const path = join(HOME, 'run', 'server.json');
-  if (!existsSync(path)) return null;
-  return (JSON.parse(readFileSync(path, 'utf8')) as { pid: number }).pid;
+  const state = readIfPresent(join(HOME, 'run', 'server.json'));
+  return state === null ? null : (JSON.parse(state) as { pid: number }).pid;
 }
 
 function isAlive(pid: number): boolean {
@@ -129,11 +138,14 @@ async function smokeService(hub: string): Promise<void> {
     await eventually(`hub ${fromPage} stopped`, () => !isAlive(fromPage));
     await run('service', 'start');
     const started = await nextHub(null);
+    await run('service', 'install', '--port', String(PORT));
+    const reinstalled = await nextHub(started);
     await run('service', 'uninstall');
-    await eventually(`hub ${started} stopped`, () => !isAlive(started));
+    await eventually(`hub ${reinstalled} stopped`, () => !isAlive(reinstalled));
   } catch (error) {
-    const log = join(HOME, 'logs', 'service.log');
-    if (existsSync(log)) console.error(readFileSync(log, 'utf8').slice(-8000));
+    console.error(
+      readIfPresent(join(HOME, 'logs', 'service.log'))?.slice(-8000) ?? 'no service log'
+    );
     await captureCommand([hub, 'service', 'uninstall']);
     throw error;
   }

@@ -43,9 +43,7 @@ import {
 import {
   createProcessController,
   HUB_SHUTDOWN_WAIT_MS,
-  STOP_POLL_INTERVAL_MS,
   stopPidOrThrow,
-  waitForExit,
 } from '../../../cli/process-control';
 import { restartDetachedHub } from '../../../cli/restart-detached';
 import { sleep } from '../../../cli/sleep';
@@ -815,26 +813,19 @@ async function rollbackInner(
 }
 
 /**
- * Real `stopHub` effect: a service-managed hub is stopped through its
- * supervisor and then waited out — `Stop-ScheduledTask` returns before the
- * process is gone, and the caller needs the pid gone, not the request
- * accepted; a detached one is signalled and waited out the way `stop` does.
+ * Real `stopHub` effect, which returns once the hub is gone: a service-managed
+ * hub is stopped through its service, a detached one the way `stop` does it.
  */
 async function defaultStopHub(input: { state: ServerState; launch: HubLaunchMode }): Promise<void> {
-  const controller = createProcessController();
-  const timeoutMessage = `MangoStudio (PID ${input.state.pid}) did not stop within ${HUB_SHUTDOWN_WAIT_MS / 1000}s.`;
   if (input.launch === 'service') {
     await createHubServiceManager().stop();
-    const stopped = await waitForExit(controller, input.state.pid, {
-      timeoutMs: HUB_SHUTDOWN_WAIT_MS,
-      intervalMs: STOP_POLL_INTERVAL_MS,
-      now: Date.now,
-      sleep,
-    });
-    if (!stopped) throw new Error(timeoutMessage);
     return;
   }
-  await stopPidOrThrow({ controller, now: Date.now, sleep }, input.state, timeoutMessage);
+  await stopPidOrThrow(
+    { controller: createProcessController(), now: Date.now, sleep },
+    input.state,
+    `MangoStudio (PID ${input.state.pid}) did not stop within ${HUB_SHUTDOWN_WAIT_MS / 1000}s.`
+  );
 }
 
 /**

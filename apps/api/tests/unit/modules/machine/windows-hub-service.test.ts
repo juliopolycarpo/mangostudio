@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
+import { RestartRetargetedError } from '@mangostudio/shared/machine/service';
+
 import type { ServerState } from '../../../../src/lib/server-state';
 import { endHubWithTask } from '../../../../src/modules/machine/application/windows-hub-service';
 import { FakeProcessController } from '../../../support/mocks/fake-process-controller';
@@ -17,7 +19,15 @@ const HUB: ServerState = {
 };
 
 /** A task that is handled at once, and the hub it leaves running. */
-function leftoverHub(options: { state?: ServerState | null; pid?: number; stuck?: boolean } = {}) {
+function leftoverHub(
+  options: {
+    state?: ServerState | null;
+    pid?: number;
+    stuck?: boolean;
+    /** Until when the hub is starting: nothing is on record before. */
+    recordedAt?: number;
+  } = {}
+) {
   const task = new FakeServiceManager();
   const controller = new FakeProcessController([HUB_PID]);
   const events: string[] = [];
@@ -30,7 +40,7 @@ function leftoverHub(options: { state?: ServerState | null; pid?: number; stuck?
       now += ms;
       return Promise.resolve();
     },
-    readState: () => Promise.resolve(state),
+    readState: () => Promise.resolve(now >= (options.recordedAt ?? 0) ? state : null),
     removeState: () => {
       state = null;
       return Promise.resolve();
@@ -96,6 +106,29 @@ describe('endHubWithTask', () => {
     const { service, controller } = leftoverHub({ stuck: true });
     await expect(service.stop()).rejects.toThrow(`its hub (PID ${HUB_PID}) did not stop`);
     expect(controller.terminated).toEqual([HUB_PID]);
+  });
+
+  it('waits for a hub that is still starting, so that it does not outlive its task', async () => {
+    const { service, task, controller, events } = leftoverHub({ recordedAt: 3_000 });
+    task.setStatus({ installed: true, running: true });
+    await service.stop();
+    expect(events).toEqual([`stop, then ask ${HUB_PID}`]);
+    expect(controller.isAlive(HUB_PID)).toBe(false);
+  });
+
+  it('stops a task whose hub never records itself', async () => {
+    const { service, task, now } = leftoverHub({ state: null });
+    task.setStatus({ installed: true, running: true });
+    await service.stop();
+    expect(task.calls).toEqual(['status', 'stop']);
+    expect(now()).toBe(20_000);
+  });
+
+  it('names a hub that does not stop as a failed restart, not as a failed move', async () => {
+    const { service } = leftoverHub({ stuck: true });
+    const failure = await service.restartRetargeted('C:\\new.exe').catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RestartRetargetedError);
+    expect(failure).toMatchObject({ phase: 'restart', unitMoved: true });
   });
 
   it('keeps the hub running when the task could not be handled', async () => {
