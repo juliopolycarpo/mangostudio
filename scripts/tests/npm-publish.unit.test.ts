@@ -657,6 +657,21 @@ describe('publishPackages', () => {
     expect(sleeper.delays).toEqual([5]);
   });
 
+  test.each([
+    ['transient', 'npm ERR! 503 Service Unavailable'],
+    ['conflict', 'npm ERR! code E409 Conflict'],
+  ])(
+    'keeps the %s publish error when the registry cannot be asked either',
+    async (_kind, reason) => {
+      const runner = new FakeNpmRunner([missing(), fail(reason), fail('VIEW ETIMEDOUT')]);
+      const { result } = publishWithFakes(runner, [PLATFORM_PACKAGE], { retryDelaysMs: [] });
+
+      const message = await result.then(String, String);
+      expect(message).toContain(reason);
+      expect(message).toContain('VIEW ETIMEDOUT');
+    }
+  );
+
   test('writes auth and provenance to GITHUB_OUTPUT', () => {
     const dir = makeDir('npm-publish-out-');
     const outputPath = join(dir, 'github_output');

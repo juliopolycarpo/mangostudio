@@ -302,10 +302,8 @@ async function publishWithRetries(
     if (kind === 'conflict') return handleConflict(packageInfo, context, result);
     if (kind !== 'transient') throw publishError(packageInfo, result);
     if (!hasRetry(context, attempt)) {
-      if (await isPackagePublished(packageInfo, context, false)) return;
-      throw new Error(
-        `${packageSpec(packageInfo)} remains unpublished after retry exhaustion.${formatOutput(result)}`
-      );
+      const failure = `${packageSpec(packageInfo)} remains unpublished after retry exhaustion.${formatOutput(result)}`;
+      return assertPublishedDespite(new Error(failure), packageInfo, context);
     }
     await waitForRetry(context, `npm publish failed for ${packageSpec(packageInfo)}`, attempt);
   }
@@ -357,8 +355,21 @@ async function handleConflict(
   result: NpmCommandResult
 ): Promise<void> {
   context.logger.warn(`npm reported a conflict for ${packageSpec(packageInfo)}; re-checking.`);
-  if (await isPackagePublished(packageInfo, context, false)) return;
-  throw publishError(packageInfo, result);
+  return assertPublishedDespite(publishError(packageInfo, result), packageInfo, context);
+}
+
+/** Throws `failure` unless the registry has the version, also when the registry cannot say. */
+async function assertPublishedDespite(
+  failure: Error,
+  packageInfo: NpmPublishPackage,
+  context: PublishContext
+): Promise<void> {
+  const published = await isPackagePublished(packageInfo, context, false).catch(
+    (viewError: Error) => {
+      throw new Error(`${failure.message}\n${viewError.message}`, { cause: viewError });
+    }
+  );
+  if (!published) throw failure;
 }
 
 async function isPackagePublished(
