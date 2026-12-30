@@ -43,7 +43,13 @@ export function createReadinessCache<T>(options: ReadinessCacheOptions<T> = {}):
   // silently re-populates the cache with the pre-clear answer.
   const generations = new Map<string, number>();
 
-  // Migrated from ESLint
+  /** Lets go of answers nobody asked for again, such as those of a closed pull request view. */
+  function dropExpired(currentTime: number): void {
+    for (const [key, entry] of cachedEntries) {
+      if (entry.expiresAt <= currentTime) cachedEntries.delete(key);
+    }
+  }
+
   async function get(key: string, loader: () => Promise<T>): Promise<T> {
     const currentTime = now();
     const cachedEntry = cachedEntries.get(key);
@@ -64,7 +70,9 @@ export function createReadinessCache<T>(options: ReadinessCacheOptions<T> = {}):
     const loadPromise = loader()
       .then((value) => {
         if (keep(value) && (generations.get(key) ?? 0) === startedAtGeneration) {
-          cachedEntries.set(key, { value, expiresAt: now() + ttlMs });
+          const storedAt = now();
+          dropExpired(storedAt);
+          cachedEntries.set(key, { value, expiresAt: storedAt + ttlMs });
         }
         return value;
       })

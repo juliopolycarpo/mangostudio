@@ -468,6 +468,35 @@ describe('listMcpToolsCached', () => {
     expect(listCalls).toBe(3);
   });
 
+  it('does not cache a listing that tools/list_changed overtook', async () => {
+    const oldListing = Promise.withResolvers<(typeof tool)[]>();
+    const lateTool = { ...tool, name: 'registered_late' };
+    const listings = [oldListing.promise, Promise.resolve([tool, lateTool])];
+    let changeToolList: (() => void) | undefined;
+    setMcpClientConnectorForTest(
+      (_config: McpServerRuntimeConfig, options?: ConnectMcpClientOptions) => {
+        changeToolList = options?.onToolListChanged;
+        return Promise.resolve({
+          ...makeHandle(),
+          listTools: () => listings.shift() ?? Promise.reject(new Error('listed a third time')),
+        });
+      }
+    );
+
+    const config = makeConfig('server-1');
+    await getMcpClient('user-1', config);
+    const overtaken = listMcpToolsCached('user-1', config);
+    await Promise.resolve();
+    changeToolList?.();
+    oldListing.resolve([tool]);
+    await overtaken;
+
+    const names = async () =>
+      (await listMcpToolsCached('user-1', config)).map((listed) => listed.name);
+    expect(await names()).toEqual([tool.name, 'registered_late']);
+    expect(await names()).toEqual([tool.name, 'registered_late']);
+  });
+
   it('drops the cache when the server is disposed', async () => {
     let listCalls = 0;
     setMcpClientConnectorForTest(() => Promise.resolve(makeListingHandle(() => listCalls++)));

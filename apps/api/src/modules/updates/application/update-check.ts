@@ -163,11 +163,13 @@ export function createUpdateChecker(deps: Partial<UpdateCheckerDeps> = {}): Upda
   /**
    * Fresh enough to reuse without a fetch: within its TTL, which is shorter
    * for an errored answer so a transient failure is retried sooner. The
-   * channel it belongs to is already `readCached`'s business.
+   * channel it belongs to is already `readCached`'s business. An answer dated
+   * in the future was stored while the clock ran ahead, so its age is unknown.
    */
   function isFresh(check: UpdateCheck): boolean {
     const ttl = check.error === undefined ? CHECK_TTL_MS : ERROR_TTL_MS;
-    return d.now() - check.checkedAt < ttl;
+    const ageMs = d.now() - check.checkedAt;
+    return ageMs >= 0 && ageMs < ttl;
   }
 
   function check(options: { readonly force?: boolean } = {}): Promise<UpdateCheck | null> {
