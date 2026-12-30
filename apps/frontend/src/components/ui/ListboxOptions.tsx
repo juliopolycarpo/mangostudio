@@ -78,7 +78,9 @@ export function ListboxOptions({
             tabIndex={-1}
             disabled={option.disabled}
             onClick={() => onCommit(option)}
-            onMouseEnter={() => onActivate(index)}
+            // A move, not an enter: a list that opens or scrolls under a resting pointer
+            // enters a row too, and would take the cursor from the keyboard.
+            onMouseMove={() => onActivate(index)}
             className={cn(
               'flex min-h-8 w-full items-start justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-fg transition-colors',
               // Browsers keep a press on a disabled button to themselves, so it has to
