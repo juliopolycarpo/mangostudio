@@ -95,8 +95,9 @@ function renderHubsUnderScript(runners: readonly number[]): string {
  * the service was running.
  *
  * The hub is asked to leave first, while its task still runs: on Windows 11, stopping the task kills
- * it with its work unfinished. The caller is always the CLI: under this service, the page refuses to
- * restart, upgrade or remove the hub.
+ * it with its work unfinished. The caller is the CLI: under this service, the page refuses to
+ * restart, upgrade or remove the hub. Only an install can come from the hub on record, when its
+ * task is gone; the page then ends that hub itself, once it has answered.
  * // Usage: endHubWithTask(manager, defaultWindowsHubServiceDeps(exec))
  */
 export function endHubWithTask(
@@ -129,7 +130,12 @@ export function endHubWithTask(
       throw new RuntimeServiceManagementError('runtime_service_unsupported', status.error);
     const runners = status.running ? await deps.taskRunners() : [];
     await task.install(definition);
-    if (status.running || recorded) await replaceHubs(recorded, runners, () => task.restart());
+    if (status.running) {
+      await replaceHubs(recorded, runners, () => task.restart());
+    } else if (recorded && recorded.pid !== process.pid) {
+      // Its task is gone or was stopped without it. The new one runs already and waits for it.
+      await replaceHubs(recorded, runners, () => Promise.resolve());
+    }
   };
   return {
     ...task,

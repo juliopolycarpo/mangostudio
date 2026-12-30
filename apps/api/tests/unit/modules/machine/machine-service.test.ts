@@ -91,6 +91,20 @@ class Recorder {
   }
 }
 
+const ENVIRONMENT: ReturnType<MachineServiceDeps['environment']> = {
+  platform: 'linux',
+  standalone: true,
+  container: false,
+  serverHost: '127.0.0.1',
+  serverPort: 3001,
+  homeDir: '/home/j/.mango',
+  logsDir: '/home/j/.mango/logs',
+  configFile: '/home/j/.mango/config.toml',
+  version: '0.1.1',
+  hostSlotDir: '/home/j/.mango/runtime/host',
+  pid: 42,
+};
+
 function makeService(
   overrides: Partial<MachineServiceDeps> = {},
   state: ServerState | null = DETACHED
@@ -122,19 +136,7 @@ function makeService(
       clientIp === '127.0.0.1'
         ? { allowed: true, reasons: [] }
         : { allowed: false, reasons: ['client-not-loopback'] },
-    environment: () => ({
-      platform: 'linux',
-      standalone: true,
-      container: false,
-      serverHost: '127.0.0.1',
-      serverPort: 3001,
-      homeDir: '/home/j/.mango',
-      logsDir: '/home/j/.mango/logs',
-      configFile: '/home/j/.mango/config.toml',
-      version: '0.1.1',
-      hostSlotDir: '/home/j/.mango/runtime/host',
-      pid: 42,
-    }),
+    environment: () => ENVIRONMENT,
     executable: () => ({ argv: ['/home/j/.mango/dist/current/mangostudio'], pointer: 'current' }),
     // Hermetic by default: the real one probes this process's own install origin.
     launcherPath: () => undefined,
@@ -494,6 +496,22 @@ describe('machineService.service', () => {
     await recorder.flush();
     expect(recorder.shutdowns).toBe(1);
   });
+
+  // A systemd unit still owns such a hub; a Windows task that is gone has left it behind.
+  it.each([
+    ['linux', 'service-installed', 0],
+    ['win32', 'service-installed-handover', 1],
+  ] as const)(
+    'installs on %s over a service hub without a unit: %s',
+    async (platform, outcome, shutdowns) => {
+      const environment = { ...ENVIRONMENT, platform };
+      const { service, recorder } = makeService({ environment: () => environment }, SERVICE);
+      expect(await service.service('install', LOCAL)).toMatchObject({ outcome });
+      expect(recorder.shutdowns).toBe(0);
+      await recorder.flush();
+      expect(recorder.shutdowns).toBe(shutdowns);
+    }
+  );
 
   it("installs the package manager's launcher, not the versioned path this hub runs from", async () => {
     const { service, manager } = makeService({

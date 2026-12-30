@@ -197,9 +197,25 @@ describe('endHubWithTask', () => {
 
     it('registers the new definition before it asks the recorded hub to leave', async () => {
       const { service, task, events } = leftoverHub();
+      task.setStatus({ installed: true, running: true });
       await service.install(DEFINITION);
       expect(events).toEqual([`ask ${HUB_PID} after install`]);
       expect(task.calls).toEqual(['status', 'install', 'restart']);
+    });
+
+    it('ends a recorded hub that lost its task, without a second start', async () => {
+      const { service, task, events, controller } = leftoverHub();
+      await service.install(DEFINITION);
+      expect(events).toEqual([`ask ${HUB_PID} after install`]);
+      expect(controller.isAlive(HUB_PID)).toBe(false);
+      expect(task.calls).toEqual(['status', 'install']);
+    });
+
+    it('does not ask the hub that runs the install itself', async () => {
+      const { service, task, events } = leftoverHub({ state: { ...HUB, pid: process.pid } });
+      await service.install(DEFINITION);
+      expect(events).toEqual([]);
+      expect(task.calls).toEqual(['status', 'install']);
     });
 
     it('keeps the hub when the new definition cannot be registered', async () => {
