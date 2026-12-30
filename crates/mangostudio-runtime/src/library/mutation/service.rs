@@ -51,6 +51,7 @@ use crate::filesystem::freshness::{PathLockError, PathLocks};
 use crate::library::cache::{cancelled, check_cancelled};
 use crate::library::service::{PathEnvFactory, PathEnvParams};
 use crate::library::workers::run_library_blocking;
+use crate::ports::wall_clock::epoch_millis;
 use crate::probing::detection::path_env::{PathEnv, is_absolute};
 use crate::registry::Registry;
 use crate::tool_argument::tool_argument;
@@ -189,7 +190,7 @@ impl MutationService {
             hasher: Arc::new(NativeHasher),
             owners: OWNERS.get_or_init(PathLocks::new).clone(),
             platform: crate::health::node_platform().to_string(),
-            now_ms: Arc::new(epoch_ms),
+            now_ms: Arc::new(|| epoch_millis(std::time::SystemTime::now()) as f64),
             random_suffix: Arc::new(random_suffix),
         }
     }
@@ -549,12 +550,6 @@ fn decode_apply_operations(params: &ApplyParams) -> Result<Vec<ApplyOperation>, 
             }
         })
         .collect()
-}
-
-fn epoch_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
 }
 
 /// Registers the five write-lane methods on `registry`.
