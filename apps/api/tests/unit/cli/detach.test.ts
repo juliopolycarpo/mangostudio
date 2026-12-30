@@ -293,6 +293,17 @@ describe('buildWaiterCommand', () => {
     expect(command).toContain("'it''s-mango'");
   });
 
+  it('doubles a typographic apostrophe, which PowerShell reads as a quote too', () => {
+    const command = buildWaiterCommand({
+      argv: ['C:\\Users\\D’Angelo\\scoop.cmd', 'update'],
+      waitForPid: 1,
+      logFile: 'C:\\Users\\D’Angelo\\log.txt',
+    });
+
+    expect(command).toContain("'C:\\Users\\D’’Angelo\\scoop.cmd'");
+    expect(command).not.toMatch(/D’A/);
+  });
+
   it('clears the hidden keys before the manager and restores them before the comeback', () => {
     // `mangostudio serve -d` runs out of this host's environment, so the hub's
     // runtime config has to survive to the comeback step — but npm and its

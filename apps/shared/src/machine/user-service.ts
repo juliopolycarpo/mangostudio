@@ -13,6 +13,7 @@ import { chmod, mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promise
 import { homedir, userInfo } from 'node:os';
 import { posix } from 'node:path';
 
+import { powerShellQuote, powerShellUnquote } from '../environments/shell';
 import { HIDDEN_WINDOW } from '../process';
 import { RuntimeServiceManagementError } from '../runtime-contract/service-errors';
 import type { UserServicePlatform, UserServiceStatus } from '../runtime-home';
@@ -420,9 +421,9 @@ export function renderScheduledTaskInstallScript(
   const action = [
     'New-ScheduledTaskAction',
     "-Execute 'powershell.exe'",
-    `-Argument ${psQuote(runnerArgument)}`,
+    `-Argument ${powerShellQuote(runnerArgument)}`,
     ...(definition.workingDirectory
-      ? [`-WorkingDirectory ${psQuote(definition.workingDirectory)}`]
+      ? [`-WorkingDirectory ${powerShellQuote(definition.workingDirectory)}`]
       : []),
   ].join(' ');
   return [
@@ -433,22 +434,22 @@ export function renderScheduledTaskInstallScript(
     // server on the fourth.
     '$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)',
     '$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited',
-    `Register-ScheduledTask -TaskName ${psQuote(taskName)} -Description ${psQuote(definition.description)} -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null`,
-    `Start-ScheduledTask -TaskName ${psQuote(taskName)}`,
+    `Register-ScheduledTask -TaskName ${powerShellQuote(taskName)} -Description ${powerShellQuote(definition.description)} -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null`,
+    `Start-ScheduledTask -TaskName ${powerShellQuote(taskName)}`,
   ].join('\n');
 }
 
 export function renderScheduledTaskRunnerScript(definition: UserServiceDefinition): string {
   const [program, ...args] = definition.argv;
-  const invocation = `& ${psQuote(program ?? '')}${args.map((arg) => ` ${psQuote(arg)}`).join('')}`;
+  const invocation = `& ${powerShellQuote(program ?? '')}${args.map((arg) => ` ${powerShellQuote(arg)}`).join('')}`;
   return [
     ...Object.entries(definition.env ?? {}).map(
-      ([key, value]) => `$env:${key} = ${psQuote(value)}`
+      ([key, value]) => `$env:${key} = ${powerShellQuote(value)}`
     ),
     // `-LiteralPath`, here and for the log: the default reads `[` and `]` in a
     // folder name as a wildcard, and finds no such folder.
     ...(definition.workingDirectory
-      ? [`Set-Location -LiteralPath ${psQuote(definition.workingDirectory)}`]
+      ? [`Set-Location -LiteralPath ${powerShellQuote(definition.workingDirectory)}`]
       : []),
     // `Out-File` holds the log for as long as the program runs and lets no one else write
     // it, so this is the one moment a task's log can be rotated.
@@ -456,7 +457,7 @@ export function renderScheduledTaskRunnerScript(definition: UserServiceDefinitio
     // Windows PowerShell's own redirection writes UTF-16; `logs` and the page
     // read the file as UTF-8, so the pipeline sets the encoding explicitly.
     definition.logFile
-      ? `${invocation} 2>&1 | Out-File -Append -Encoding utf8 -LiteralPath ${psQuote(definition.logFile)}`
+      ? `${invocation} 2>&1 | Out-File -Append -Encoding utf8 -LiteralPath ${powerShellQuote(definition.logFile)}`
       : invocation,
     // The pipeline's own status is `Out-File`'s, which succeeds whatever the
     // program did, and a PowerShell that ends normally exits 0. Task Scheduler
@@ -475,13 +476,13 @@ export function renderScheduledTaskRunnerScript(definition: UserServiceDefinitio
 /** Move a log that outgrew {@link HUB_LOG_MAX_BYTES} to `<path>.1`, replacing the one there. */
 function rotateLogStatement(logFile: string): string {
   // The path once: every character of this script costs about 2.7 of the task's argument.
-  return `$log = ${psQuote(logFile)}; if ((Test-Path -LiteralPath $log) -and ((Get-Item -LiteralPath $log).Length -gt ${HUB_LOG_MAX_BYTES})) { Move-Item -Force -LiteralPath $log -Destination "$log.1" }`;
+  return `$log = ${powerShellQuote(logFile)}; if ((Test-Path -LiteralPath $log) -and ((Get-Item -LiteralPath $log).Length -gt ${HUB_LOG_MAX_BYTES})) { Move-Item -Force -LiteralPath $log -Destination "$log.1" }`;
 }
 
 function renderScheduledTaskStatusScript(taskName: string): string {
   return [
     "$ErrorActionPreference = 'Stop'",
-    `$task = Get-ScheduledTask -TaskName ${psQuote(taskName)} -ErrorAction SilentlyContinue`,
+    `$task = Get-ScheduledTask -TaskName ${powerShellQuote(taskName)} -ErrorAction SilentlyContinue`,
     'if ($null -eq $task) { Write-Output \'{"installed":false}\'; exit 0 }',
     '$info = $task | Get-ScheduledTaskInfo',
     '$action = @($task.Actions)[0]',
@@ -494,7 +495,7 @@ function renderScheduledTaskVerbScript(
   verb: 'start' | 'stop' | 'unregister',
   taskName: string
 ): string {
-  const name = psQuote(taskName);
+  const name = powerShellQuote(taskName);
   if (verb === 'start') {
     return `$ErrorActionPreference = 'Stop'\nStart-ScheduledTask -TaskName ${name}`;
   }
@@ -518,7 +519,7 @@ function renderScheduledTaskVerbScript(
  * running, so a start issued too early would be dropped with exit 0.
  */
 function renderScheduledTaskRestartScript(taskName: string): string {
-  const name = psQuote(taskName);
+  const name = powerShellQuote(taskName);
   return [
     "$ErrorActionPreference = 'Stop'",
     `Stop-ScheduledTask -TaskName ${name} -ErrorAction SilentlyContinue`,
@@ -553,7 +554,7 @@ export function retargetScheduledTaskArguments(
   const runner = Buffer.from(encoded, 'base64').toString('utf16le');
   // The callback form: a string replacement would read `$&` or `$1` in the path.
   // Without the `g` flag only the first program line is replaced.
-  const updatedRunner = runner.replace(RUNNER_PROGRAM_LINE, () => `& ${psQuote(program)}`);
+  const updatedRunner = runner.replace(RUNNER_PROGRAM_LINE, () => `& ${powerShellQuote(program)}`);
   if (updatedRunner === runner) return null;
   const updated = taskArguments.replace(
     TASK_ENCODED_COMMAND,
@@ -567,10 +568,10 @@ export function retargetScheduledTaskArguments(
 function renderScheduledTaskSetArgumentsScript(taskName: string, taskArguments: string): string {
   return [
     "$ErrorActionPreference = 'Stop'",
-    `$task = Get-ScheduledTask -TaskName ${psQuote(taskName)}`,
+    `$task = Get-ScheduledTask -TaskName ${powerShellQuote(taskName)}`,
     '$action = @($task.Actions)[0]',
-    `$action.Arguments = ${psQuote(taskArguments)}`,
-    `Set-ScheduledTask -TaskName ${psQuote(taskName)} -Action $action | Out-Null`,
+    `$action.Arguments = ${powerShellQuote(taskArguments)}`,
+    `Set-ScheduledTask -TaskName ${powerShellQuote(taskName)} -Action $action | Out-Null`,
   ].join('\n');
 }
 
@@ -603,10 +604,6 @@ export function decodePowerShellArgv(argv: readonly string[]): string | null {
 
 function encodePowerShell(script: string): string {
   return Buffer.from(script, 'utf16le').toString('base64');
-}
-
-function psQuote(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
 }
 
 /**
@@ -1387,8 +1384,7 @@ export function programFromTaskAction(execute: string, args: string | null): str
   if (!encoded) return execute;
   const script = Buffer.from(encoded, 'base64').toString('utf16le');
   const quoted = RUNNER_PROGRAM_LINE.exec(script)?.[0];
-  // Drop the `& '` opener and the closing quote, then undo the doubling.
-  return quoted ? quoted.slice(3, -1).replaceAll("''", "'") : execute;
+  return quoted ? powerShellUnquote(quoted.slice('& '.length)) : execute;
 }
 
 /** Windows PowerShell 5.1 serialises the state enum as a number; PowerShell 7 as a name. */

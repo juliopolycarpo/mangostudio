@@ -469,7 +469,7 @@ describe('stagedRuntimeAsset', () => {
     expect(staged?.verify).toContain('releases/download/v1.2.3/SHA256SUMS');
     // The published line names the asset; `sha256sum -c` needs the path this
     // hub actually wrote, so the command has to substitute one for the other.
-    expect(staged?.verify).toContain(`{print $1"  ${staged?.path}"}`);
+    expect(staged?.verify).toEndWith(`)" ${staged?.path} | sha256sum -c -`);
     expect(staged?.verify).toContain('sha256sum -c -');
     expect(staged?.present).toBe(true);
   });
@@ -519,7 +519,7 @@ describe('stagedRuntimeAsset', () => {
     expect(staged?.path).toBe(
       '/home/u/.mango/runtime-cache/1.2.3/mangostudio-1.2.3-linux-x64.tar.gz'
     );
-    expect(staged?.verify).toContain(`{print $1"  ${staged?.path}"}`);
+    expect(staged?.verify).toEndWith(`)" ${staged?.path} | sha256sum -c -`);
   });
 
   // A Windows hub's cache dir is already backslash-shaped; appending the asset
@@ -559,7 +559,7 @@ describe('stagedRuntimeAsset', () => {
       pinnedDigest: 'deadbeef',
     });
 
-    expect(staged?.verify).toBe(`echo "deadbeef  ${staged?.path}" | sha256sum -c -`);
+    expect(staged?.verify).toBe(`echo 'deadbeef  ${staged?.path}' | sha256sum -c -`);
     expect(staged?.verify).not.toContain('curl');
     expect(staged?.verify).not.toContain('SHA256SUMS');
   });
@@ -580,6 +580,28 @@ describe('stagedRuntimeAsset', () => {
     expect(staged?.verify).not.toContain('curl.exe');
     expect(staged?.verify).not.toContain('SHA256SUMS');
   });
+
+  it.each([undefined, 'deadbeef'])(
+    'names a path with shell characters exactly as it is (pinned digest: %p)',
+    (pinnedDigest) => {
+      const verifyIn = (home: string, hostPlatform: NodeJS.Platform) =>
+        stagedRuntimeAsset({
+          version: '1.2.3',
+          platformHint: 'linux-x64',
+          cacheDir: () => home,
+          hostPlatform,
+          present: true,
+          pinnedDigest,
+        })?.verify;
+
+      expect(verifyIn('C:\\Users\\a$b D’Angelo', 'win32')).toContain(
+        "Get-FileHash -LiteralPath 'C:\\Users\\a$b D’’Angelo\\mangostudio-runtime-1.2.3-linux-x64'"
+      );
+      expect(verifyIn('/home/a$b', 'linux')).toMatch(
+        /'(deadbeef {2})?\/home\/a\$b\/mangostudio-runtime-1\.2\.3-linux-x64' \| sha256sum -c -$/
+      );
+    }
+  );
 
   // A guess is fine for a command somebody reads before running. It is not fine
   // for a path this card claims already holds verified bytes.

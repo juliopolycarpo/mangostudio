@@ -346,6 +346,19 @@ describe('programFromTaskAction', () => {
     );
     expect(programFromTaskAction('C:\\other.exe', null)).toBe('C:\\other.exe');
   });
+
+  it('reads back a program under a folder with a typographic apostrophe', () => {
+    const program = 'C:\\Users\\D’Angelo\\example.exe';
+    const script = renderScheduledTaskInstallScript('Example Unit', {
+      description: 'x',
+      argv: [program, 'serve'],
+      workingDirectory: 'C:\\Users\\D’Angelo',
+    });
+    const args = script.match(/-Argument '([^']+)'/)?.[1] ?? '';
+
+    expect(programFromTaskAction('powershell.exe', args)).toBe(program);
+    expect(script).toContain("-WorkingDirectory 'C:\\Users\\D’’Angelo'");
+  });
 });
 
 describe('execPathFromUnitBody', () => {

@@ -27,6 +27,8 @@ use std::path::{Path, PathBuf};
 
 use mangostudio_runtime_contract::manifest::RuntimeShellKind;
 
+use crate::powershell::ps_quote;
+
 const SHIM_DIR_PREFIX: &str = "mangostudio-shell-";
 const SHIM_DIR_ATTEMPTS: usize = 16;
 
@@ -224,9 +226,11 @@ fn zshenv_shim(original_zdotdir: Option<&str>, pin: &str) -> String {
 
 /// The PowerShell command that prepends the pinned directories to `$env:PATH`.
 fn powershell_pin_script(pinned: &[String], separator: &str) -> String {
-    let prefix = pinned.join(separator).replace('\'', "''");
-    let separator = separator.replace('\'', "''");
-    format!("$env:PATH = '{prefix}' + '{separator}' + $env:PATH")
+    format!(
+        "$env:PATH = {} + {} + $env:PATH",
+        ps_quote(&pinned.join(separator)),
+        ps_quote(separator)
+    )
 }
 
 #[cfg(test)]
