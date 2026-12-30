@@ -1358,6 +1358,8 @@ function Invoke-Uninstall([string]$InstallRoot, [string]$BinDir) {
     # Listed again, for the versions just renamed.
     Get-ChildItem -LiteralPath $InstallRoot -Force |
       Where-Object { $_.Name -match '^\.((install|staging|rollback|launcher-staging|launcher-trash)-\d+\.\d+\.\d+.*|launcher-\d+\.\d+\.\d+.*\.lock)$|^install-origin\.json\.tmp\.\d+$' } |
+      # The renamed versions last: without a record, they are how the next run finds an install.
+      Sort-Object { $_.Name -like '.rollback-*' } |
       ForEach-Object {
         $path = $_.FullName
         try {

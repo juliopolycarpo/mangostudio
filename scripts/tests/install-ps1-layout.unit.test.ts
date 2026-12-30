@@ -770,6 +770,23 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
       }, 30000);
     }
 
+    test(`a held scratch entry does not hide an unfinished -Uninstall from the next one (${powershell})`, () => {
+      const { l, uninstall } = withHeldReadme();
+      rmSync(join(l.rootLinux, 'install-origin.json'));
+      const staging = '.staging-0.2.0-1234';
+      mkdirSync(join(l.rootLinux, staging));
+      writeFileSync(join(l.rootLinux, staging, 'part'), 'part');
+      const hold = `$held = [System.IO.File]::Open(${psQuote(`${l.root}\\${staging}\\part`)}, 'Open', 'Read', 'Read')`;
+
+      const result = uninstallTwice(l, hold, uninstall);
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      const [first, second] = result.stdout.split('second run');
+      expect(first).toContain('failed: cannot remove');
+      expect(second).not.toContain('No MangoStudio install found');
+      expect(existsSync(l.rootLinux), `expected ${l.root} removed | received: kept`).toBe(false);
+    }, 30000);
+
     test(`a failed -Uninstall records no version for a later run to delete (${powershell})`, () => {
       const { l, hold, uninstall } = withHeldReadme();
       addVersion(l, '0.1.0');
