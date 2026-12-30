@@ -13,11 +13,11 @@ use regex::Regex;
 use super::BoxFuture;
 use super::lts_policy::{NodeReleaseSchedule, normalize_node_version, parse_exact_node_version};
 use super::path_env::{PathEnv, join_path};
-use super::types::{ManagedVersion, VersionManagerId, VersionManagerStatus};
+use super::types::{VersionManagerId, VersionManagerStatus};
 use super::version_manager_support::{
-    InstalledVersion, ManagedVersionFileSystem, ManagedVersionListOptions,
-    create_managed_version_findings, find_current_version, list_optional_directory,
-    prefer_newer_version, read_managed_versions, to_managed_versions,
+    InstalledVersion, ManagedVersionFileSystem, ManagedVersionListOptions, absent_manager_status,
+    find_current_version, installed_manager_status, list_optional_directory, prefer_newer_version,
+    read_managed_versions,
 };
 
 /// nvm's own filesystem seam: [`ManagedVersionFileSystem`] plus reading a
@@ -278,20 +278,10 @@ pub async fn detect_nvm(
     options: NvmDetectionOptions<'_>,
 ) -> VersionManagerStatus {
     let Some(root) = resolve_nvm_root(fs.as_ref(), path_env).await else {
-        return VersionManagerStatus {
-            id: VersionManagerId::Nvm,
-            installed: false,
-            root: None,
-            manager_version: None,
-            versions: Vec::new(),
-            default_alias: None,
-            default_version: None,
-            current_version: None,
-            findings: vec![super::types::RuntimeFinding::absent_manager(
-                "nvm",
-                !path_env.is_windows() && path_env.non_blank_var("NVM_DIR").is_some(),
-            )],
-        };
+        return absent_manager_status(
+            VersionManagerId::Nvm,
+            !path_env.is_windows() && path_env.non_blank_var("NVM_DIR").is_some(),
+        );
     };
 
     let nvm_sh_path = join_path(&path_env.platform, &[&root, "nvm.sh"]);
@@ -340,30 +330,17 @@ pub async fn detect_nvm(
         now: options.now,
         latest_by_major,
         live_data_available: options.live_data_available,
-        default_version: default_version.clone(),
-        current_version: current_version.clone(),
-    };
-    let versions: Vec<ManagedVersion> = to_managed_versions(&installed_versions, &managed_options);
-
-    let findings = create_managed_version_findings(
-        VersionManagerId::Nvm,
-        default_alias.as_deref(),
-        default_version.as_deref(),
-        current_version.as_deref(),
-        &versions,
-    );
-
-    VersionManagerStatus {
-        id: VersionManagerId::Nvm,
-        installed: true,
-        root: Some(root),
-        manager_version,
-        versions,
-        default_alias,
         default_version,
         current_version,
-        findings,
-    }
+    };
+    installed_manager_status(
+        VersionManagerId::Nvm,
+        root,
+        manager_version,
+        default_alias,
+        &installed_versions,
+        managed_options,
+    )
 }
 
 #[cfg(test)]

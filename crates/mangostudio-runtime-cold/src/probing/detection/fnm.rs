@@ -12,11 +12,10 @@ use regex::Regex;
 use super::binary_scan::windows_default_fnm_dir;
 use super::lts_policy::NodeReleaseSchedule;
 use super::path_env::{PathEnv, join_path};
-use super::types::{ManagedVersion, VersionManagerId, VersionManagerStatus};
+use super::types::{VersionManagerId, VersionManagerStatus};
 use super::version_manager_support::{
-    InstalledVersion, ManagedVersionFileSystem, ManagedVersionListOptions,
-    create_managed_version_findings, find_current_version, prefer_newer_version,
-    read_managed_versions, to_managed_versions,
+    InstalledVersion, ManagedVersionFileSystem, ManagedVersionListOptions, absent_manager_status,
+    find_current_version, installed_manager_status, prefer_newer_version, read_managed_versions,
 };
 
 /// fnm never reads a file as text — its aliases are symlinks, not
@@ -194,20 +193,10 @@ pub async fn detect_fnm(
     options: FnmDetectionOptions<'_>,
 ) -> VersionManagerStatus {
     let Some(root) = resolve_fnm_root(fs.as_ref(), path_env).await else {
-        return VersionManagerStatus {
-            id: VersionManagerId::Fnm,
-            installed: false,
-            root: None,
-            manager_version: None,
-            versions: Vec::new(),
-            default_alias: None,
-            default_version: None,
-            current_version: None,
-            findings: vec![super::types::RuntimeFinding::absent_manager(
-                "fnm",
-                path_env.non_blank_var("FNM_DIR").is_some(),
-            )],
-        };
+        return absent_manager_status(
+            VersionManagerId::Fnm,
+            path_env.non_blank_var("FNM_DIR").is_some(),
+        );
     };
 
     let (default_version, installed_versions) = tokio::join!(
@@ -234,31 +223,18 @@ pub async fn detect_fnm(
         latest_by_major,
         live_data_available: options.live_data_available,
         default_version: default_version.clone(),
-        current_version: current_version.clone(),
+        current_version,
     };
-    let versions: Vec<ManagedVersion> = to_managed_versions(&installed_versions, &managed_options);
-
     // The alias and the version it resolves to are always the same string
     // — see `resolve_default_version`.
-    let findings = create_managed_version_findings(
+    installed_manager_status(
         VersionManagerId::Fnm,
-        default_version.as_deref(),
-        default_version.as_deref(),
-        current_version.as_deref(),
-        &versions,
-    );
-
-    VersionManagerStatus {
-        id: VersionManagerId::Fnm,
-        installed: true,
-        root: Some(root),
-        manager_version: options.manager_version,
-        versions,
-        default_alias: default_version.clone(),
+        root,
+        options.manager_version,
         default_version,
-        current_version,
-        findings,
-    }
+        &installed_versions,
+        managed_options,
+    )
 }
 
 #[cfg(test)]
