@@ -139,6 +139,17 @@ async function smokeService(hub: string): Promise<void> {
     }
     await run('service', 'stop');
     await eventually(`hub ${current} stopped`, () => !isAlive(current));
+    // A hub that is still starting is on no record yet, and must not come up after the stop.
+    await run('service', 'start');
+    await Bun.sleep(300);
+    await run('service', 'stop');
+    await Bun.sleep(10_000);
+    if (recordedPid() !== null) {
+      throw new Error(
+        `Service smoke: expected no hub 10 s after a stop during its start | received: recorded pid ${recordedPid()}`
+      );
+    }
+    console.log('  ✅ stop during the start');
     await run('service', 'start');
     const started = await nextHub(null);
     await run('service', 'install', `localhost:${PORT}`);

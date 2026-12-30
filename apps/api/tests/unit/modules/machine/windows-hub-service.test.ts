@@ -8,6 +8,7 @@ import { FakeProcessController } from '../../../support/mocks/fake-process-contr
 import { FakeServiceManager } from '../../../support/mocks/fake-service-manager';
 
 const HUB_PID = 42;
+const RUNNER_PID = 40;
 const HUB: ServerState = {
   pid: HUB_PID,
   port: 3001,
@@ -23,12 +24,14 @@ function leftoverHub(
   options: {
     state?: ServerState | null;
     stuck?: boolean;
-    /** Until when the hub is starting: nothing is on record before. */
-    recordedAt?: number;
+    /** Hubs the task started that are not on record: starting, or waiting for their predecessor. */
+    unrecorded?: number[];
+    /** A pid that another process holds once the recorded hub has left. */
+    reusedMeanwhile?: number;
   } = {}
 ) {
   const task = new FakeServiceManager();
-  const controller = new FakeProcessController([HUB_PID]);
+  const controller = new FakeProcessController([HUB_PID, ...(options.unrecorded ?? [])]);
   const events: string[] = [];
   let state = options.state === undefined ? HUB : options.state;
   let now = 0;
@@ -39,14 +42,22 @@ function leftoverHub(
       now += ms;
       return Promise.resolve();
     },
-    readState: () => Promise.resolve(now >= (options.recordedAt ?? 0) ? state : null),
+    readState: () => Promise.resolve(state),
     removeState: () => {
       state = null;
       return Promise.resolve();
     },
+    taskRunners: () => Promise.resolve(options.unrecorded ? [RUNNER_PID] : []),
+    hubsUnder: (runners) => {
+      events.push(`${task.calls.at(-1)}, then look under ${runners.join()}`);
+      return Promise.resolve(options.unrecorded ?? []);
+    },
     requestShutdown: (asked) => {
       events.push(`${task.calls.at(-1)}, then ask ${asked.pid}`);
       if (!options.stuck) controller.die(asked.pid);
+      if (options.reusedMeanwhile) {
+        controller.startTokenOf(options.reusedMeanwhile, 'another-process');
+      }
       return Promise.resolve({ accepted: true });
     },
   });
@@ -98,20 +109,25 @@ describe('endHubWithTask', () => {
     expect(controller.terminated).toEqual([HUB_PID]);
   });
 
-  it('waits for a hub that is still starting, so that it does not outlive its task', async () => {
-    const { service, task, controller, events } = leftoverHub({ recordedAt: 3_000 });
-    task.setStatus({ installed: true, running: true });
+  it('ends a hub that is still starting, which is on no record yet', async () => {
+    const { service, controller, events } = leftoverHub({ state: null, unrecorded: [43] });
     await service.stop();
-    expect(events).toEqual([`stop, then ask ${HUB_PID}`]);
-    expect(controller.isAlive(HUB_PID)).toBe(false);
+    // Looked for once the task can start no more.
+    expect(events).toEqual([`stop, then look under ${RUNNER_PID}`]);
+    expect(controller.killed).toEqual([43]);
   });
 
-  it('stops a task whose hub never records itself', async () => {
-    const { service, task, now } = leftoverHub({ state: null });
-    task.setStatus({ installed: true, running: true });
+  it('ends a successor that waits for the recorded hub, after that one has left by itself', async () => {
+    const { service, controller, events } = leftoverHub({ unrecorded: [HUB_PID, 43] });
     await service.stop();
-    expect(task.calls).toEqual(['status', 'stop']);
-    expect(now()).toBe(20_000);
+    expect(events.at(-1)).toBe(`stop, then ask ${HUB_PID}`);
+    expect(controller.killed).toEqual([43]);
+  });
+
+  it('spares a process that has taken the pid of a hub since', async () => {
+    const { service, controller } = leftoverHub({ unrecorded: [43], reusedMeanwhile: 43 });
+    await service.stop();
+    expect(controller.killed).toEqual([]);
   });
 
   it('names a hub that does not stop as a failed restart, not as a failed move', async () => {

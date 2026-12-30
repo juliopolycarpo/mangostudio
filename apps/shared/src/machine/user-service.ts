@@ -604,8 +604,9 @@ function renderScheduledTaskSetArgumentsScript(taskName: string, taskArguments: 
  * preamble silences the progress records (a cold start emits "Preparing modules for first
  * use."); the error records cannot be silenced on 5.1, so `run` decodes them. It shares the
  * script's first line, so error positions keep their line numbers.
+ * // Usage: await deps.exec(powershellArgv('Get-Date'))
  */
-function powershellArgv(script: string): string[] {
+export function powershellArgv(script: string): string[] {
   return [
     'powershell.exe',
     '-NoProfile',

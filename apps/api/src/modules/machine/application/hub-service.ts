@@ -9,6 +9,7 @@ import { join } from 'node:path';
 
 import {
   createUserServiceManager,
+  defaultUserServiceExecDeps,
   RestartRetargetedError,
   type UserServiceDefinition,
   type UserServiceExecDeps,
@@ -41,7 +42,7 @@ import {
   resolveHubExecutable,
 } from '../domain/hub-executable';
 import { HUB_SERVICE_IDENTITY } from '../domain/hub-service-identity';
-import { endHubWithTask } from './windows-hub-service';
+import { defaultWindowsHubServiceDeps, endHubWithTask } from './windows-hub-service';
 
 /**
  * Configuration this hub may hold in its environment that a unit must still not
@@ -375,5 +376,8 @@ export function createHubServiceManager(deps?: UserServiceExecDeps): UserService
   const manager = createUserServiceManager(HUB_SERVICE_IDENTITY, deps, {
     retargetHelperDir: getRunDir(),
   });
-  return (deps?.platform ?? process.platform) === 'win32' ? endHubWithTask(manager) : manager;
+  const { exec, platform } = deps ?? defaultUserServiceExecDeps();
+  return platform === 'win32'
+    ? endHubWithTask(manager, defaultWindowsHubServiceDeps(exec))
+    : manager;
 }
