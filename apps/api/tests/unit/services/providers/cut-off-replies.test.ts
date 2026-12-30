@@ -38,6 +38,7 @@ import { insertTestUser } from '../../../support/factories';
 import { collectAgentEvents } from '../../../support/providers/agent-event-collector';
 import { createFakeCutOffSseFetch } from '../../../support/providers/fake-cut-off-sse';
 import {
+  completedInteractionEvent,
   createdInteractionEvent,
   createFakeGeminiInteractionsClient,
   functionCallDeltaEvent,
@@ -432,6 +433,32 @@ describe('a cut-off Gemini interaction', () => {
     expect(await collectAgentEvents(run(reply()))).toEqual([
       { type: 'assistant_text_delta', text: 'Partial' },
       { type: 'turn_error', error: CUT_OFF },
+    ]);
+  });
+
+  // The SDK continues such an interaction in another request, in the same stream.
+  const firstHop = () => reply(completedInteractionEvent('int_cut', 12, 'requires_continuation'));
+
+  it('fails a reply cut off between the hops of a continued interaction', async () => {
+    expect(await collectAgentEvents(run(firstHop()))).toEqual([
+      { type: 'assistant_text_delta', text: 'Partial' },
+      { type: 'turn_error', error: CUT_OFF },
+    ]);
+  });
+
+  it('finishes a continued interaction whose last hop completed', async () => {
+    async function* bothHops() {
+      yield* firstHop();
+      yield* createdInteractionEvent('int_cut');
+      yield* textDeltaEvent(' reply');
+      yield* completedInteractionEvent('int_cut');
+    }
+
+    const events = await collectAgentEvents(run(bothHops()));
+    expect(events.map(({ type }) => type)).toEqual([
+      'assistant_text_delta',
+      'assistant_text_delta',
+      'turn_completed',
     ]);
   });
 

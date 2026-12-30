@@ -141,7 +141,6 @@ export function createGeminiInteractionAccumulator(
           completed = event.interaction.status !== 'requires_continuation';
           return [];
         case 'interaction.created':
-          completed = false;
           noteStatus(event.interaction.status);
           interactionId = event.interaction.id;
           return [];
