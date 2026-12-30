@@ -232,6 +232,17 @@ describe('runService install', () => {
     expect(d.manager.calls).toEqual(['install', 'restart']);
   });
 
+  it('does not restart the job that a launchd install has just replaced', async () => {
+    const d = baseDeps({
+      platform: 'darwin',
+      controller: new FakeProcessController([42]),
+      readState: () => Promise.resolve({ ...STATE, service: 'com.mangostudio.hub' }),
+    });
+    await runService({ action: 'install', json: false }, d);
+    // launchd would hold a second start back for its 30 s throttle.
+    expect(d.manager.calls).toEqual(['install']);
+  });
+
   it('prints the resolver note when the unit cannot point at a launcher', async () => {
     const d = baseDeps({
       executable: () => ({

@@ -147,7 +147,8 @@ async function install(args: ServiceArgs, unit: string, d: Required<ServiceDeps>
   // The unit has started, and its `serve` waits on whatever still holds the
   // state file rather than refusing, so the hand-over happens now.
   if (predecessor?.service) {
-    await d.manager.restart();
+    // On launchd the install has already replaced the job.
+    if (d.platform !== 'darwin') await d.manager.restart();
   } else if (predecessor) {
     await stopPredecessor(d, predecessor, unit);
   }

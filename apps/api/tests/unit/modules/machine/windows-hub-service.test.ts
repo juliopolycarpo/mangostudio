@@ -1,0 +1,211 @@
+import { describe, expect, it } from 'bun:test';
+
+import { RestartRetargetedError } from '@mangostudio/shared/machine/service';
+
+import type { ServerState } from '../../../../src/lib/server-state';
+import { endHubWithTask } from '../../../../src/modules/machine/application/windows-hub-service';
+import { FakeProcessController } from '../../../support/mocks/fake-process-controller';
+import { FakeServiceManager } from '../../../support/mocks/fake-service-manager';
+
+const HUB_PID = 42;
+const RUNNER_PID = 40;
+const HUB: ServerState = {
+  pid: HUB_PID,
+  port: 3001,
+  host: '127.0.0.1',
+  startedAt: 0,
+  logFile: 'C:\\Users\\me\\.mango\\logs\\service.log',
+  version: '0.1.1',
+  service: 'MangoStudio',
+};
+
+/** A task that is handled at once, and the hub it leaves running. */
+function leftoverHub(
+  options: {
+    state?: ServerState | null;
+    stuck?: boolean;
+    /** Hubs the task started that are not on record: starting, or waiting for their predecessor. */
+    unrecorded?: number[];
+    /** The state that a starting hub writes while the task is being handled. */
+    recordedMeanwhile?: ServerState;
+    listingFails?: boolean;
+    runnersFail?: boolean;
+  } = {}
+) {
+  const task = new FakeServiceManager();
+  const controller = new FakeProcessController([HUB_PID, ...(options.unrecorded ?? [])]);
+  const events: string[] = [];
+  const notices: string[] = [];
+  let state = options.state === undefined ? HUB : options.state;
+  let now = 0;
+  const when = () => (task.calls.length > 0 ? `after ${task.calls.at(-1)}` : 'before the task');
+  const service = endHubWithTask(task, {
+    controller,
+    now: () => now,
+    sleep: (ms) => {
+      now += ms;
+      return Promise.resolve();
+    },
+    readState: () => Promise.resolve(state),
+    notice: (message) => notices.push(message),
+    removeState: () => {
+      state = null;
+      return Promise.resolve();
+    },
+    taskRunners: () =>
+      options.runnersFail
+        ? Promise.reject(new Error('no WMI'))
+        : Promise.resolve(options.unrecorded ? [RUNNER_PID] : []),
+    hubsUnder: (runners) => {
+      events.push(`look under ${runners.join()} ${when()}`);
+      state = options.recordedMeanwhile ?? state;
+      return options.listingFails
+        ? Promise.reject(new Error('no WMI'))
+        : Promise.resolve(options.unrecorded ?? []);
+    },
+    requestShutdown: (asked) => {
+      events.push(`ask ${asked.pid} ${when()}`);
+      if (!options.stuck) controller.die(asked.pid);
+      return Promise.resolve({ accepted: true });
+    },
+  });
+  return { notices, service, task, controller, events, now: () => now };
+}
+
+describe('endHubWithTask', () => {
+  const ACTIONS = [
+    ['stop', (service: ReturnType<typeof endHubWithTask>) => service.stop()],
+    ['uninstall', (service: ReturnType<typeof endHubWithTask>) => service.uninstall()],
+    ['restart', (service: ReturnType<typeof endHubWithTask>) => service.restart()],
+    [
+      'restartRetargeted',
+      (service: ReturnType<typeof endHubWithTask>) => service.restartRetargeted('C:\\new.exe'),
+    ],
+  ] as const;
+
+  for (const [action, act] of ACTIONS) {
+    it(`${action} lets the hub leave before it handles the task`, async () => {
+      const { service, controller, events } = leftoverHub();
+      await act(service);
+      expect(events).toEqual([`ask ${HUB_PID} before the task`]);
+      expect(controller.isAlive(HUB_PID)).toBe(false);
+    });
+  }
+
+  it('leaves a hub that was not started by the service alone', async () => {
+    const { service: _service, ...detached } = HUB;
+    const { service, controller, events } = leftoverHub({ state: detached });
+    await service.stop();
+    expect(events).toEqual([]);
+    expect(controller.isAlive(HUB_PID)).toBe(true);
+  });
+
+  it('sends nothing when there is no hub, or its pid now belongs to another process', async () => {
+    const none = leftoverHub({ state: null });
+    await none.service.stop();
+    expect(none.events).toEqual([]);
+
+    const recycled = leftoverHub({ state: { ...HUB, startToken: 'another-process' } });
+    await recycled.service.stop();
+    expect(recycled.events).toEqual([]);
+    expect(recycled.controller.terminated).toEqual([]);
+  });
+
+  it('reports a hub that outlives its stop instead of a success', async () => {
+    const { service, controller } = leftoverHub({ stuck: true });
+    await expect(service.stop()).rejects.toThrow(`its hub (PID ${HUB_PID}) did not stop`);
+    expect(controller.terminated).toEqual([HUB_PID]);
+  });
+
+  it('ends a hub that is still starting, which is on no record yet', async () => {
+    const { service, controller, events } = leftoverHub({ state: null, unrecorded: [43] });
+    await service.stop();
+    // Looked for once the task can start no more.
+    expect(events).toEqual([`look under ${RUNNER_PID} after stop`]);
+    expect(controller.killed).toEqual([43]);
+  });
+
+  it('ends a successor that waited for the recorded hub', async () => {
+    const { service, controller, events } = leftoverHub({ unrecorded: [43] });
+    await service.restart();
+    expect(events).toEqual([
+      `ask ${HUB_PID} before the task`,
+      `look under ${RUNNER_PID} after restart`,
+    ]);
+    expect(controller.killed).toEqual([43]);
+  });
+
+  it('ends a waiting successor before a hub that did not leave, so it cannot take the port', async () => {
+    const { service, controller } = leftoverHub({ unrecorded: [HUB_PID, 43], stuck: true });
+    await expect(service.restart()).rejects.toThrow('did not stop');
+    expect(controller.killed).toEqual([43]);
+    expect(controller.terminated).toEqual([HUB_PID]);
+  });
+
+  it('lets a hub that began to serve meanwhile leave by itself', async () => {
+    const { service, controller, events } = leftoverHub({
+      state: null,
+      unrecorded: [41, HUB_PID],
+      recordedMeanwhile: HUB,
+    });
+    await service.stop();
+    expect(events.at(-1)).toBe(`ask ${HUB_PID} after stop`);
+    expect(controller.killed).toEqual([41]);
+  });
+
+  it('does not touch the successor that a restart has just started', async () => {
+    const { service, controller, events } = leftoverHub({
+      unrecorded: [],
+      recordedMeanwhile: { ...HUB, pid: 44 },
+    });
+    await service.restart();
+    expect(events.join()).not.toContain('44');
+    expect(controller.killed).toEqual([]);
+  });
+
+  it('ends the recorded hub even when the others cannot be listed, and says so', async () => {
+    const { service, controller } = leftoverHub({ unrecorded: [43], listingFails: true });
+    await expect(service.stop()).rejects.toThrow('no WMI');
+    expect(controller.isAlive(HUB_PID)).toBe(false);
+  });
+
+  it('names a hub that does not stop as a failed restart, not as a failed move', async () => {
+    const { service } = leftoverHub({ stuck: true });
+    const failure = await service.restartRetargeted('C:\\new.exe').catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RestartRetargetedError);
+    expect(failure).toMatchObject({ phase: 'restart', unitMoved: true });
+  });
+
+  it('says once that a hub is ended with work unfinished', async () => {
+    const { service, notices } = leftoverHub({ stuck: true });
+    await service.stop().catch(() => undefined);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain(`(PID ${HUB_PID}) did not shut down by itself: it did not exit`);
+  });
+
+  it('says that a hub is ended which began to serve meanwhile and does not leave', async () => {
+    const { service, notices } = leftoverHub({
+      state: null,
+      unrecorded: [HUB_PID],
+      recordedMeanwhile: HUB,
+      stuck: true,
+    });
+    await service.stop().catch(() => undefined);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain(`${HUB_PID}`);
+  });
+
+  it('reports a task that could not be handled', async () => {
+    const { service, task } = leftoverHub();
+    task.failWith = new Error('Access is denied');
+    await expect(service.restart()).rejects.toThrow('Access is denied');
+  });
+
+  it('touches neither the task nor the hub when the processes cannot be listed', async () => {
+    const { service, task, controller, events } = leftoverHub({ runnersFail: true });
+    await expect(service.stop()).rejects.toThrow('no WMI');
+    expect(task.calls).toEqual([]);
+    expect(events).toEqual([]);
+    expect(controller.isAlive(HUB_PID)).toBe(true);
+  });
+});
