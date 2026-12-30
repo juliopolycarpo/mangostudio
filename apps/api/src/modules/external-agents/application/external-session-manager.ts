@@ -116,10 +116,10 @@ const CLOSE_WAIT_MS = 10_000;
 const CAPACITY_RETRY_MS = 42_000;
 const CAPACITY_RETRY_INTERVAL_MS = 1_000;
 /**
- * The same wait while the hub is stopping. `requestShutdown` gives the whole stop 15 s, up to 7 s of it
- * for running replies, and the
- * runtime reaps its children on its own when the hub's connection ends, so a close the hub
- * cannot confirm in this time is left to it.
+ * The same wait while the hub is stopping, for a close and for an open still in flight.
+ * `requestShutdown` gives the whole stop 15 s, up to 7 s of it for running replies, and the
+ * runtime reaps its children on its own when the hub's connection ends, so what the hub cannot
+ * confirm in this time is left to it.
  */
 const SHUTDOWN_CLOSE_WAIT_MS = 5_000;
 
@@ -185,6 +185,21 @@ function untilStopped<T>(
     signal.addEventListener('abort', onAbort, { once: true });
     pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
   });
+}
+
+/** Resolves once `pending` settles either way, or after `waitMs`, whichever comes first. */
+async function settledWithin(pending: Promise<unknown>, waitMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    pending.then(
+      () => undefined,
+      () => undefined
+    ),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, waitMs);
+    }),
+  ]);
+  clearTimeout(timer);
 }
 
 /**
@@ -455,6 +470,8 @@ export interface ExternalSessionManagerOptions {
   readonly capacityRetryMs?: number;
   /** Pause between those retries. Defaults to one second. */
   readonly capacityRetryIntervalMs?: number;
+  /** How long shutdown waits on a close or an open. Defaults to {@link SHUTDOWN_CLOSE_WAIT_MS}. */
+  readonly shutdownCloseWaitMs?: number;
 }
 
 interface OpenedSession {
@@ -505,6 +522,7 @@ export function createExternalSessionManager(
   const callTimeoutMs = options.callTimeoutMs ?? CALL_TIMEOUT_MS;
   const capacityRetryMs = options.capacityRetryMs ?? CAPACITY_RETRY_MS;
   const capacityRetryIntervalMs = options.capacityRetryIntervalMs ?? CAPACITY_RETRY_INTERVAL_MS;
+  const shutdownCloseWaitMs = options.shutdownCloseWaitMs ?? SHUTDOWN_CLOSE_WAIT_MS;
 
   const sessions = new Map<string, SessionRecord>();
   const holds = new Map<
@@ -748,15 +766,19 @@ export function createExternalSessionManager(
     reapGenerations.set(chatId, (reapGenerations.get(chatId) ?? 0) + 1);
     const record = teardown(chatId, reason);
     notifyHolds(chatId, reason, explicit);
-    if (!keepContinuation) {
-      withdrawalGenerations.set(chatId, (withdrawalGenerations.get(chatId) ?? 0) + 1);
-      // The lease goes with the pointer it protects. Keeping it would leave the
-      // vendor session unadoptable by anyone until it expired, on behalf of a
-      // chat that is no longer attached to it.
-      await deleteContinuation(chatId, resolveDb());
-      await releaseAdoptionLease(chatId, resolveDb());
+    try {
+      if (!keepContinuation) {
+        withdrawalGenerations.set(chatId, (withdrawalGenerations.get(chatId) ?? 0) + 1);
+        // The lease goes with the pointer it protects. Keeping it would leave the
+        // vendor session unadoptable by anyone until it expired, on behalf of a
+        // chat that is no longer attached to it.
+        await deleteContinuation(chatId, resolveDb());
+        await releaseAdoptionLease(chatId, resolveDb());
+      }
+    } finally {
+      // The record is already gone, so nothing else could ever close this session.
+      if (record) await closeRemote(record, waitMs);
     }
-    if (record) await closeRemote(record, waitMs);
   }
 
   function isHeldByChatOtherThan(
@@ -1019,6 +1041,9 @@ export function createExternalSessionManager(
       // workspace or account that justified it. The stored row is the open's to replace, and what
       // tells it that a conversation was left behind.
       await reap(input.chatId, 'session-lost', true);
+      // Shutdown may have landed during that close, and an open started now would read the
+      // generation its reap already bumped and register.
+      if (shuttingDown) throw new ExternalSessionReapedError(input.chatId);
     }
     return openSession(input);
   }
@@ -1118,13 +1143,19 @@ export function createExternalSessionManager(
       // once per chat while later vendor processes have not been asked to stop.
       // Settled, not raced: a reap that rejects must not return control while the
       // others still run, because shutdown closes the database right after this.
-      const results = await Promise.allSettled(
+      // An open still in flight closes what it started once it sees the reap; waiting for it
+      // lets that close go out while the connection and the database are still up.
+      const opens = [...opening.values()].map(({ promise }) =>
+        settledWithin(promise, shutdownCloseWaitMs)
+      );
+      const results = await Promise.allSettled([
         // Shutdown keeps continuation: the vendor conversation is still the one
         // this chat resumes when the hub comes back.
-        [...new Set([...sessions.keys(), ...holds.keys()])].map((chatId) =>
-          reap(chatId, reason, true, false, SHUTDOWN_CLOSE_WAIT_MS)
-        )
-      );
+        ...[...new Set([...sessions.keys(), ...holds.keys(), ...opening.keys()])].map((chatId) =>
+          reap(chatId, reason, true, false, shutdownCloseWaitMs)
+        ),
+        ...opens,
+      ]);
       const failures = results.flatMap((result) =>
         result.status === 'rejected' ? [result.reason as unknown] : []
       );
