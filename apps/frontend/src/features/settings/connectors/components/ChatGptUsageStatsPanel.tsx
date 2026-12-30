@@ -1,11 +1,10 @@
 import type { ChatGptUsageStats } from '@mangostudio/shared/connectors';
 import type { Locale, Messages } from '@mangostudio/shared/i18n';
 import { useQuery } from '@tanstack/react-query';
-import { BarChart3, RefreshCw } from 'lucide-react';
+import { BarChart3 } from 'lucide-react';
 import { useMemo } from 'react';
 
-import { Button } from '@/components/ui/Button';
-import { Callout } from '@/components/ui/Callout';
+import { SettingsLoadError } from '@/components/settings/SettingsStates';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { Spinner } from '@/components/ui/Spinner';
 import { settingsMessages } from '@/features/settings/settings-i18n';
@@ -208,17 +207,11 @@ export function ChatGptUsageStatsPanel({ connectorId }: { connectorId: string })
       </MicroLabel>
 
       {statsQuery.isError ? (
-        <Callout
-          tone="danger"
-          action={
-            <Button variant="subtle" size="sm" onClick={() => void statsQuery.refetch()}>
-              <RefreshCw size={ICON_SM} />
-              {t.common.retry}
-            </Button>
-          }
-        >
-          {s.failedToLoad}
-        </Callout>
+        <SettingsLoadError
+          message={s.failedToLoad}
+          onRetry={() => void statsQuery.refetch()}
+          retrying={statsQuery.isFetching}
+        />
       ) : null}
       {statsQuery.isLoading ? (
         <div
