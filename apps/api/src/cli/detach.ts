@@ -8,6 +8,7 @@ import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
+import { powerShellQuote } from '@mangostudio/shared/environments/values';
 import { HIDDEN_WINDOW } from '@mangostudio/shared/process';
 
 import { getConfig, RUNTIME_CONFIG_ENV_KEYS } from '../lib/config';
@@ -478,11 +479,6 @@ export interface SpawnDetachedWaiterInput {
    * process's environment, never on a command line.
    */
   readonly hiddenFromManager?: readonly string[];
-}
-
-/** Single-quotes a PowerShell string literal, doubling any embedded quote. */
-function powerShellQuote(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
 }
 
 /** `& 'program' 'arg'… *>> 'log'`: run argv, appending every stream to the log. */

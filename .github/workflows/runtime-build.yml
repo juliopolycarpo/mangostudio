@@ -10,7 +10,8 @@ name: Runtime Build
 # image (gnu at the GLIBC_2.17 floor, musl static), darwin targets build with
 # Xcode on macOS, and both Windows targets build with MSVC on a Windows x64
 # runner (arm64 cross-compiled, since the image carries the ARM64 MSVC tools
-# and LLVM that ring's aarch64 assembly needs). `scripts/build-runtime.ts`
+# and LLVM that the aarch64 assembly of ring and AWS-LC needs).
+# `scripts/build-runtime.ts`
 # checks every binary's header, and asks each one this runner can execute for
 # its version.
 #

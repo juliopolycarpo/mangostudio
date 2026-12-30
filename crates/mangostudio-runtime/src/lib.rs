@@ -134,6 +134,7 @@ pub mod health;
 mod host_wiring_tests;
 mod install;
 mod library;
+mod powershell;
 pub mod release_stamp;
 mod slot_activation;
 pub mod supervisor;

@@ -1320,8 +1320,8 @@ describe('environment entity routes', () => {
       // archive where it actually landed.
       expect(reported[1]).toBe(
         process.platform === 'win32'
-          ? `if ((Get-FileHash "${archivePath}" -Algorithm SHA256).Hash -ne "${hash}") { throw 'checksum mismatch' } else { 'OK' }`
-          : `echo "${hash}  ${archivePath}" | sha256sum -c -`
+          ? `if ((Get-FileHash -LiteralPath '${archivePath}' -Algorithm SHA256).Hash -ne "${hash}") { throw 'checksum mismatch' } else { 'OK' }`
+          : `echo '${hash}  ${archivePath}' | sha256sum -c -`
       );
       // The raw runtime asset was never published for this platform, so nothing
       // the run reports may claim it is on disk.
