@@ -65,31 +65,17 @@ skip = [
   # by this workspace.
   { crate = "io-lifetimes@2.0.4", reason = "fs-set-times 0.20 (via cap-primitives 4) has not moved to io-lifetimes 3" },
 
-  # Our own Windows bindings and tokio's mio/socket2 use 0.61. ring 0.17's RNG
-  # shim remains on 0.52; the shipping lock also resolves the capability-filesystem
-  # stack's wider ranges to 0.52. A fresh graph selects 0.59 for fs-set-times/winx
-  # and 0.60 for io-extras instead. Their latest releases still cap those ranges:
-  # fs-set-times 0.20.3 uses >=0.52,<0.60; winx 0.36.4 uses >=0.52,<=0.59;
-  # io-extras 0.19.0 uses >=0.52,<=0.60, all through cap-primitives/cap-std 4.0.3.
-  # Exact package specs admit only these observed versions, never a future family.
+  # Our own Windows bindings and tokio's mio/socket2 use windows-sys 0.61. ring 0.17's RNG shim
+  # remains on 0.52, and the shipping lock also resolves the capability-filesystem stack's wider
+  # ranges to 0.52. A fresh graph selects 0.101 for that stack instead. Exact package specs admit
+  # only these observed versions, never a future family.
   { crate = "windows-sys@0.52.0", reason = "ring 0.17 RNG shim and the shipping fs-set-times/io-extras/winx resolution; the workspace uses 0.61" },
-  { crate = "windows-sys@0.59.0", reason = "fresh fs-set-times 0.20.3 and winx 0.36.4 through cap-primitives 4.0.3 cannot select windows-sys 0.61" },
-  { crate = "windows-sys@0.60.2", reason = "fresh io-extras 0.19.0 through cap-primitives/cap-std 4.0.3 cannot select windows-sys 0.61" },
+  { crate = "windows-sys@0.101.0", reason = "fresh fs-set-times/io-extras/winx through cap-primitives 4 select it; the workspace uses 0.61" },
 
-  # windows-sys 0.52/0.59 require windows-targets 0.52.6 and its architecture
-  # import libraries. Fresh io-extras' windows-sys 0.60 selects windows-targets
-  # 0.53.5 and import libraries 0.53.1, so the old 0.52 family also duplicates.
-  # Enumerate each exact old package instead of exempting either dependency tree;
-  # other versions and unrelated transitive duplicates still fail the bans gate.
-  { crate = "windows-targets@0.52.6", reason = "windows-sys 0.52/0.59 require this old target family alongside io-extras' windows-targets 0.53.5" },
-  { crate = "windows_aarch64_gnullvm@0.52.6", reason = "exact architecture import library of windows-targets 0.52.6; the fresh graph also needs 0.53.1" },
-  { crate = "windows_aarch64_msvc@0.52.6", reason = "exact architecture import library of windows-targets 0.52.6; the fresh graph also needs 0.53.1" },
-  { crate = "windows_i686_gnu@0.52.6", reason = "exact architecture import library of windows-targets 0.52.6; the fresh graph also needs 0.53.1" },
-  { crate = "windows_i686_gnullvm@0.52.6", reason = "exact architecture import library of windows-targets 0.52.6; the fresh graph also needs 0.53.1" },
-  { crate = "windows_i686_msvc@0.52.6", reason = "exact architecture import library of windows-targets 0.52.6; the fresh graph also needs 0.53.1" },
-  { crate = "windows_x86_64_gnu@0.52.6", reason = "exact architecture import library of windows-targets 0.52.6; the fresh graph also needs 0.53.1" },
-  { crate = "windows_x86_64_gnullvm@0.52.6", reason = "exact architecture import library of windows-targets 0.52.6; the fresh graph also needs 0.53.1" },
-  { crate = "windows_x86_64_msvc@0.52.6", reason = "exact architecture import library of windows-targets 0.52.6; the fresh graph also needs 0.53.1" },
+  # windows-link holds only the `link!` macro. tokio 1.55 takes 0.101 for its generated bindings,
+  # while windows-sys 0.61 stays on 0.2 and a fresh jni 0.22 takes 0.100.
+  { crate = "windows-link@0.2.1", reason = "windows-sys 0.61, parking_lot_core and jni 0.22.4 have not moved to windows-link 0.101" },
+  { crate = "windows-link@0.100.0", reason = "fresh jni 0.22.5 through rustls-platform-verifier has not moved to windows-link 0.101" },
 
   # getrandom has three majors in the graph because three unrelated dependency chains each pin
   # their own: ring 0.17 wants 0.2; rand 0.10 (tungstenite's frame-masking key) and
@@ -107,10 +93,6 @@ skip = [
   # syn 2 yet; every other proc-macro in the graph (schemars, serde, thiserror, tokio-macros) is
   # already on syn 3. Not ours to fix — strum's move, not a dependency we control.
   { crate = "syn@2.0.119", reason = "strum_macros 0.28 (via jsonschema) hasn't moved to syn 3 yet" },
-
-  # reqwest (the runtime's MCP HTTP client) always enables hyper-util's `client-proxy`, which
-  # still pins base64 0.22 for proxy basic-auth; everything else in the graph is on 0.23.
-  { crate = "base64@0.22.1", reason = "hyper-util 0.1's client-proxy (always enabled by reqwest 0.13) has not moved to base64 0.23" },
 
   # The workspace is on nix 0.32, but mango-agent-claude 0.12 still requires ^0.31.3 on Unix, so
   # the runtime compiles both there. Drop the skip when the harness moves to 0.32 (#2237).
