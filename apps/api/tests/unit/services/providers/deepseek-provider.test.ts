@@ -404,7 +404,6 @@ describe('DeepSeek continuation strategy', () => {
   it('uses turn-local strategy', () => {
     const strategy = getContinuationStrategy('deepseek');
     expect(strategy.strategy).toBe('turn-local');
-    expect(strategy.supportsDurableCursor).toBe(false);
     expect(strategy.durableMode).toBeNull();
   });
 

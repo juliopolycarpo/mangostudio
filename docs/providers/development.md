@@ -67,9 +67,7 @@ Add an entry to `CONTINUATION_STRATEGIES` in
 
 ```typescript
 'your-provider': {
-  provider: 'your-provider',
   strategy: 'durable-cursor' | 'replay' | 'turn-local',
-  supportsDurableCursor: true | false,
   durableMode: 'responses' | 'interactions' | null,
 },
 ```

@@ -49,9 +49,7 @@ Adicione uma entrada em `CONTINUATION_STRATEGIES` dentro de `continuation-runtim
 
 ```typescript
 'your-provider': {
-  provider: 'your-provider',
   strategy: 'durable-cursor' | 'replay' | 'turn-local',
-  supportsDurableCursor: true | false,
   durableMode: 'responses' | 'interactions' | null,
 },
 ```
