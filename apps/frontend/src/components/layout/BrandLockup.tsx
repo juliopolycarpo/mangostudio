@@ -1,6 +1,5 @@
 import { Logo } from '@/components/ui/Logo';
 import { useI18n } from '@/hooks/use-i18n';
-import { cn } from '@/lib/utils';
 
 /**
  * The product's name above the pages that have no shell: sign-in, sign-up and
@@ -14,10 +13,10 @@ import { cn } from '@/lib/utils';
  *
  * // Usage: <BrandLockup />
  */
-export function BrandLockup({ className }: { className?: string }) {
+export function BrandLockup() {
   const { t } = useI18n();
   return (
-    <div className={cn('flex flex-col items-center gap-2', className)} data-testid="brand-lockup">
+    <div className="flex flex-col items-center gap-2" data-testid="brand-lockup">
       <Logo className="size-12" alt="" />
       <p className="text-sm font-medium text-fg-muted">{t.common.appName}</p>
     </div>

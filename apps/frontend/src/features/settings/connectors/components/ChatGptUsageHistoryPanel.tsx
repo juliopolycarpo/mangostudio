@@ -1,10 +1,9 @@
 import type { ChatGptUsageSample } from '@mangostudio/shared/connectors';
 import type { Locale, Messages } from '@mangostudio/shared/i18n';
 import { useQuery } from '@tanstack/react-query';
-import { History, RefreshCw } from 'lucide-react';
+import { History } from 'lucide-react';
 
-import { Button } from '@/components/ui/Button';
-import { Callout } from '@/components/ui/Callout';
+import { SettingsLoadError } from '@/components/settings/SettingsStates';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { Spinner } from '@/components/ui/Spinner';
 import { settingsMessages } from '@/features/settings/settings-i18n';
@@ -169,17 +168,11 @@ export function ChatGptUsageHistoryPanel({ connectorId }: { connectorId: string 
       </MicroLabel>
 
       {historyQuery.isError ? (
-        <Callout
-          tone="danger"
-          action={
-            <Button variant="subtle" size="sm" onClick={() => void historyQuery.refetch()}>
-              <RefreshCw size={ICON_SM} />
-              {t.common.retry}
-            </Button>
-          }
-        >
-          {s.failedToLoad}
-        </Callout>
+        <SettingsLoadError
+          message={s.failedToLoad}
+          onRetry={() => void historyQuery.refetch()}
+          retrying={historyQuery.isFetching}
+        />
       ) : null}
       {historyQuery.isLoading ? (
         <div

@@ -6,11 +6,7 @@
  * cannot be told, it can only look again.
  */
 
-import type {
-  MachineDoctorSection,
-  MachineServiceAction,
-  MachineStatus,
-} from '@mangostudio/shared/machine';
+import type { MachineServiceAction, MachineStatus } from '@mangostudio/shared/machine';
 import { MACHINE_LOG_TAIL_DEFAULT } from '@mangostudio/shared/machine/limits';
 import {
   type QueryClient,
@@ -39,8 +35,7 @@ const AFTER_ACTION_WINDOW_MS = 90_000;
 const machineKeys = {
   all: ['machine'] as const,
   status: () => [...machineKeys.all, 'status'] as const,
-  doctor: (sections: readonly MachineDoctorSection[]) =>
-    [...machineKeys.all, 'doctor', [...sections].sort().join(',')] as const,
+  doctor: () => [...machineKeys.all, 'doctor'] as const,
   logs: (tail: number) => [...machineKeys.all, 'logs', tail] as const,
   update: () => [...machineKeys.all, 'update'] as const,
 };
@@ -86,10 +81,10 @@ export function invalidateMachineUpdate(queryClient: QueryClient): Promise<void>
   return queryClient.invalidateQueries({ queryKey: machineKeys.update() });
 }
 
-export function machineDoctorQueryOptions(sections: readonly MachineDoctorSection[] = []) {
+export function machineDoctorQueryOptions() {
   return queryOptions({
-    queryKey: machineKeys.doctor(sections),
-    queryFn: () => fetchMachineDoctor(sections),
+    queryKey: machineKeys.doctor(),
+    queryFn: fetchMachineDoctor,
     staleTime: STATUS_STALE_MS,
   });
 }
@@ -183,8 +178,8 @@ export function useMachineStatus(options: { readonly windowMs?: number } = {}) {
   return { ...query, awaitingChange, expectChange };
 }
 
-export function useMachineDoctor(sections: readonly MachineDoctorSection[] = []) {
-  return useQuery(machineDoctorQueryOptions(sections));
+export function useMachineDoctor() {
+  return useQuery(machineDoctorQueryOptions());
 }
 
 export function useMachineLogs(tail: number = MACHINE_LOG_TAIL_DEFAULT) {

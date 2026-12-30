@@ -806,8 +806,9 @@ Open these first:
 - `apps/frontend/src/components/settings/PromptSettings.tsx`
 - `apps/frontend/src/components/settings/RuleFileRows.tsx`
 
-Text turns compose the rules in `apps/api/src/modules/generation/application/resolve-turn-context.ts`
-(`composeTextTurnRules`), images in `generate-image.ts` (`composePrompt`). What a rule does to provider
+`composeTextTurnRules` composes the rules, for text turns in
+`apps/api/src/modules/generation/application/resolve-turn-context.ts` and for images in
+`generate-image.ts`. What a rule does to provider
 continuation is in [continuation.md](../architecture/continuation.md#what-the-system-prompt-hash-covers).
 
 Prompt rules keep no table of paths. The built-in `agents` and `claude` files are the library registry's

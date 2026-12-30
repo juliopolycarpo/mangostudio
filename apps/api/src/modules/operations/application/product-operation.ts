@@ -223,12 +223,11 @@ export async function finishOperation(
   db: Kysely<Database>,
   userId: string,
   operationId: string,
-  state: OperationState,
-  messageId?: string
+  state: OperationState
 ) {
   await db
     .updateTable('product_operations')
-    .set({ state, ...(messageId ? { messageId } : {}) })
+    .set({ state })
     .where('userId', '=', userId)
     .where('operationId', '=', operationId)
     .execute();

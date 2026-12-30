@@ -1,5 +1,7 @@
 import { join } from 'node:path';
 
+import { latestNodeVersionsByMajor } from '@mangostudio/shared/environments/detection';
+
 import { parseScriptArgsOrExit } from './lib/args';
 import { ROOT_DIR } from './lib/config';
 
@@ -41,36 +43,9 @@ function parseMajor(value: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
-function normalizeVersion(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(value);
-  return match ? `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}` : null;
-}
-
-function compareVersions(left: string, right: string): number {
-  const leftParts = left.split('.').map(Number);
-  const rightParts = right.split('.').map(Number);
-  for (let index = 0; index < 3; index += 1) {
-    const difference = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
-    if (difference !== 0) return difference;
-  }
-  return 0;
-}
-
 export function latestVersionsFromIndex(index: unknown): ReadonlyMap<number, string> {
-  if (!Array.isArray(index)) throw new Error('Node release index must be an array.');
-
-  const latestByMajor = new Map<number, string>();
-  for (const row of index) {
-    if (!row || typeof row !== 'object' || !('version' in row)) continue;
-    const version = normalizeVersion(row.version);
-    if (!version) continue;
-    const major = Number(version.split('.')[0]);
-    const previous = latestByMajor.get(major);
-    if (!previous || compareVersions(version, previous) > 0) {
-      latestByMajor.set(major, version);
-    }
-  }
+  const latestByMajor = latestNodeVersionsByMajor(index);
+  if (!latestByMajor) throw new Error('Node release index must be an array.');
   if (latestByMajor.size === 0) throw new Error('Node release index has no valid versions.');
   return latestByMajor;
 }

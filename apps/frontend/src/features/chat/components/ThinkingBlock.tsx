@@ -203,12 +203,7 @@ export function ThinkingBlock({ messageId, text, isStreaming, incomplete }: Thin
             className="app-scrollbar max-h-48 overflow-y-auto p-3 sm:max-h-72 md:max-h-96"
           >
             <div className="markdown-content--thinking text-xs leading-relaxed text-fg-muted">
-              <MarkdownContent
-                content={text}
-                isStreaming={isStreaming}
-                copyCodeLabel={t.chat.copyCode}
-                codeCopiedLabel={t.chat.codeCopied}
-              />
+              <MarkdownContent content={text} isStreaming={isStreaming} />
             </div>
           </div>
         </TimelineDisclosure>

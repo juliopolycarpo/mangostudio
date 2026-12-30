@@ -13,7 +13,6 @@ import type {
   MachineActionReason,
   MachineActionResponse,
   MachineDoctorReport,
-  MachineDoctorSection,
   MachineLogTail,
   MachineServiceAction,
   MachineStatus,
@@ -87,14 +86,8 @@ export function fetchMachineUpdate(): Promise<MachineUpdateStatus> {
   return unwrapApi(client.api.machine.update.get());
 }
 
-export function fetchMachineDoctor(
-  sections: readonly MachineDoctorSection[]
-): Promise<MachineDoctorReport> {
-  return unwrapApi(
-    client.api.machine.doctor.get({
-      query: sections.length > 0 ? { sections: sections.join(',') } : {},
-    })
-  );
+export function fetchMachineDoctor(): Promise<MachineDoctorReport> {
+  return unwrapApi(client.api.machine.doctor.get());
 }
 
 export type MachineLogsResult =

@@ -32,3 +32,33 @@ export function normalizeNodeVersion(value: string): string | null {
   const version = parseExactNodeVersion(value);
   return version ? `${version.major}.${version.minor}.${version.patch}` : null;
 }
+
+/**
+ * The newest version of each major in a Node release index
+ * (nodejs.org/dist/index.json). Rows without an exact version are skipped, so
+ * the map may be empty; `null` means the index is not an array.
+ *
+ * // Usage: latestNodeVersionsByMajor([{ version: 'v24.18.0' }]) // Map { 24 => '24.18.0' }
+ */
+export function latestNodeVersionsByMajor(index: unknown): ReadonlyMap<number, string> | null {
+  if (!Array.isArray(index)) return null;
+
+  const latest = new Map<number, SemVer>();
+  for (const row of index as readonly unknown[]) {
+    if (!row || typeof row !== 'object' || !('version' in row)) continue;
+    const version = typeof row.version === 'string' ? parseExactNodeVersion(row.version) : null;
+    if (!version) continue;
+
+    const previous = latest.get(version.major);
+    if (
+      !previous ||
+      version.minor > previous.minor ||
+      (version.minor === previous.minor && version.patch > previous.patch)
+    ) {
+      latest.set(version.major, version);
+    }
+  }
+  return new Map(
+    [...latest].map(([major, { minor, patch }]) => [major, `${major}.${minor}.${patch}`])
+  );
+}

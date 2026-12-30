@@ -769,6 +769,32 @@ describe('a failed background refetch keeps unsaved input', () => {
   });
 });
 
+describe('ChatGPT usage panels', () => {
+  const panels = [
+    ['history', <ChatGptUsageHistoryPanel connectorId="connector-1" />, /Usage as observed/],
+    ['stats', <ChatGptUsageStatsPanel connectorId="connector-1" />, '123,456'],
+  ] as const;
+
+  for (const [name, element, loaded] of panels) {
+    it(`shows the ${name} retry in progress`, async () => {
+      const user = userEvent.setup();
+      mount(element);
+      await screen.findByText(loaded);
+      await failRefetches();
+
+      held = `/api/settings/connectors/connector-1/usage/${name}`;
+      await user.click(screen.getByRole('button', { name: en.common.retry }));
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: new RegExp(en.common.retry) }),
+          `(${name}): expected the retry button to be busy`
+        ).toHaveAttribute('aria-busy', 'true')
+      );
+    });
+  }
+});
+
 describe('ResourceDetail', () => {
   it('drops a loaded resource once the hub says it is gone', async () => {
     mount(<ResourceDetail resourceKey="skill:gh" />);

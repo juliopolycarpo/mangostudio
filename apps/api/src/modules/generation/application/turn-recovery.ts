@@ -75,7 +75,6 @@ interface OwnedRecoveryMessage {
 }
 
 export interface InspectedTurnResume {
-  readonly sourceMessageId: string;
   readonly checkpoint: TurnCheckpointPart;
   readonly effectivePrompt: string;
   readonly modelName: string;
@@ -113,7 +112,6 @@ export async function inspectInterruptedTurnResume(
   );
 
   return {
-    sourceMessageId: message.id,
     checkpoint,
     effectivePrompt: buildRecoveryPrompt(checkpoint, input.recovery.retryCallIds, completedCalls),
     modelName: checkpoint.modelName,

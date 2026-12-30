@@ -32,8 +32,6 @@ export interface MarkdownContentProps {
   className?: string;
   /** Trails the last rendered line with a blinking caret. */
   isStreaming?: boolean;
-  copyCodeLabel?: string;
-  codeCopiedLabel?: string;
 }
 
 /** Renders sanitized markdown once the markdown parser chunk has loaded. */
@@ -42,8 +40,6 @@ export function MarkdownContentRenderer({
   content,
   className,
   isStreaming = false,
-  copyCodeLabel,
-  codeCopiedLabel,
 }: MarkdownContentProps) {
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -54,8 +50,7 @@ export function MarkdownContentRenderer({
   // block; while a newly chosen theme is on its way, blocks keep the previous
   // colours rather than dropping to plain text.
   const [loadedCodeTheme, setLoadedCodeTheme] = useState<CodeThemeId | null>(null);
-  const resolvedCopyLabel = copyCodeLabel ?? t.chat.copyCode;
-  const resolvedCopiedLabel = codeCopiedLabel ?? t.chat.codeCopied;
+  const copyCodeLabel = t.chat.copyCode;
   // Key keeps the array identity stable while the language set is unchanged, so
   // streaming new content does not re-fire the highlighter effect every chunk.
   const tokens = useMarkdownTokens(content);
@@ -70,13 +65,13 @@ export function MarkdownContentRenderer({
     setHighlightVersion,
     setLoadedCodeTheme,
   });
-  useCopyCodeButtons(containerRef, resolvedCopyLabel, resolvedCopiedLabel);
+  useCopyCodeButtons(containerRef, copyCodeLabel, t.chat.codeCopied);
   useReleaseSessionsWhenStreamEnds(isStreaming, highlighter);
 
   const parser = useMemo(
-    () => createParser(loadedCodeTheme ?? resolvedCodeTheme, resolvedCopyLabel, highlighter),
+    () => createParser(loadedCodeTheme ?? resolvedCodeTheme, copyCodeLabel, highlighter),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- The highlighter mutates in place when another language loads.
-    [loadedCodeTheme, resolvedCodeTheme, resolvedCopyLabel, highlighter, highlightVersion]
+    [loadedCodeTheme, resolvedCodeTheme, copyCodeLabel, highlighter, highlightVersion]
   );
   const blocks = useMarkdownBlocks(tokens, parser);
   useBlocksInContainer(containerRef, blocks);

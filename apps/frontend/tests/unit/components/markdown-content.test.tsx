@@ -34,6 +34,7 @@ void mock.module('@/lib/shiki', () => ({
 // bind the components to the real highlighter.
 const { MarkdownContent } = await import('../../../src/components/MarkdownContent');
 const { MarkdownContentRenderer } = await import('../../../src/components/MarkdownContentRenderer');
+const { createParser } = await import('../../../src/lib/markdown-parser');
 
 /** What the renderer passes the highlighter for a block's first draw: the rest is coloured in slices. */
 const FIRST_DRAW_OPTIONS = { budgetMs: HIGHLIGHT_FIRST_SLICE_MS };
@@ -558,14 +559,13 @@ describe('MarkdownContent — copy code button', () => {
   });
 
   it('escapes the copy button aria-label so a crafted label cannot inject attributes', () => {
-    const { container } = render(
-      <MarkdownContentRenderer
-        content={'```\nconst x = 1;\n```'}
-        copyCodeLabel={'Copy" onmouseover="alert(1)'}
-      />
+    const container = document.createElement('div');
+    container.innerHTML = createParser('one-dark-pro', 'Copy" onmouseover="alert(1)', null).parse(
+      '```\nconst x = 1;\n```',
+      { async: false }
     );
     const btn = container.querySelector('.copy-code-btn') as HTMLButtonElement;
-    expect(btn).toBeInTheDocument();
+    expect(btn).toBeInstanceOf(HTMLButtonElement);
     expect(btn.getAttribute('aria-label')).toBe('Copy" onmouseover="alert(1)');
     expect(btn.hasAttribute('onmouseover')).toBe(false);
   });

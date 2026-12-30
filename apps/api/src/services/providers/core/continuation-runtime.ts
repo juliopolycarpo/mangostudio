@@ -37,55 +37,37 @@ export type ContinuationDecision =
   | { type: 'start_replay' };
 
 export interface ContinuationStrategy {
-  provider: ProviderType;
   strategy: 'durable-cursor' | 'replay' | 'turn-local';
-  supportsDurableCursor: boolean;
   durableMode: ContinuationMode | null;
 }
 
 export const CONTINUATION_STRATEGIES: Record<ProviderType, ContinuationStrategy> = {
   openai: {
-    provider: 'openai',
     strategy: 'durable-cursor',
-    supportsDurableCursor: true,
     durableMode: 'responses',
   },
   gemini: {
-    provider: 'gemini',
     strategy: 'durable-cursor',
-    supportsDurableCursor: true,
     durableMode: 'interactions',
   },
   'openai-compatible': {
-    provider: 'openai-compatible',
     strategy: 'replay',
-    supportsDurableCursor: false,
     durableMode: null,
   },
   anthropic: {
-    provider: 'anthropic',
     strategy: 'turn-local',
-    supportsDurableCursor: false,
     durableMode: null,
   },
   deepseek: {
-    provider: 'deepseek',
     strategy: 'turn-local',
-    supportsDurableCursor: false,
     durableMode: null,
   },
   cursor: {
-    provider: 'cursor',
     strategy: 'replay',
-    supportsDurableCursor: false,
     durableMode: null,
   },
-  // Stub entry until ChatGPT backend generation lands; no generation path
-  // exercises this strategy yet.
   chatgpt: {
-    provider: 'chatgpt',
     strategy: 'turn-local',
-    supportsDurableCursor: false,
     durableMode: null,
   },
 };
