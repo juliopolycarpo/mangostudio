@@ -63,6 +63,8 @@ class FakeServiceHost {
   busLookups = 0;
   /** Every backoff the manager asked for; none is actually waited. */
   readonly sleeps: number[] = [];
+  /** Whether launchd lists the job: until a `bootout`, and again from the next `bootstrap`. */
+  private jobLoaded = true;
 
   constructor(
     private readonly options: {
@@ -76,15 +78,24 @@ class FakeServiceHost {
     this.busSocket = options.busSocket ?? true;
   }
 
+  private runSupervisor([program, verb]: readonly string[]): UserServiceExecResult {
+    if (program === 'launchctl') {
+      if (verb === 'bootout') this.jobLoaded = false;
+      if (verb === 'bootstrap') this.jobLoaded = true;
+      if (verb === 'print' && !this.jobLoaded) {
+        return { exitCode: 113, stdout: '', stderr: 'Could not find service' };
+      }
+    }
+    return { exitCode: 0, stdout: '', stderr: '' };
+  }
+
   deps(): UserServiceExecDeps {
     return {
       exec: (argv, options) => {
         this.argv.push([...argv]);
         this.envs.push(options?.env ?? {});
         this.events.push(argv.join(' '));
-        return Promise.resolve(
-          this.options.onExec?.(argv) ?? { exitCode: 0, stdout: '', stderr: '' }
-        );
+        return Promise.resolve(this.options.onExec?.(argv) ?? this.runSupervisor(argv));
       },
       platform: this.options.platform ?? 'linux',
       env: {
@@ -538,15 +549,17 @@ describe('createUserServiceManager status errors', () => {
 });
 
 describe('createUserServiceManager on darwin', () => {
-  it('bootstraps the agent and kickstarts it', async () => {
+  it('loads the agent, which starts it', async () => {
     const host = new FakeServiceHost({ platform: 'darwin' });
     await createUserServiceManager(IDENTITY, host.deps()).install(DEFINITION);
     const plistPath = '/home/test/Library/LaunchAgents/com.example.unit.plist';
     expect(host.files.get(plistPath)).toContain('<string>/opt/My Apps/example</string>');
     expect(host.argv).toEqual([
       ['launchctl', 'bootout', 'gui/1000/com.example.unit'],
+      ['launchctl', 'print', 'gui/1000/com.example.unit'],
       ['launchctl', 'bootstrap', 'gui/1000', plistPath],
-      ['launchctl', 'kickstart', '-k', 'gui/1000/com.example.unit'],
+      // Nothing after the load, which starts the job. launchd holds a `kickstart -k`
+      // back for ThrottleInterval, and the install ran into its own limit.
     ]);
   });
 
@@ -557,6 +570,7 @@ describe('createUserServiceManager on darwin', () => {
     expect(host.events).toEqual([
       'unlink /home/test/Library/LaunchAgents/com.example.unit.plist',
       'launchctl bootout gui/1000/com.example.unit',
+      'launchctl print gui/1000/com.example.unit',
     ]);
   });
 
@@ -568,7 +582,39 @@ describe('createUserServiceManager on darwin', () => {
     // The plist sets KeepAlive.SuccessfulExit false, so `launchctl kill TERM`
     // is an unsuccessful exit and launchd starts the job again after the
     // throttle interval — with the caller told it had stopped.
-    expect(host.argv).toEqual([['launchctl', 'bootout', 'gui/1000/com.example.unit']]);
+    expect(host.argv).toEqual([
+      ['launchctl', 'bootout', 'gui/1000/com.example.unit'],
+      ['launchctl', 'print', 'gui/1000/com.example.unit'],
+    ]);
+  });
+
+  it('waits for a job that is still stopping after a successful bootout', async () => {
+    let looks = 0;
+    const host = new FakeServiceHost({
+      platform: 'darwin',
+      onExec: (argv) =>
+        argv[1] === 'print' && ++looks <= 2 ? { exitCode: 0, stdout: '', stderr: '' } : undefined,
+    });
+
+    await createUserServiceManager(IDENTITY, host.deps()).stop();
+
+    expect(host.sleeps).toEqual([250, 500]);
+  });
+
+  it('reports a job that never stops, after longer than launchd lets it run on', async () => {
+    const host = new FakeServiceHost({
+      platform: 'darwin',
+      onExec: (argv) => (argv[1] === 'print' ? { exitCode: 0, stdout: '', stderr: '' } : undefined),
+    });
+
+    await expect(createUserServiceManager(IDENTITY, host.deps()).stop()).rejects.toMatchObject({
+      message: expect.stringContaining('expected it to have stopped'),
+    });
+
+    const plist = renderLaunchdPlistFile('com.example.unit', DEFINITION);
+    const exitTimeout = Number(/<key>ExitTimeOut<\/key>\s*<integer>(\d+)/.exec(plist)?.[1]);
+    expect(exitTimeout).toBeGreaterThan(15);
+    expect(host.sleeps.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThan(exitTimeout * 1000);
   });
 
   it('treats a job that was not loaded as already stopped', async () => {
@@ -618,7 +664,7 @@ describe('createUserServiceManager on darwin', () => {
     });
   }
 
-  it('bootstraps before kickstarting on restart, so a stopped job comes back', async () => {
+  it('loads a stopped job on restart, so it comes back', async () => {
     const host = stoppedJobHost();
 
     await createUserServiceManager(IDENTITY, host.deps()).restart();
@@ -634,11 +680,10 @@ describe('createUserServiceManager on darwin', () => {
         'gui/1000',
         '/home/test/Library/LaunchAgents/com.example.unit.plist',
       ],
-      ['launchctl', 'kickstart', '-k', 'gui/1000/com.example.unit'],
     ]);
   });
 
-  it('bootstraps before kickstarting, since a stopped job has left the domain', async () => {
+  it('loads a stopped job on start, since it has left the domain', async () => {
     const host = stoppedJobHost();
 
     await createUserServiceManager(IDENTITY, host.deps()).start();
@@ -651,7 +696,6 @@ describe('createUserServiceManager on darwin', () => {
         'gui/1000',
         '/home/test/Library/LaunchAgents/com.example.unit.plist',
       ],
-      ['launchctl', 'kickstart', 'gui/1000/com.example.unit'],
     ]);
   });
 
@@ -948,7 +992,7 @@ describe('createUserServiceManager restartRetargeted', () => {
     expect(host.files.size).toBe(0);
   });
 
-  it('on darwin rewrites the plist, boots the job out, bootstraps it again and kicks it', async () => {
+  it('on darwin rewrites the plist, boots the job out, and loads it again', async () => {
     const host = darwinHost();
 
     expect(await createUserServiceManager(IDENTITY, host.deps()).restartRetargeted(STABLE)).toBe(
@@ -958,30 +1002,13 @@ describe('createUserServiceManager restartRetargeted', () => {
     expect(execPathFromUnitBody(host.files.get(PLIST_PATH) ?? '')).toBe(STABLE);
     expect(host.argv).toEqual([
       ['launchctl', 'bootout', LAUNCHD_TARGET],
+      ['launchctl', 'print', LAUNCHD_TARGET],
       BOOTSTRAP,
-      ['launchctl', 'kickstart', '-k', LAUNCHD_TARGET],
     ]);
   });
 
-  // A bootstrap right after a bootout often answers error 5 while the old job
-  // is still exiting. Tolerating it left the job out of the domain with the
-  // restart reported as done.
-  it('on darwin retries a bootstrap that answers error 5 and then kicks the job', async () => {
-    const host = darwinHost([eio(), eio()]);
-
-    expect(await createUserServiceManager(IDENTITY, host.deps()).restartRetargeted(STABLE)).toBe(
-      true
-    );
-
-    expect(host.argv.filter((argv) => argv[1] === 'bootstrap')).toHaveLength(3);
-    expect(host.argv.at(-1)).toEqual(['launchctl', 'kickstart', '-k', LAUNCHD_TARGET]);
-    // Each retry waits, and the waits grow.
-    expect(host.sleeps).toHaveLength(2);
-    expect(host.sleeps[1]).toBeGreaterThan(host.sleeps[0] ?? 0);
-  });
-
-  it('on darwin gives up on a bootstrap that keeps answering error 5, without a kickstart', async () => {
-    const host = darwinHost(Array.from({ length: 20 }, eio));
+  it('on darwin reports a bootstrap that fails, without a kickstart', async () => {
+    const host = darwinHost([eio()]);
 
     await expect(
       createUserServiceManager(IDENTITY, host.deps()).restartRetargeted(STABLE)
@@ -990,58 +1017,7 @@ describe('createUserServiceManager restartRetargeted', () => {
       reason: `launchctl bootstrap failed (exit 5): ${EIO_STDERR}`,
     });
 
-    // Bounded: a handful of attempts, not the twenty the host would answer.
-    const attempts = host.argv.filter((argv) => argv[1] === 'bootstrap').length;
-    expect(attempts).toBeGreaterThan(1);
-    expect(attempts).toBeLessThanOrEqual(6);
-    expect(host.argv.some((argv) => argv[1] === 'kickstart')).toBe(false);
-  });
-
-  it('on darwin does not retry a bootstrap refusal that is not error 5', async () => {
-    const host = darwinHost([{ exitCode: 1, stdout: '', stderr: 'Load failed: 1: bad plist' }]);
-
-    await expect(
-      createUserServiceManager(IDENTITY, host.deps()).restartRetargeted(STABLE)
-    ).rejects.toMatchObject({
-      reason: 'launchctl bootstrap failed (exit 1): Load failed: 1: bad plist',
-    });
-
-    expect(host.argv.filter((argv) => argv[1] === 'bootstrap')).toHaveLength(1);
-    expect(host.sleeps).toEqual([]);
-  });
-
-  // Error 5 also answers a bootstrap that failed for any other reason. Only a
-  // job launchd still lists is one that is exiting, which is the wait's reason.
-  it('on darwin gives up at once on error 5 when the job is no longer in the domain', async () => {
-    const host = darwinHost([eio()], { print: [notLoaded()] });
-
-    await expect(
-      createUserServiceManager(IDENTITY, host.deps()).restartRetargeted(STABLE)
-    ).rejects.toMatchObject({ reason: `launchctl bootstrap failed (exit 5): ${EIO_STDERR}` });
-
-    expect(host.argv.filter((argv) => argv[1] === 'bootstrap')).toHaveLength(1);
-    expect(host.sleeps).toEqual([]);
-  });
-
-  it('on darwin retries error 37 (operation in progress) while the job is still loaded', async () => {
-    const host = darwinHost([
-      { exitCode: 37, stdout: '', stderr: 'Bootstrap failed: 37: Operation already in progress' },
-    ]);
-
-    await createUserServiceManager(IDENTITY, host.deps()).restartRetargeted(STABLE);
-
-    expect(host.argv.filter((argv) => argv[1] === 'bootstrap')).toHaveLength(2);
-    expect(host.argv.at(-1)).toEqual(['launchctl', 'kickstart', '-k', LAUNCHD_TARGET]);
-  });
-
-  it('on darwin retries on the exit code alone, not on an error text under another code', async () => {
-    const host = darwinHost([{ exitCode: 1, stdout: '', stderr: EIO_STDERR }]);
-
-    await expect(
-      createUserServiceManager(IDENTITY, host.deps()).restartRetargeted(STABLE)
-    ).rejects.toMatchObject({ reason: `launchctl bootstrap failed (exit 1): ${EIO_STDERR}` });
-
-    expect(host.argv.filter((argv) => argv[1] === 'bootstrap')).toHaveLength(1);
+    expect(host.argv.at(-1)).toEqual(BOOTSTRAP);
   });
 
   it('on darwin waits for a job that is still exiting when the bootout says it is in progress', async () => {
@@ -1059,7 +1035,6 @@ describe('createUserServiceManager restartRetargeted', () => {
       'print',
       'print',
       'bootstrap',
-      'kickstart',
     ]);
     expect(host.sleeps).toHaveLength(2);
   });
@@ -1086,7 +1061,7 @@ describe('createUserServiceManager restartRetargeted', () => {
 
     await createUserServiceManager(IDENTITY, host.deps()).restartRetargeted(STABLE);
 
-    expect(host.argv.at(-1)).toEqual(['launchctl', 'kickstart', '-k', LAUNCHD_TARGET]);
+    expect(host.argv.at(-1)).toEqual(BOOTSTRAP);
   });
 
   it('on darwin only restarts a plist that already runs the program', async () => {
@@ -1100,15 +1075,6 @@ describe('createUserServiceManager restartRetargeted', () => {
       false
     );
     expect(host.argv.some((argv) => argv[1] === 'bootout')).toBe(false);
-    expect(host.argv.at(-1)).toEqual(['launchctl', 'kickstart', '-k', LAUNCHD_TARGET]);
-  });
-
-  it('on darwin install retries a bootstrap that answers error 5 too', async () => {
-    const host = darwinHost([eio()]);
-
-    await createUserServiceManager(IDENTITY, host.deps()).install(DEFINITION);
-
-    expect(host.argv.filter((argv) => argv[1] === 'bootstrap')).toHaveLength(2);
     expect(host.argv.at(-1)).toEqual(['launchctl', 'kickstart', '-k', LAUNCHD_TARGET]);
   });
 
@@ -1186,8 +1152,8 @@ describe('createUserServiceManager restartRetargeted', () => {
       expect(host.argv).toEqual([]);
     });
 
-    it('on darwin names the restart phase, with the plist already moved, when the bootstrap gives up', async () => {
-      const host = darwinHost(Array.from({ length: 20 }, eio));
+    it('on darwin names the restart phase, with the plist already moved, when the bootstrap fails', async () => {
+      const host = darwinHost([eio()]);
 
       const failure = await failureOf(createUserServiceManager(IDENTITY, host.deps()));
 

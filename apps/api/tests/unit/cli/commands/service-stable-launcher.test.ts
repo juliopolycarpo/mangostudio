@@ -181,7 +181,7 @@ describe('a unit written before the launcher was recorded', () => {
         expect(execPathFromUnitBody(host.unitBody() ?? '')).toBe(layout.launcher);
         // The supervisor rereads the rewritten file before the bounce.
         const reread = host.commands.findIndex((c) => /daemon-reload|bootout/.test(c));
-        const bounce = host.commands.findIndex((c) => /restart|kickstart/.test(c));
+        const bounce = host.commands.findIndex((c) => /restart|kickstart|bootstrap/.test(c));
         expect(reread).toBeGreaterThanOrEqual(0);
         expect(reread).toBeLessThan(bounce);
       }
@@ -377,10 +377,9 @@ describe('a unit written before the launcher was recorded', () => {
       return { host, manager, layout: DARWIN };
     }
 
-    it('retries the bootstrap that races the old job still exiting, then kicks the job', async () => {
+    it('loads the rewritten plist only once the old job is gone', async () => {
       const { host, manager, layout } = await staleDarwinUnit();
-      host.failLaunchctl('bootstrap', EIO, 2);
-      // The old job is still listed while it exits, which is what makes the wait worthwhile.
+      // The old job is still listed while it exits.
       host.lingerAfterBootout = 2;
 
       await restartHubService(manager, layout.launcher, {
@@ -390,25 +389,22 @@ describe('a unit written before the launcher was recorded', () => {
       expect(host.commands.map((command) => command.split(' ')[1])).toEqual([
         'print', // the status read that finds the stale unit
         'bootout',
-        'bootstrap',
-        'print', // still loaded: the failure is the old job exiting
-        'bootstrap',
         'print',
+        'print',
+        'print', // gone
         'bootstrap',
-        'kickstart',
       ]);
       expect(host.sleeps).toHaveLength(2);
       expect(host.jobLoaded).toBe(true);
       expect(execPathFromUnitBody(host.unitBody() ?? '')).toBe(layout.launcher);
     });
 
-    // The unit was rewritten and the job booted out when the bootstrap gave up.
+    // The unit was rewritten and the job booted out when the bootstrap failed.
     // Restarting again as installed would run into the same refusal (or start
     // the new program through a second path), so the failure is the answer.
-    it('surfaces a bootstrap that never succeeds as a failed restart of an updated unit, without a second restart', async () => {
+    it('surfaces a failed bootstrap as a failed restart of an updated unit, without a second restart', async () => {
       const { host, manager, layout } = await staleDarwinUnit();
-      host.failLaunchctl('bootstrap', EIO, 50);
-      host.lingerAfterBootout = 4;
+      host.failLaunchctl('bootstrap', EIO, 1);
       const warnings: string[] = [];
 
       const failure = await restartHubService(manager, layout.launcher, {
@@ -422,9 +418,9 @@ describe('a unit written before the launcher was recorded', () => {
       expect((failure as Error).message).toContain(
         'launchctl bootstrap failed (exit 5): Bootstrap failed: 5: Input/output error'
       );
-      // Neither a kickstart nor a bootstrap beyond the retarget's own bounded attempts.
+      // Neither a kickstart nor a second bootstrap.
       expect(host.commands.filter((command) => command.includes('kickstart'))).toEqual([]);
-      expect(host.commands.filter((command) => command.includes('bootstrap'))).toHaveLength(5);
+      expect(host.commands.filter((command) => command.includes('bootstrap'))).toHaveLength(1);
       expect(host.jobLoaded).toBe(false);
       // The plist is on the new program, so a later `service start` runs it.
       expect(execPathFromUnitBody(host.unitBody() ?? '')).toBe(layout.launcher);
@@ -433,9 +429,7 @@ describe('a unit written before the launcher was recorded', () => {
 
     it('a later start loads the job from the rewritten plist after that failed restart', async () => {
       const { host, manager, layout } = await staleDarwinUnit();
-      host.failLaunchctl('bootstrap', EIO, 5);
-      // Listed for exactly the four waits between the five attempts.
-      host.lingerAfterBootout = 4;
+      host.failLaunchctl('bootstrap', EIO, 1);
       await restartHubService(manager, layout.launcher, {
         probe: { platform: 'darwin', pathExists: () => true },
       }).catch(() => undefined);
@@ -483,7 +477,7 @@ describe('mangostudio restart with a stale unit', () => {
         now: () => now,
         sleep: (ms) => {
           now += ms;
-          started = host.commands.some((c) => /start|kickstart/i.test(c));
+          started = host.commands.some((c) => /start|bootstrap/i.test(c));
           return Promise.resolve();
         },
       });

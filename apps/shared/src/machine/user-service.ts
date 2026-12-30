@@ -303,6 +303,8 @@ ${optional.map((entry) => `${entry}\n`).join('')}  <key>RunAtLoad</key>
   </dict>
   <key>ThrottleInterval</key>
   <integer>30</integer>
+  <key>ExitTimeOut</key>
+  <integer>${LAUNCHD_EXIT_TIMEOUT_SECONDS}</integer>
 </dict>
 </plist>
 `;
@@ -373,8 +375,25 @@ function environmentFromPlist(body: string): Record<string, string> {
  */
 const SCHEDULED_TASK_ARGUMENT_MAX = 8_192;
 
-/** Waits between `launchctl bootstrap` attempts: five tries over about four seconds. */
-const LAUNCHD_BOOTSTRAP_RETRY_DELAYS_MS: readonly number[] = [250, 500, 1_000, 2_000];
+/** How long launchd lets a stopping job finish before it kills it. A hub's own limit is 15 s. */
+const LAUNCHD_EXIT_TIMEOUT_SECONDS = 20;
+
+/**
+ * A supervisor command may wait for the old process to end, or for launchd's throttle:
+ * `kickstart -k` on a job that started less than `ThrottleInterval` (30 s) ago takes the rest of it.
+ */
+const SUPERVISOR_COMMAND_TIMEOUT_MS = 45_000;
+
+/**
+ * Waits between looks at a job that is stopping. `bootout` returns at once, so together they
+ * outlast {@link LAUNCHD_EXIT_TIMEOUT_SECONDS}.
+ */
+const LAUNCHD_RETRY_DELAYS_MS: readonly number[] = [
+  250,
+  500,
+  1_000,
+  ...Array<number>(12).fill(2_000),
+];
 
 /** launchctl exit codes for a job that is exiting: 5 is EIO, 37 is "operation already in progress". */
 const LAUNCHD_TRANSIENT_EXIT_CODES: readonly number[] = [5, 37];
@@ -762,7 +781,7 @@ export function defaultUserServiceExecDeps(
           stdin: 'ignore',
           stdout: 'pipe',
           stderr: 'pipe',
-          timeout: 30_000,
+          timeout: SUPERVISOR_COMMAND_TIMEOUT_MS,
           ...HIDDEN_WINDOW,
         });
       } catch (error) {
@@ -1027,60 +1046,46 @@ export function createUserServiceManager(
   const darwinJobLoaded = async (): Promise<boolean> =>
     (await run(['launchctl', 'print', darwinTarget])).exitCode === 0;
   /**
-   * Take the job out of the domain. A failure is only a failure while the job
-   * is still there: `bootout` also fails when there is nothing to remove, which
-   * is the state asked for. Error 5 and 37 mean the job is already on its way
-   * out, so that one is waited for (bounded) instead of raced.
+   * Take the job out of the domain and wait until it is gone: `bootout` returns
+   * while the program is still stopping. A failure is only a failure while the
+   * job is still there, and error 5 and 37 mean it is already on its way out.
    */
   const darwinBootout = async (): Promise<void> => {
     const result = await run(['launchctl', 'bootout', darwinTarget]);
-    if (result.exitCode === 0 || !(await darwinJobLoaded())) return;
-    if (!LAUNCHD_TRANSIENT_EXIT_CODES.includes(result.exitCode)) {
+    if (!(await darwinJobLoaded())) return;
+    if (result.exitCode !== 0 && !LAUNCHD_TRANSIENT_EXIT_CODES.includes(result.exitCode)) {
       throw commandFailure('launchctl bootout', result);
     }
-    for (const delay of LAUNCHD_BOOTSTRAP_RETRY_DELAYS_MS) {
+    for (const delay of LAUNCHD_RETRY_DELAYS_MS) {
       await sleep(delay);
       if (!(await darwinJobLoaded())) return;
     }
-    throw commandFailure('launchctl bootout', result);
+    throw new RuntimeServiceManagementError(
+      'runtime_service_unsupported',
+      `launchd still lists ${darwinTarget} after bootout; expected it to have stopped.`
+    );
   };
+  /** Load the plist, which starts the job. Must not fail: a job that is not loaded never runs. */
+  const darwinBootstrap = (): Promise<void> =>
+    requireCommand(
+      ['launchctl', 'bootstrap', `gui/${deps.uid}`, unitPath as string],
+      'launchctl bootstrap'
+    );
   /**
-   * Load the plist, which must not fail: a job that is not in the domain after
-   * this is not running and will not come back. Right after a `bootout` the
-   * bootstrap answers error 5 (EIO) or 37 while the old job is still exiting,
-   * so those are retried with a growing, bounded wait — but only while
-   * `launchctl print` still lists the job. The same codes answer a bootstrap
-   * that failed for another reason, and waiting does not help that one.
+   * Replace the loaded job with the plist on disk. The load starts it (`RunAtLoad`); a
+   * `kickstart -k` on top would be held back for `ThrottleInterval`.
    */
-  const darwinBootstrapRequired = async (): Promise<void> => {
-    for (let attempt = 0; ; attempt += 1) {
-      const result = await run(['launchctl', 'bootstrap', `gui/${deps.uid}`, unitPath as string]);
-      if (result.exitCode === 0) return;
-      const delay = LAUNCHD_BOOTSTRAP_RETRY_DELAYS_MS[attempt];
-      const retry =
-        delay !== undefined &&
-        LAUNCHD_TRANSIENT_EXIT_CODES.includes(result.exitCode) &&
-        (await darwinJobLoaded());
-      if (!retry) throw commandFailure('launchctl bootstrap', result);
-      await sleep(delay);
-    }
-  };
-  /** Replace the loaded job with the plist on disk and start it. */
   const darwinReload = async (): Promise<void> => {
     await darwinBootout();
-    await darwinBootstrapRequired();
-    await requireCommand(['launchctl', 'kickstart', '-k', darwinTarget], 'launchctl kickstart');
+    await darwinBootstrap();
   };
   /**
-   * Kick the job, loading it into the domain first when it is not there (after
-   * a `stop`, or a bootout whose bootstrap never landed). That load is the
-   * required one: it used to be a single tolerated attempt, so a job that
-   * failed to load reported a kickstart error for a job that never existed
-   * instead of the refusal that explains it. A loaded job is not bootstrapped
-   * again, which only fails. `force` bounces one that is running.
+   * Start the job: load it when it is not in the domain (after a `stop`, or a
+   * bootout whose bootstrap failed), or else kick it, since a loaded job cannot
+   * be loaded again. `force` bounces one that is running.
    */
   const darwinBounce = async (force: boolean): Promise<void> => {
-    if (!(await darwinJobLoaded())) await darwinBootstrapRequired();
+    if (!(await darwinJobLoaded())) return await darwinBootstrap();
     await requireCommand(
       ['launchctl', 'kickstart', ...(force ? ['-k'] : []), darwinTarget],
       'launchctl kickstart'
@@ -1097,7 +1102,7 @@ export function createUserServiceManager(
     },
     async uninstall() {
       await deps.unlink(unitPath as string).catch(() => undefined);
-      await run(['launchctl', 'bootout', darwinTarget]);
+      await darwinBootout();
     },
     async status(): Promise<UserServiceStatus> {
       const body = await readUnit();
@@ -1125,19 +1130,7 @@ export function createUserServiceManager(
     // plist stays on disk either way, so the job still loads at the next login
     // — the same thing `systemctl --user stop` leaves behind.
     start: () => darwinBounce(false),
-    async stop() {
-      const result = await run(['launchctl', 'bootout', darwinTarget]);
-      if (result.exitCode === 0) return;
-      // `bootout` also fails when there is nothing to boot out, which is the
-      // state `stop` was asked to reach. Only a job still in the domain is one
-      // this failed to stop.
-      if ((await run(['launchctl', 'print', darwinTarget])).exitCode !== 0) return;
-      const detail = result.stderr.trim() || result.stdout.trim();
-      throw new RuntimeServiceManagementError(
-        'runtime_service_unsupported',
-        `launchctl bootout failed (exit ${result.exitCode})${detail ? `: ${detail}` : ''}`
-      );
-    },
+    stop: darwinBootout,
     // `restart` is `start` with `-k` to bounce a job that is already running.
     // `kickstart` alone would fail after a `stop`, which now leaves the job out
     // of the domain — and every other backend restarts a stopped unit into a
