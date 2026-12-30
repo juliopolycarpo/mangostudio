@@ -76,6 +76,12 @@ export function redactBackupDatabase(db: Database, checkpoints: boolean): void {
     db.exec(
       "UPDATE mcp_servers SET envJson='{}', argsJson='[]', command=NULL, url=NULL, enabled=0"
     );
+  // A database the current hub has not started on yet keeps these here, not in `pending_removals`.
+  // They name files and keychain entries of the machine the backup came from.
+  const hasLeftovers = db.query(
+    "SELECT 1 FROM pragma_table_info('account_deletions') WHERE name='leftoversJson'"
+  );
+  if (hasLeftovers.get()) db.exec('UPDATE account_deletions SET leftoversJson=NULL');
   if (tables.has('user_provider_settings')) redactProviderSettings(db);
   if (tables.has('chats'))
     db.exec('UPDATE chats SET lastProviderState=NULL, lastContextState=NULL');

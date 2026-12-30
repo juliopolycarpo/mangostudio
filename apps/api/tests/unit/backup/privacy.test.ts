@@ -243,3 +243,27 @@ it('remembers that accounts were deleted, without what was left of them', async 
     await db.destroy();
   }
 });
+
+it('removes what an account deletion left behind from a database the new hub has not migrated', async () => {
+  const sqlite = new SQLiteDatabase(':memory:');
+  const db = new Kysely<Database>({ dialect: createBunSqliteDialect(sqlite) });
+  try {
+    const { error } = await new Migrator({
+      db,
+      provider: { getMigrations: () => Promise.resolve(allMigrations) },
+    }).migrateTo('078_mcp_server_secret_slot');
+    if (error) throw new Error('Backup privacy fixture migration failed.', { cause: error });
+    sqlite.exec(
+      `INSERT INTO account_deletions (id, deletedAt, leftoversJson)
+       VALUES ('deletion', 1, '{"attachments":["private.txt"]}')`
+    );
+
+    redactBackupDatabase(sqlite, true);
+
+    expect(sqlite.query('SELECT * FROM account_deletions').all()).toEqual([
+      { id: 'deletion', deletedAt: 1, leftoversJson: null },
+    ]);
+  } finally {
+    await db.destroy();
+  }
+});
