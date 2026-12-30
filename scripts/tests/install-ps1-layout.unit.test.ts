@@ -703,6 +703,59 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
       expect(existsSync(l.rootLinux), `expected ${l.root} removed | received: kept`).toBe(false);
     }, 30000);
 
+    /** An install whose README.md is held against deletion, as `$held`. */
+    function withHeldReadme() {
+      const l = layout();
+      craftInstalledState(l, '0.2.0');
+      writeFileSync(join(l.rootLinux, '0.2.0', 'README.md'), 'readme');
+      const hold = `$held = [System.IO.File]::Open(${psQuote(`${l.root}\\0.2.0\\README.md`)}, 'Open', 'Read', 'Read')`;
+      return { l, hold, uninstall: `Invoke-Uninstall ${psQuote(l.root)} ${psQuote(l.bin)}` };
+    }
+
+    test(`-Uninstall retries a version that something holds only briefly (${powershell})`, () => {
+      const { l, hold, uninstall } = withHeldReadme();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          hold,
+          "function Start-Sleep { Write-Host 'waited'; $held.Dispose() }",
+          FAKE_REMOVE_USER_PATH,
+          `try { ${uninstall} } finally { $held.Dispose() }`,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(result.stdout).toContain('waited');
+      expect(existsSync(l.rootLinux), `expected ${l.root} removed | received: kept`).toBe(false);
+    }, 30000);
+
+    test(`a failed -Uninstall keeps the command, and the next one finishes (${powershell})`, () => {
+      const { l, hold, uninstall } = withHeldReadme();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          hold,
+          FAKE_REMOVE_USER_PATH,
+          `try { ${uninstall} } catch { Write-Host "failed: $($_.Exception.Message)" } finally { $held.Dispose() }`,
+          `Write-Host "shim kept=$(Test-Path ${psQuote(`${l.bin}\\mangostudio.cmd`)})"`,
+          "Write-Host 'second run'",
+          uninstall,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(result.stdout).toContain('failed: cannot remove');
+      expect(result.stdout).toContain('shim kept=True');
+      expect(result.stdout.split('second run')[0]).not.toContain('fake Remove-UserPath');
+      expect(result.stdout.split('second run')[1]).toContain('fake Remove-UserPath');
+      expect(existsSync(l.rootLinux), `expected ${l.root} removed | received: kept`).toBe(false);
+      expect(existsSync(join(l.binLinux, 'mangostudio.cmd'))).toBe(false);
+    }, 30000);
+
     test(`-Uninstall removes the default layout, bin directory and PATH entry included (${powershell})`, () => {
       const l = layout();
       craftInstalledState(l, '0.2.0');
@@ -927,6 +980,47 @@ describe('install.ps1 session preferences', () => {
       expect(result.stdout, result.stderr).toContain(
         'fake Invoke-WebRequest progress=SilentlyContinue'
       );
+    }, 30000);
+  }
+});
+
+describe('install.ps1 downloaded files', () => {
+  /** Invoke-Main with an install that leaves a download held, as `$global:scan`. */
+  function installWithHeldDownload(powershell: string, fakes: string[]) {
+    const l = layout();
+    const temp = l.scriptPath.replace(/\\install\.ps1$/, '');
+    const result = runDotSourced(
+      l.scriptPath,
+      [
+        // GetTempPath reads these, so the downloads stay inside the fixture.
+        `$env:TMP = ${psQuote(temp)}; $env:TEMP = ${psQuote(temp)}`,
+        `$env:MANGOSTUDIO_INSTALL_DIR = ${psQuote(l.root)}`,
+        `function Install-FromRelease($InstallRoot, $BinDir, $OriginKind, $Platform, $TempDir) { $global:scan = [System.IO.File]::Open("$TempDir\\download.zip", 'Create', 'ReadWrite', 'None'); Write-Host 'installed' }`,
+        ...fakes,
+        'try { Invoke-Main } finally { $global:scan.Dispose() }',
+      ].join('; '),
+      powershell
+    );
+    const left = readdirSync(l.linuxDir).filter((name) => name.startsWith('mangostudio-install-'));
+    return { result, left };
+  }
+
+  for (const powershell of POWERSHELLS) {
+    test(`are removed once a brief hold ends (${powershell})`, () => {
+      const { result, left } = installWithHeldDownload(powershell, [
+        'function Start-Sleep { $global:scan.Dispose() }',
+      ]);
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(left, 'expected the download directory removed').toEqual([]);
+      expect(result.stdout).not.toContain('could not remove the downloads');
+    }, 30000);
+
+    test(`that stay held only warn after the install (${powershell})`, () => {
+      const { result } = installWithHeldDownload(powershell, []);
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(result.stdout.replace(/\s+/g, ' ')).toContain('could not remove the downloads');
     }, 30000);
   }
 });
@@ -2127,7 +2221,50 @@ describe('install.ps1 reinstall over an installed version', () => {
     expect(scratch, 'expected no scratch copy left in the root').toEqual([]);
   }
 
+  /** Refuses the new copy, and the first `refusals` renames of the old one back. */
+  function fakeRenameItemHoldingTheOldCopy(refusals: number): string {
+    return `$global:renamesBack = 0; function Rename-Item {
+      [CmdletBinding()] param([string]$LiteralPath, [string]$NewName)
+      $leaf = Split-Path $LiteralPath -Leaf
+      if ($leaf.StartsWith('.install-')) { throw 'fake Rename-Item refused the new copy' }
+      if ($leaf.StartsWith('.rollback-')) {
+        $global:renamesBack++
+        if ($global:renamesBack -le ${refusals}) { throw 'fake Rename-Item found the old copy held' }
+      }
+      Microsoft.PowerShell.Management\\Rename-Item -LiteralPath $LiteralPath -NewName $NewName
+    }`;
+  }
+
   for (const powershell of POWERSHELLS) {
+    test(`retries putting a briefly held old version back (${powershell})`, () => {
+      const { installed, script, ...l } = reinstall();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        `${fakeRenameItemHoldingTheOldCopy(1)}; ${script}`,
+        powershell
+      );
+
+      expect(result.stdout, result.stderr).toContain('install failed: cannot replace');
+      expectOldInstallIntact(l, installed);
+    }, 90000);
+
+    test(`cleans up and unlocks when the old version cannot be put back (${powershell})`, () => {
+      const { script, ...l } = reinstall();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        `${fakeRenameItemHoldingTheOldCopy(1000)}; ${script}; Exit-VersionLock (Enter-VersionLock ${psQuote(l.root)} '0.1.0' 0); Write-Host 'lock=released'`,
+        powershell
+      );
+
+      const output = result.stdout.replace(/\s+/g, ' ');
+      expect(output, result.stderr).toContain('cannot put the old version back');
+      expect(output).toContain('lock=released');
+      const scratch = readdirSync(l.rootLinux).filter((name) => name.startsWith('.install-'));
+      expect(scratch, 'expected the unpacked copy removed').toEqual([]);
+    }, 90000);
+
     test(`replaces the version of a running hub and keeps the locked copy aside (${powershell})`, () => {
       const { installed, script, ...l } = reinstall();
 

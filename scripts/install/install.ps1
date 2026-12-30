@@ -1055,7 +1055,12 @@ function Install-VersionTree([string]$InstallRoot, [string]$Version, [string]$Te
   } finally {
     if (-not $installed) {
       if ((Test-Path -LiteralPath $replacedDir) -and -not (Test-Path -LiteralPath $installDir)) {
-        Rename-Item -LiteralPath $replacedDir -NewName $Version -ErrorAction Continue
+        # Caught, so that a failure here still reaches the cleanup below.
+        try {
+          Invoke-WhileHeld { Rename-Item -LiteralPath $replacedDir -NewName $Version -ErrorAction Stop }
+        } catch {
+          Write-Warning "cannot put the old version back: $($_.Exception.Message) Rename $replacedDir to $Version."
+        }
       }
       Remove-Item -LiteralPath $TempInstall -Recurse -Force -ErrorAction SilentlyContinue
       Exit-VersionLock $versionLock
@@ -1326,6 +1331,34 @@ function Invoke-Uninstall([string]$InstallRoot, [string]$BinDir) {
     Fail "MangoStudio $($running[0].Name) is in use, so nothing was removed. Run 'mangostudio stop', then uninstall again."
   }
 
+  $originFile = Join-Path $InstallRoot 'install-origin.json'
+  $recorded = Get-Prop (Read-OriginRecord $originFile) 'version'
+  $installed = $versions.Count -gt 0 -or $recorded
+  if ($installed) {
+    # Junctions before versions, and never through Remove-Item -Recurse.
+    foreach ($link in @($entries | Where-Object { $_.Name -match '^(current|\.current\.\d+)$' -and (Test-ReparsePoint $_) })) {
+      $target = [string]($link.Target | Select-Object -First 1)
+      if (-not (Test-DirectlyInRoot $InstallRoot $target)) { continue }
+      if ((Split-Path $target -Leaf) -eq $recorded -or (Test-InstalledVersion $target)) {
+        Remove-Junction $link.FullName
+      }
+    }
+    # A removal that stops halfway may have taken the hub; the record still names
+    # the version for the next run.
+    Save-PruneRecord $InstallRoot @($versions | ForEach-Object { $_.Name })
+    foreach ($version in $versions) {
+      try {
+        Invoke-WhileHeld { Remove-Item -LiteralPath $version.FullName -Recurse -Force }
+      } catch {
+        Fail "cannot remove $($version.FullName): $($_.Exception.Message) Close whatever uses it, then uninstall again."
+      }
+    }
+    $entries |
+      Where-Object { $_.Name -match '^\.((install|staging|rollback|launcher-staging|launcher-trash)-\d+\.\d+\.\d+.*|launcher-\d+\.\d+\.\d+.*\.lock)$|^install-origin\.json\.tmp\.\d+$' } |
+      Remove-Item -Recurse -Force
+  }
+
+  # After the versions, so that a removal that failed leaves the command to run again.
   $cmdPath = Get-BinCmdPath $BinDir
   if (Test-DirectlyInRoot $InstallRoot (Get-ShimVersionDir $cmdPath)) {
     Remove-Item -LiteralPath $cmdPath -Force
@@ -1340,25 +1373,11 @@ function Invoke-Uninstall([string]$InstallRoot, [string]$BinDir) {
     if (Remove-UserPath $BinDir) { Write-Host "Removed $BinDir from your user PATH." }
   }
 
-  $originFile = Join-Path $InstallRoot 'install-origin.json'
-  $recorded = Get-Prop (Read-OriginRecord $originFile) 'version'
-  if ($versions.Count -eq 0 -and -not $recorded) {
+  if (-not $installed) {
     Write-Host "No MangoStudio install found in $InstallRoot; nothing in it was removed."
     return
   }
 
-  # Junctions before versions, and never through Remove-Item -Recurse.
-  foreach ($link in @($entries | Where-Object { $_.Name -match '^(current|\.current\.\d+)$' -and (Test-ReparsePoint $_) })) {
-    $target = [string]($link.Target | Select-Object -First 1)
-    if (-not (Test-DirectlyInRoot $InstallRoot $target)) { continue }
-    if ((Split-Path $target -Leaf) -eq $recorded -or (Test-InstalledVersion $target)) {
-      Remove-Junction $link.FullName
-    }
-  }
-  $versions | Remove-Item -Recurse -Force
-  $entries |
-    Where-Object { $_.Name -match '^\.((install|staging|rollback|launcher-staging|launcher-trash)-\d+\.\d+\.\d+.*|launcher-\d+\.\d+\.\d+.*\.lock)$|^install-origin\.json\.tmp\.\d+$' } |
-    Remove-Item -Recurse -Force
   # Last, so that an uninstall that stopped halfway still finds an install.
   if (Test-Path -LiteralPath $originFile) { Remove-Item -LiteralPath $originFile -Force }
 
@@ -1423,7 +1442,14 @@ function Invoke-Main {
       Install-FromRelease $installRoot $binDir $originKind $platform $tempDir
     }
   } finally {
-    if (Test-Path $tempDir) { Remove-Item $tempDir -Recurse -Force }
+    if (Test-Path $tempDir) {
+      # The install is over by now, so a held download is not worth failing it.
+      try {
+        Invoke-WhileHeld { Remove-Item $tempDir -Recurse -Force }
+      } catch {
+        Write-Warning "could not remove the downloads in ${tempDir}: $($_.Exception.Message)"
+      }
+    }
   }
 }
 

@@ -962,7 +962,7 @@ fn sync_file(path: &Path) -> io::Result<()> {
     } else {
         options.read(true);
     }
-    options.open(path)?.sync_all()
+    retry_while_held(Duration::from_millis(100), || options.open(path))?.sync_all()
 }
 
 /// Best effort: some file systems refuse to flush a directory, and a failure
@@ -988,7 +988,10 @@ fn move_tree(from: &Path, to: &Path) -> io::Result<()> {
 /// Repeats `action` up to ten times while Windows reports a held file: a
 /// sharing violation (32), or an access denial (5), which on Unix is an I/O
 /// error that no wait repairs.
-fn retry_while_held(delay: Duration, mut action: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+fn retry_while_held<T>(
+    delay: Duration,
+    mut action: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
     for _ in 1..10 {
         match action() {
             Err(error)
@@ -3114,6 +3117,25 @@ mod tests {
     }
 
     // --- durability helpers ---
+
+    /// Only Windows refuses to open a file that something holds.
+    #[cfg(windows)]
+    #[test]
+    fn a_flush_waits_for_a_file_held_only_briefly() {
+        let fixture = InstallFixture::new();
+        fixture.lay_down_complete_install("binary one");
+        let blocker = block_replace(&fixture);
+        let scan = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            drop(blocker);
+        });
+        let outcome = sync_file(&fixture.binary_path());
+        scan.join().expect("the scan ends");
+        assert!(
+            outcome.is_ok(),
+            "expected the flush to outwait the scan | received {outcome:?}"
+        );
+    }
 
     #[test]
     fn persist_tree_flushes_a_real_tree_and_reports_a_missing_file_by_path() {

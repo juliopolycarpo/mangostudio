@@ -599,7 +599,7 @@ left in it, and a root without an install is not touched. `install.ps1` also kee
 user PATH entry of a bin directory that still has other files in it. A new kind of
 entry in the root has to be added to `do_uninstall` and `Invoke-Uninstall`.
 `--prune`, which an upgrade also runs at its end, follows the same rule for version
-directories. A failed prune can leave one
+directories. A failed prune or uninstall can leave one
 without its hub binary, so both actions also remove the directories the record lists
 under `prunePending`.
 
