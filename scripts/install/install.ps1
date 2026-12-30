@@ -1333,7 +1333,9 @@ function Invoke-Uninstall([string]$InstallRoot, [string]$BinDir) {
 
   $originFile = Join-Path $InstallRoot 'install-origin.json'
   $recorded = Get-Prop (Read-OriginRecord $originFile) 'version'
-  $installed = $versions.Count -gt 0 -or $recorded
+  # Versions that an uninstall which stopped had already renamed aside.
+  $setAside = @($entries | Where-Object { $_.Name -match '^\.rollback-\d+\.\d+\.\d+.*-[0-9a-f]{32}$' })
+  $installed = $versions.Count -gt 0 -or $recorded -or $setAside.Count -gt 0
   if ($installed) {
     # Junctions before versions, and never through Remove-Item -Recurse.
     foreach ($link in @($entries | Where-Object { $_.Name -match '^(current|\.current\.\d+)$' -and (Test-ReparsePoint $_) })) {
@@ -1343,22 +1345,31 @@ function Invoke-Uninstall([string]$InstallRoot, [string]$BinDir) {
         Remove-Junction $link.FullName
       }
     }
-    # A removal that stops halfway may have taken the hub; the record still names
-    # the version for the next run.
-    Save-PruneRecord $InstallRoot @($versions | ForEach-Object { $_.Name })
+    # Renamed before anything in it is deleted: Windows refuses the rename while a
+    # file inside is held, which leaves the version whole for the next run.
     foreach ($version in $versions) {
+      $aside = ".rollback-$($version.Name)-$([guid]::NewGuid().ToString('N'))"
       try {
-        Invoke-WhileHeld { Remove-Item -LiteralPath $version.FullName -Recurse -Force }
+        Invoke-WhileHeld { Rename-Item -LiteralPath $version.FullName -NewName $aside -ErrorAction Stop }
       } catch {
         Fail "cannot remove $($version.FullName): $($_.Exception.Message) Close whatever uses it, then uninstall again."
       }
     }
-    $entries |
+    # Listed again, for the versions just renamed.
+    Get-ChildItem -LiteralPath $InstallRoot -Force |
       Where-Object { $_.Name -match '^\.((install|staging|rollback|launcher-staging|launcher-trash)-\d+\.\d+\.\d+.*|launcher-\d+\.\d+\.\d+.*\.lock)$|^install-origin\.json\.tmp\.\d+$' } |
-      Remove-Item -Recurse -Force
+      ForEach-Object {
+        $path = $_.FullName
+        try {
+          Invoke-WhileHeld { Remove-Item -LiteralPath $path -Recurse -Force }
+        } catch {
+          Fail "cannot remove ${path}: $($_.Exception.Message) Close whatever uses it, then uninstall again."
+        }
+      }
   }
 
-  # After the versions, so that a removal that failed leaves the command to run again.
+  # Last, so that an uninstall that stopped above keeps the PATH entry and the shim,
+  # which still starts its version if that one could not be renamed.
   $cmdPath = Get-BinCmdPath $BinDir
   if (Test-DirectlyInRoot $InstallRoot (Get-ShimVersionDir $cmdPath)) {
     Remove-Item -LiteralPath $cmdPath -Force
