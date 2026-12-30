@@ -127,7 +127,7 @@ async function smokeService(hub: string): Promise<void> {
   mkdirSync(HOME, { recursive: true });
   writeFileSync(join(HOME, '.env'), `BETTER_AUTH_SECRET=${crypto.randomUUID()}\n`);
   try {
-    await run('service', 'install', '--port', String(PORT));
+    await run('service', 'install', `localhost:${PORT}`);
     const installed = await nextHub(null);
     await run('restart');
     const restarted = await nextHub(installed);
@@ -138,7 +138,7 @@ async function smokeService(hub: string): Promise<void> {
     await eventually(`hub ${fromPage} stopped`, () => !isAlive(fromPage));
     await run('service', 'start');
     const started = await nextHub(null);
-    await run('service', 'install', '--port', String(PORT));
+    await run('service', 'install', `localhost:${PORT}`);
     const reinstalled = await nextHub(started);
     await run('service', 'uninstall');
     await eventually(`hub ${reinstalled} stopped`, () => !isAlive(reinstalled));
